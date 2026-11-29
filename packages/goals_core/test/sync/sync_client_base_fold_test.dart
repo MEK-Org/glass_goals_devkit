@@ -404,6 +404,36 @@ void main() {
   });
 
   group('fold timing', () {
+    // Folding is opt-in. A widget test that edits a goal and never disposes
+    // its client must not end with a fold timer still pending.
+    test('a client without a fold window never schedules a timer', () {
+      fakeAsync((async) {
+        final persistence = MemoryPersistenceService();
+        final client = SyncClient(persistenceService: persistence);
+        client.init();
+        async.elapse(const Duration(seconds: 1));
+
+        client.modifyGoal(GoalDelta(id: 'g', text: 'local'));
+        persistence.save([
+          DeltaOp(
+              id: 'r0',
+              hlcTimestamp: HLC(
+                      timestamp: DateTime.utc(2026, 1, 1, 12)
+                          .millisecondsSinceEpoch,
+                      count: 0,
+                      node: 'other')
+                  .pack(),
+              delta: GoalDelta(id: 'g', text: 'remote')),
+        ]);
+        // The in-memory service delivers on short timers of its own.
+        async.elapse(const Duration(seconds: 1));
+
+        expect(async.pendingTimers, isEmpty);
+        async.elapse(const Duration(minutes: 10));
+        expect(client.baseFoldCount, 0);
+      });
+    });
+
     // Ops arrive from the server at the given second marks; the fold runs
     // 10 s after the last op or 60 s after the first, whichever is first,
     // and then nothing is scheduled until the next op.
@@ -414,6 +444,7 @@ void main() {
         final persistence = MemoryPersistenceService();
         final client = SyncClient(
           persistenceService: persistence,
+          baseFoldWindow: const Duration(minutes: 2),
           clock: now,
         );
         client.init();

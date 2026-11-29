@@ -130,9 +130,10 @@ Other modules:
 
 ## Dart only: moving the base forward in session
 
-The Dart client folds working ops older than `baseFoldWindow` (two minutes)
-into the base and drops them from memory, on a timer that runs 10 s after the
-last op or 60 s after the first, whichever comes first. It also stamps each
+When the app passes a `baseFoldWindow` (Glass Goals passes two minutes; the
+default is off), the Dart client folds working ops older than it into the
+base and drops them from memory, on a timer that runs 10 s after the last op
+or 60 s after the first, whichever comes first. It also stamps each
 new local op from the wall clock, where the port increments the last HLC.
 The TS client does not fold: its base stays where startup left it. Both
 clients handle an op behind the base the same way (1 and 2 below), which is

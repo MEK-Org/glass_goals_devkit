@@ -120,8 +120,13 @@ class SyncClient {
 
   /// How much recent history stays in [_workingOps] on top of the base. A
   /// fold moves the base forward to this long ago and drops the ops it
-  /// covers from memory. Null turns folding off: the base then stays where
-  /// startup left it and the working ops grow for the whole session.
+  /// covers from memory. Null, the default, turns folding off: the base then
+  /// stays where startup left it and the working ops grow for the whole
+  /// session.
+  ///
+  /// Folding is opt-in because it runs on timers that start with the first
+  /// op. A long-running app passes a window; a widget test that never
+  /// disposes its client would otherwise end with a timer still pending.
   final Duration? baseFoldWindow;
 
   /// A fold runs once no op has arrived for this long...
@@ -165,7 +170,7 @@ class SyncClient {
     LocalStore? localStore,
     logger,
     this.residentSoftCap = 2000,
-    this.baseFoldWindow = const Duration(minutes: 2),
+    this.baseFoldWindow,
     this.baseFoldDebounce = const Duration(seconds: 10),
     this.baseFoldMaxDelay = const Duration(seconds: 60),
     DateTime Function()? clock,
