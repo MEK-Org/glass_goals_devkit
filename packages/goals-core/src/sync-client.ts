@@ -153,12 +153,180 @@ export class SyncClient {
   // The local store moves the cursor past these ops once it has stored and
   // indexed them, so a stop before then pulls them again on restart (#42).
   private async handleRemoteOps(ops: AnyOp[]): Promise<void> {
+    await this.receiveSyncedOps(ops, "remote ops received");
+  }
+
+  private async receiveSyncedOps(ops: AnyOp[], trigger: string): Promise<void> {
+    // An op at or before the base cursor cannot join the working ops: they
+    // are applied after the base, and this one belongs inside it. The goals
+    // it touches are recomputed from the store below.
+    const baseStateCursor = this.baseStateCursor;
+    const ownEchoIds = new Set(
+      this.localStore.getUnsyncedOps().map((op) => op.id),
+    );
+    let lateOps: AnyOp[] = [];
     for (const op of ops) {
+      if (
+        baseStateCursor != null &&
+        compareHlc(op.hlcTimestamp, baseStateCursor) <= 0
+      ) {
+        lateOps.push(op);
+        continue;
+      }
       this.workingOps.set(op.id, op);
+    }
+    if (lateOps.length > 0) {
+      // A redelivered op that is already stored is already in the base of
+      // every loaded goal it touches.
+      const storedHlcs = new Map<string, string>();
+      for (const op of await this.localStore.loadOpsById(
+        lateOps.map((op) => op.id),
+      )) {
+        if (op != null) storedHlcs.set(op.id, op.hlcTimestamp);
+      }
+      lateOps = lateOps.filter(
+        (op) => storedHlcs.get(op.id) !== op.hlcTimestamp,
+      );
     }
     await this.persistOps(ops);
     const affectedIds = await this.computeAffectedGoalIds(ops);
-    this.computeAndEmitUnsyncedState("remote ops received", affectedIds);
+
+    const behindBase = new Map<AnyOp, string>();
+    for (const op of lateOps) behindBase.set(op, "op at or before the base");
+    for (const [op, cause] of await this.toggleOpsBehindBase(
+      ops.filter((op) => !lateOps.includes(op) && !ownEchoIds.has(op.id)),
+    )) {
+      behindBase.set(op, cause);
+    }
+    if (behindBase.size > 0) {
+      // The recompute reads the store, so these ops must be in it.
+      await this.localStore.settled();
+      await this.recomputeGoalsBehindBase(behindBase, "remote");
+    }
+
+    this.computeAndEmitUnsyncedState(trigger, affectedIds);
+  }
+
+  /**
+   * Of [ops], the disables and enables whose target is already in the base,
+   * each with the reason. Their target is not in memory, so applying them
+   * takes a recompute of the goals it touches.
+   */
+  private async toggleOpsBehindBase(
+    ops: Iterable<AnyOp>,
+  ): Promise<Map<AnyOp, string>> {
+    const result = new Map<AnyOp, string>();
+    const baseStateCursor = this.baseStateCursor;
+    if (baseStateCursor == null) return result;
+    for (const op of ops) {
+      if (!isDisableOp(op) && !isEnableOp(op)) continue;
+      if (this.lookupOpInMemory(op.opId) != null) continue;
+      const target = (await this.localStore.loadOpsById([op.opId]))[0];
+      if (
+        target == null ||
+        compareHlc(target.hlcTimestamp, baseStateCursor) > 0
+      ) {
+        continue;
+      }
+      result.set(
+        op,
+        `${isDisableOp(op) ? "disable" : "enable"} of an op at or before the base`,
+      );
+    }
+    return result;
+  }
+
+  /**
+   * Recomputes the base entry of each loaded goal touched by [ops] from its
+   * stored ops, in place. Per goal, never a rebuild of everything.
+   */
+  private async recomputeGoalsBehindBase(
+    ops: Map<AnyOp, string>,
+    source: string,
+  ): Promise<void> {
+    const goalIds = await this.computeAffectedGoalIds(ops.keys());
+    const recomputed: string[] = [];
+    for (const goalId of goalIds) {
+      const resident = () =>
+        this.goalLoadState.get(goalId) === GoalLoadState.fullyLoaded ||
+        this.baseState.has(goalId);
+      if (!resident()) continue;
+
+      const goalOps = await this.localStore.loadOpsForGoal(goalId);
+      if (!resident()) continue;
+
+      const baseStateCursor = this.baseStateCursor;
+      const baseOps: AnyOp[] = [];
+      const workingOps: AnyOp[] = [];
+      for (const op of goalOps) {
+        if (
+          baseStateCursor != null &&
+          compareHlc(op.hlcTimestamp, baseStateCursor) <= 0
+        ) {
+          baseOps.push(op);
+        } else {
+          workingOps.push(op);
+        }
+      }
+      const goal =
+        baseOps.length === 0
+          ? null
+          : this.computeBaseGoal(goalId, baseOps, goalOps);
+      if (goal != null) {
+        this.baseState.set(goalId, goal);
+      } else {
+        this.baseState.delete(goalId);
+      }
+      this.loadedSinceEmit.add(goalId);
+      for (const op of baseOps) this.emittedBaseStateOpIds.add(op.id);
+      for (const op of workingOps) {
+        if (!this.workingOps.has(op.id)) this.workingOps.set(op.id, op);
+      }
+      recomputed.push(goalId);
+    }
+    const causes = [...ops].map(([op, cause]) => `${op.id}: ${cause}`);
+    console.log(
+      `[SYNC-BASE] recomputed ${recomputed.length} goal(s) from the store ` +
+        `(${source}): ${causes.join("; ")} goals=${recomputed.join(",")} ` +
+        `base=${this.baseStateCursor}`,
+    );
+  }
+
+  /**
+   * Builds [goalId]'s base entry from [baseOps], its stored ops at or before
+   * the base cursor. Disables and enables are paired over all of [goalOps]
+   * and the ops in memory, so one that sits after the cursor still decides
+   * whether its target belongs in the base.
+   */
+  private computeBaseGoal(
+    goalId: string,
+    baseOps: AnyOp[],
+    goalOps: AnyOp[],
+  ): Goal | null {
+    const pairingOps = new Map<string, AnyOp>();
+    for (const op of goalOps) pairingOps.set(op.id, op);
+    for (const [id, op] of this.workingOps) pairingOps.set(id, op);
+    for (const op of this.localStore.getUnsyncedOps()) {
+      pairingOps.set(op.id, op);
+    }
+    const effectiveOpIds = new Set(
+      this.applyEnableAndDisableOps(pairingOps.values()).map((op) => op.id),
+    );
+    const seenOpIds = new Set<string>();
+    const opsToApply = baseOps
+      .filter((op): op is DeltaOp => {
+        if (!isDeltaOp(op) || !effectiveOpIds.has(op.id)) return false;
+        if (seenOpIds.has(op.id)) return false;
+        seenOpIds.add(op.id);
+        return true;
+      })
+      .sort(byHlc);
+    const state = new Map(this.baseState);
+    state.delete(goalId);
+    for (const op of opsToApply) {
+      this.applyDeltaOp(state, op);
+    }
+    return state.get(goalId) ?? null;
   }
 
   dispose(): void {
@@ -190,12 +358,7 @@ export class SyncClient {
    */
   async applyOps(ops: AnyOp[]): Promise<void> {
     if (ops.length === 0) return;
-    for (const op of ops) {
-      this.workingOps.set(op.id, op);
-    }
-    await this.persistOps(ops);
-    const affectedIds = await this.computeAffectedGoalIds(ops);
-    this.computeAndEmitUnsyncedState("ops applied", affectedIds);
+    await this.receiveSyncedOps(ops, "ops applied");
   }
 
   async modifyGoal(delta: GoalDelta): Promise<void> {
@@ -479,6 +642,13 @@ export class SyncClient {
         continue;
       }
       await this.loadGoal(goalId);
+    }
+
+    // An undo or redo of an op that is already in the base cannot be
+    // applied on top of it; recompute the goals it touches.
+    const behindBase = await this.toggleOpsBehindBase(newOps);
+    if (behindBase.size > 0) {
+      await this.recomputeGoalsBehindBase(behindBase, "local");
     }
 
     this.computeAndEmitUnsyncedState(
@@ -1007,8 +1177,8 @@ export class SyncClient {
     goalId: string,
     unprotect: () => void,
   ): Promise<Goal | null> {
-    const baseStateCursor = this.baseStateCursor;
     const opsToApply = await this.localStore.loadOpsForGoal(goalId);
+    const baseStateCursor = this.baseStateCursor;
     if (opsToApply.length === 0) {
       this.goalLoadState.set(goalId, GoalLoadState.fullyLoaded);
       this.touch(goalId);
@@ -1029,8 +1199,7 @@ export class SyncClient {
     }
 
     if (baseOps.length > 0) {
-      const newGoalBase = this.computeStateFromBase(baseOps);
-      const loadedGoal = newGoalBase.get(goalId);
+      const loadedGoal = this.computeBaseGoal(goalId, baseOps, opsToApply);
       if (loadedGoal != null) {
         this.baseState.set(goalId, loadedGoal);
         this.loadedSinceEmit.add(goalId);

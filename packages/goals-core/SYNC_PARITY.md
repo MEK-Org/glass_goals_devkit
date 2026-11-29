@@ -128,19 +128,32 @@ Other modules:
   events after calling close" into the zone.
 - A failed push goes to `onError`; the Dart prints it.
 
+## Dart only: moving the base forward in session
+
+When the app passes a `baseFoldWindow` (Glass Goals passes two minutes; the
+default is off), the Dart client folds working ops older than it into the
+base and drops them from memory, on a timer that runs 10 s after the last op
+or 60 s after the first, whichever comes first. It also stamps each
+new local op from the wall clock, where the port increments the last HLC.
+The TS client does not fold: its base stays where startup left it. Both
+clients handle an op behind the base the same way (1 and 2 below), which is
+all the shared fixture can observe.
+
 ## Known Dart behaviors the port keeps
 
 These are observed in the shared fixture. The TS client reproduces each one,
 because the two clients are meant to behave identically. Fixing any of them
 belongs in the Dart first, with the fixture regenerated.
 
-1. **Late op older than the base cursor.** It is a working op, so it is
-   replayed after the base. In session it wins over a newer op already folded
-   into the base. After a restart, the op is folded in HLC order and loses.
-   See `late_older_hlc_batch`.
-2. **Enable/Disable of an op at or before the base cursor.** The target is in
-   the base, not the working set, so in session the Enable/Disable has no
-   effect. It applies after a restart. See `disable_enable_across_cursor`.
+1. **Late op older than the base cursor.** Fixed in both clients. The op is
+   kept out of the working ops and each loaded goal it touches is recomputed
+   from the store, so it is ordered by its HLC in session as it is after a
+   restart. An exact redelivery of a stored op is skipped. See
+   `late_older_hlc_batch`.
+2. **Enable/Disable of an op at or before the base cursor.** Fixed in both
+   clients. The goals the target touches are recomputed from the store, with
+   disables and enables paired across the base cursor, so the Enable/Disable
+   applies in session. See `disable_enable_across_cursor`.
 3. **An edge to a parent created later in HLC order stays one-sided.** The
    child records the parent, but the parent gets no child. This holds in
    session and after a restart. See `remote_edges_in_session`. An earlier TS
