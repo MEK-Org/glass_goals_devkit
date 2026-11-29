@@ -165,6 +165,10 @@ class SyncClient {
   int _baseFoldCount = 0;
   int _behindBaseRecomputeCount = 0;
 
+  /// Set by [debugPinBase]. While set, the base stays where it was put and
+  /// no automatic fold runs.
+  String? _pinnedBaseCursor;
+
   SyncClient({
     this.persistenceService,
     LocalStore? localStore,
@@ -390,6 +394,7 @@ class SyncClient {
   /// the next op.
   void _pokeOpActivity() {
     if (baseFoldWindow == null || _disposed) return;
+    if (_pinnedBaseCursor != null) return;
     _foldMaxDelayTimer ??=
         Timer(baseFoldMaxDelay, () => _onFoldTimer('max delay'));
     _foldDebounceTimer?.cancel();
@@ -409,6 +414,7 @@ class SyncClient {
   /// Moves the base forward to [baseFoldWindow] ago. See [_foldSettledOps].
   Future<bool> _advanceBase(String trigger) async {
     if (baseFoldWindow == null || _disposed) return false;
+    if (_pinnedBaseCursor != null) return false;
     if (_folding) return false;
     _folding = true;
     try {
@@ -420,6 +426,7 @@ class SyncClient {
         await localStore.settled();
         if (_disposed) return false;
         if (_remoteBatchesInFlight > 0 || storeSeq != _storeSeq) continue;
+        if (_pinnedBaseCursor != null) return false;
         return _foldSettledOps(trigger);
       }
       // A remote batch is still being stored. Its listener runs the fold
@@ -436,15 +443,19 @@ class SyncClient {
   /// received or loaded halfway through. The visible state is the same
   /// before and after: the same ops are applied in the same order, only
   /// the line between base and working ops moves.
-  bool _foldSettledOps(String trigger) {
+  ///
+  /// [to] replaces the window as the place the base moves to; the base then
+  /// moves there even when no op in memory is that old.
+  bool _foldSettledOps(String trigger, {String? to}) {
     final sw = Stopwatch()..start();
     final unsyncedOps = localStore.getUnsyncedOps().toList();
 
-    var cutoff = HLC(
-            timestamp: _nowMs() - baseFoldWindow!.inMilliseconds,
-            count: 0,
-            node: '')
-        .pack();
+    var cutoff = to ??
+        HLC(
+                timestamp: _nowMs() - baseFoldWindow!.inMilliseconds,
+                count: 0,
+                node: '')
+            .pack();
     // Unsynced ops are applied in HLC order with the working ops. The base
     // may not pass one, or a folded op would be applied before an unsynced
     // op that is older than it.
@@ -465,7 +476,10 @@ class SyncClient {
         .where((op) => op.hlcTimestamp.comesBeforeOrEquals(cutoff))
         .toList();
     if (foldedOps.isEmpty) {
-      return false;
+      if (to == null) return false;
+      _baseStateCursor = cutoff;
+      _baseEpoch++;
+      return true;
     }
 
     // Pair disables and enables over everything in memory, not just the ops
@@ -518,6 +532,74 @@ class SyncClient {
     return true;
   }
 
+  /// The HLC the base is pinned at, or null when it moves on its own.
+  String? get pinnedBaseCursor => _pinnedBaseCursor;
+
+  /// Puts the base at [cursor] and keeps it there: no automatic fold runs
+  /// until [debugUnpinBase]. [cursor] may be before or after the current
+  /// base. The visible state does not change, only how many ops are applied
+  /// on top of the base for every edit. For measuring what that costs.
+  ///
+  /// Returns where the base ended up. That is earlier than [cursor] when an
+  /// unsynced op is older than it, since the base cannot pass one. The pin
+  /// lasts for this client only; a reload starts from the stored cursor.
+  Future<String?> debugPinBase(String cursor) async {
+    if (_disposed) return _baseStateCursor;
+    // Set first, so no fold starts while this waits.
+    _pinnedBaseCursor = cursor;
+    _cancelFoldTimers();
+    _foldDeferred = false;
+    while (_folding) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      if (_disposed) return _baseStateCursor;
+    }
+    _folding = true;
+    try {
+      // As for a fold: every op must be in the store before the line
+      // between base and working ops is drawn somewhere else.
+      while (true) {
+        final storeSeq = _storeSeq;
+        await localStore.settled();
+        if (_disposed || _pinnedBaseCursor != cursor) return _baseStateCursor;
+        if (_remoteBatchesInFlight == 0 && storeSeq == _storeSeq) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+
+      final previousCursor = _baseStateCursor;
+      if (previousCursor == null || previousCursor.comesBefore(cursor)) {
+        _foldSettledOps('pin', to: cursor);
+      } else if (cursor.comesBefore(previousCursor)) {
+        final sw = Stopwatch()..start();
+        _baseStateCursor = cursor;
+        _baseEpoch++;
+        final recomputed = await _recomputeBaseOf({
+          ..._baseState.keys,
+          for (final MapEntry(key: goalId, value: state)
+              in _goalLoadState.entries)
+            if (state == _GoalLoadState.fullyLoaded) goalId,
+        });
+        // ignore: avoid_print
+        print('[SYNC-BASE] pin: moved the base back, recomputed '
+            '${recomputed.length} goal(s) from the store '
+            'working=${_workingOps.length} '
+            'cursor=$previousCursor -> $cursor in ${_ms(sw)}');
+      }
+      if (_disposed) return _baseStateCursor;
+      _computeAndEmitUnsyncedState('debugPinBase');
+      return _baseStateCursor;
+    } finally {
+      _folding = false;
+    }
+  }
+
+  /// Lets the base move on its own again, starting the fold timers as an
+  /// op would.
+  void debugUnpinBase() {
+    if (_pinnedBaseCursor == null) return;
+    _pinnedBaseCursor = null;
+    _pokeOpActivity();
+  }
+
   /// Of [ops], the disables and enables whose target is already in the
   /// base, each with the reason. Their target is no longer in memory, so
   /// applying them takes a recompute of the goals it touches.
@@ -559,16 +641,29 @@ class SyncClient {
     final sw = Stopwatch()..start();
     // Goal loads in flight read the store before these ops were in it.
     _baseEpoch++;
-    final goalIds = await _computeAffectedGoalIds(ops.keys);
+    final recomputed =
+        await _recomputeBaseOf(await _computeAffectedGoalIds(ops.keys));
+    if (_disposed) return;
+    _behindBaseRecomputeCount += recomputed.length;
+    // ignore: avoid_print
+    print('[SYNC-BASE] recomputed ${recomputed.length} goal(s) from the '
+        'store ($source): ${ops.entries.map((e) => '${e.key.id}: ${e.value}').join('; ')} '
+        'goals=${recomputed.join(',')} base=$_baseStateCursor in ${_ms(sw)}');
+  }
+
+  /// Rebuilds the base entry of each of [goalIds] that is loaded from its
+  /// stored ops, split at the current base cursor. Returns the goals it
+  /// rebuilt.
+  Future<List<String>> _recomputeBaseOf(Iterable<String> goalIds) async {
     final recomputed = <String>[];
-    for (final goalId in goalIds) {
+    for (final goalId in goalIds.toList()) {
       bool resident() =>
           _goalLoadState[goalId] == _GoalLoadState.fullyLoaded ||
           _baseState.containsKey(goalId);
       if (!resident()) continue;
 
       final goalOps = await _loadOpsForGoalAtCurrentBase(goalId);
-      if (_disposed) return;
+      if (_disposed) return recomputed;
       if (!resident()) continue;
 
       final baseStateCursor = _baseStateCursor;
@@ -589,11 +684,7 @@ class SyncClient {
       }
       recomputed.add(goalId);
     }
-    _behindBaseRecomputeCount += recomputed.length;
-    // ignore: avoid_print
-    print('[SYNC-BASE] recomputed ${recomputed.length} goal(s) from the '
-        'store ($source): ${ops.entries.map((e) => '${e.key.id}: ${e.value}').join('; ')} '
-        'goals=${recomputed.join(',')} base=$_baseStateCursor in ${_ms(sw)}');
+    return recomputed;
   }
 
   /// Reads a goal's ops from the store, again if the base moved or a stored

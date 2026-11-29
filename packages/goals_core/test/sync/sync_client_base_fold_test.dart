@@ -403,6 +403,107 @@ void main() {
     });
   });
 
+  group('pinning the base', () {
+    String at(DateTime t) =>
+        HLC(timestamp: t.millisecondsSinceEpoch, count: 0, node: '').pack();
+
+    Future<_Session> edited() async {
+      final s = _Session();
+      await s.start();
+      await s.edit('a', 'a1');
+      await s.remote('r1', GoalDelta(id: 'b', text: 'b1'));
+      s.advance(const Duration(minutes: 1));
+      await s.edit('a', 'a2');
+      await s.remote('r2', GoalDelta(id: 'b', text: 'b2'));
+      s.advance(const Duration(minutes: 1));
+      await s.edit('a', 'a3');
+      return s;
+    }
+
+    test('forward: the base holds every op and no fold moves it', () async {
+      final s = await edited();
+      final before = s.visible;
+      final target = at(s.now.add(const Duration(seconds: 1)));
+
+      expect(await s.client.debugPinBase(target), target);
+      await s.pump();
+      expect(s.client.pinnedBaseCursor, target);
+      expect(s.client.baseStateCursor, target);
+      expect(s.client.numWorkingOps, 0);
+      expect(s.visible, before);
+
+      // An hour of edits later the base has not moved.
+      for (var i = 0; i < 6; i++) {
+        s.advance(const Duration(minutes: 10));
+        await s.edit('a', 'later$i');
+        await s.remote('late$i', GoalDelta(id: 'b', text: 'later$i'));
+        expect(await s.fold(), isFalse);
+      }
+      expect(s.client.baseStateCursor, target);
+      expect(s.client.numWorkingOps, 12);
+      expect(s.visible, await s.coldStart(['a', 'b']));
+
+      // Undo reaches behind the pinned base like any folded op.
+      await s.undo();
+      expect(s.visible, await s.coldStart(['a', 'b']));
+      await s.redo();
+
+      s.client.debugUnpinBase();
+      expect(s.client.pinnedBaseCursor, isNull);
+      expect(await s.fold(), isTrue);
+      expect(s.client.baseStateCursor, isNot(target));
+      expect(s.client.numWorkingOps, lessThan(12));
+      await s.poke();
+      final cold = await s.coldStart(['a', 'b', 'poke']);
+      expect(s.visible, cold);
+      s.stop();
+    });
+
+    test('backward: folded ops come back into memory, state unchanged',
+        () async {
+      final s = await edited();
+      s.advance(const Duration(minutes: 10));
+      await s.edit('a', 'a4');
+      expect(await s.fold(), isTrue);
+      final foldedCursor = s.client.baseStateCursor!;
+      final workingAfterFold = s.client.numWorkingOps;
+      final before = s.visible;
+
+      final target = at(DateTime.utc(2026, 1, 1, 11));
+      expect(await s.client.debugPinBase(target), target);
+      await s.pump();
+      expect(target.compareTo(foldedCursor), lessThan(0));
+      expect(s.client.baseStateCursor, target);
+      expect(s.client.numWorkingOps, greaterThan(workingAfterFold));
+      expect(s.visible, before);
+
+      s.advance(const Duration(minutes: 10));
+      await s.edit('a', 'a5');
+      await s.remote('r3', GoalDelta(id: 'b', text: 'b3'));
+      expect(await s.fold(), isFalse);
+      expect(s.client.baseStateCursor, target);
+      expect(s.visible, await s.coldStart(['a', 'b']));
+
+      await s.undo();
+      expect(s.visible, await s.coldStart(['a', 'b']));
+      await s.redo();
+      expect(s.visible, await s.coldStart(['a', 'b']));
+
+      // Forward again from the pin, then back to normal.
+      final later = at(s.now.subtract(const Duration(minutes: 5)));
+      expect(await s.client.debugPinBase(later), later);
+      await s.pump();
+      expect(s.visible, await s.coldStart(['a', 'b']));
+
+      s.client.debugUnpinBase();
+      s.advance(const Duration(minutes: 10));
+      expect(await s.fold(), isTrue);
+      await s.poke();
+      expect(s.visible, await s.coldStart(['a', 'b', 'poke']));
+      s.stop();
+    });
+  });
+
   group('fold timing', () {
     // Folding is opt-in. A widget test that edits a goal and never disposes
     // its client must not end with a fold timer still pending.
