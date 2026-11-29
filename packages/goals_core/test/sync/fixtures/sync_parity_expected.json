@@ -278,7 +278,7 @@
       "label": "in-session after late batch",
       "state": {
         "g": {
-          "text": "late",
+          "text": "new",
           "parents": [],
           "children": [
             "q"
@@ -303,8 +303,8 @@
       ],
       "unsynced": 0,
       "loads": {
-        "g": 1,
-        "q": 1
+        "g": 2,
+        "q": 2
       },
       "getAllOps": 0,
       "refs": {},
@@ -340,8 +340,8 @@
       ],
       "unsynced": 0,
       "loads": {
-        "g": 2,
-        "q": 2
+        "g": 3,
+        "q": 3
       },
       "getAllOps": 0,
       "refs": {},
@@ -472,7 +472,7 @@
       "label": "disable pre-cursor target, in session",
       "state": {
         "g": {
-          "text": "b",
+          "text": "a",
           "parents": [],
           "children": [],
           "log": []
@@ -485,7 +485,7 @@
       ],
       "unsynced": 0,
       "loads": {
-        "g": 1
+        "g": 2
       },
       "getAllOps": 0,
       "refs": {},
@@ -508,7 +508,7 @@
       ],
       "unsynced": 0,
       "loads": {
-        "g": 1
+        "g": 2
       },
       "getAllOps": 0,
       "refs": {},
@@ -518,7 +518,7 @@
       "label": "disable working target",
       "state": {
         "g": {
-          "text": "b",
+          "text": "a",
           "parents": [],
           "children": [],
           "log": []
@@ -531,7 +531,7 @@
       ],
       "unsynced": 0,
       "loads": {
-        "g": 1
+        "g": 2
       },
       "getAllOps": 0,
       "refs": {},
@@ -554,7 +554,7 @@
       ],
       "unsynced": 0,
       "loads": {
-        "g": 1
+        "g": 2
       },
       "getAllOps": 0,
       "refs": {},
@@ -577,7 +577,7 @@
       ],
       "unsynced": 0,
       "loads": {
-        "g": 2
+        "g": 3
       },
       "getAllOps": 0,
       "refs": {},
@@ -600,7 +600,7 @@
       ],
       "unsynced": 0,
       "loads": {
-        "g": 2
+        "g": 4
       },
       "getAllOps": 0,
       "refs": {},
@@ -623,7 +623,7 @@
       ],
       "unsynced": 0,
       "loads": {
-        "g": 3
+        "g": 5
       },
       "getAllOps": 0,
       "refs": {},
