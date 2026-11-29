@@ -245,7 +245,7 @@ class SyncClient {
           .listen((opsEvent) async {
         final (ops, _) = opsEvent;
         if (_disposed) return;
-        _noteOpActivity();
+        _pokeOpActivity();
         _remoteBatchesInFlight++;
         try {
           // An op at or before the base cursor cannot join the working ops:
@@ -388,7 +388,7 @@ class SyncClient {
   /// both timers, each later op restarts the short one, and whichever fires
   /// first folds and cancels the other. Nothing is scheduled again until
   /// the next op.
-  void _noteOpActivity() {
+  void _pokeOpActivity() {
     if (baseFoldWindow == null || _disposed) return;
     _foldMaxDelayTimer ??=
         Timer(baseFoldMaxDelay, () => _onFoldTimer('max delay'));
@@ -576,7 +576,7 @@ class SyncClient {
           baseStateCursor != null &&
           op.hlcTimestamp.comesBeforeOrEquals(baseStateCursor));
       final goal =
-          baseOps.isEmpty ? null : _buildGoalBase(goalId, baseOps, goalOps);
+          baseOps.isEmpty ? null : _computeBaseGoal(goalId, baseOps, goalOps);
       if (goal != null) {
         _baseState[goalId] = goal;
       } else {
@@ -611,7 +611,7 @@ class SyncClient {
   /// before the base cursor. Disables and enables are paired over all of
   /// [goalOps] and the ops in memory, so one that sits after the cursor
   /// still decides whether its target belongs in the base.
-  Goal? _buildGoalBase(
+  Goal? _computeBaseGoal(
       String goalId, Iterable<Op> baseOps, Iterable<Op> goalOps) {
     final pairingOps = <String, Op>{
       for (final op in goalOps) op.id: op,
@@ -925,7 +925,7 @@ class SyncClient {
     _logger?.log("Setting unsynced ops: ${newOps.map((e) => e.id)}");
 
     localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
-    _noteOpActivity();
+    _pokeOpActivity();
     _perfLog(
         'setUnsyncedOps ${_ms(phaseSw)} (existing=${unsyncedOps.length}, new=${newOps.length})');
 
@@ -1612,7 +1612,7 @@ class SyncClient {
     if (baseOps.isNotEmpty) {
       // the goal that we loaded the ops for is the only one that is safe to
       // transfer to the base state.
-      final loadedGoal = _buildGoalBase(goalId, baseOps, opsToApply);
+      final loadedGoal = _computeBaseGoal(goalId, baseOps, opsToApply);
       if (loadedGoal != null) {
         _baseState[goalId] = loadedGoal;
         _loadedSinceEmit.add(goalId);

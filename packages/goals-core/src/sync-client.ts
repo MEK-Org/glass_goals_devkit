@@ -271,7 +271,7 @@ export class SyncClient {
       const goal =
         baseOps.length === 0
           ? null
-          : this.buildGoalBase(goalId, baseOps, goalOps);
+          : this.computeBaseGoal(goalId, baseOps, goalOps);
       if (goal != null) {
         this.baseState.set(goalId, goal);
       } else {
@@ -298,7 +298,7 @@ export class SyncClient {
    * and the ops in memory, so one that sits after the cursor still decides
    * whether its target belongs in the base.
    */
-  private buildGoalBase(
+  private computeBaseGoal(
     goalId: string,
     baseOps: AnyOp[],
     goalOps: AnyOp[],
@@ -1199,7 +1199,7 @@ export class SyncClient {
     }
 
     if (baseOps.length > 0) {
-      const loadedGoal = this.buildGoalBase(goalId, baseOps, opsToApply);
+      const loadedGoal = this.computeBaseGoal(goalId, baseOps, opsToApply);
       if (loadedGoal != null) {
         this.baseState.set(goalId, loadedGoal);
         this.loadedSinceEmit.add(goalId);
