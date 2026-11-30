@@ -88,6 +88,12 @@ class SyncClient {
   /// per-goal recompute (glass_goals#447).
   final Set<String> _pullFoldedOpIds = {};
 
+  /// Disables and enables this client has applied to its own state: written
+  /// locally, received, or read with a goal from the store. A pull dedupes
+  /// toggles against this, not against the store: another client on the
+  /// same device can write a toggle's row before this one applies it.
+  final Set<String> _appliedToggleOpIds = {};
+
   /// Ids of unsynced ops with a push in flight, so concurrent pushes don't
   /// send them twice.
   final Set<String> _pushingOpIds = {};
@@ -646,24 +652,27 @@ class SyncClient {
     return result;
   }
 
+  /// Records the disables and enables in [ops] as applied to this client's
+  /// state.
+  void _noteAppliedToggles(Iterable<Op> ops) {
+    for (final op in ops) {
+      if (op is DisableOp || op is EnableOp) _appliedToggleOpIds.add(op.id);
+    }
+  }
+
   /// The disables and enables in [ops] this client has not applied yet. A
-  /// pull rereads recent ops, so a toggle in memory or in the store is
-  /// already in the state.
-  Future<List<Op>> _unseenToggleOps(Iterable<Op> ops) async {
-    final toggles = [
+  /// pull rereads recent ops, so one this client wrote, received or loaded
+  /// is already in its state. A stored row alone is not: another client
+  /// sharing the store can write it first (glass_goals_devkit#59).
+  List<Op> _unseenToggleOps(Iterable<Op> ops) {
+    final unsyncedIds = {for (final op in localStore.getUnsyncedOps()) op.id};
+    return [
       for (final op in ops)
         if ((op is DisableOp || op is EnableOp) &&
-            !_workingOps.containsKey(op.id))
+            !_workingOps.containsKey(op.id) &&
+            !unsyncedIds.contains(op.id) &&
+            !_appliedToggleOpIds.contains(op.id))
           op
-    ];
-    if (toggles.isEmpty) return toggles;
-    final stored = {
-      for (final op in await localStore.loadOpsById(toggles.map((op) => op.id)))
-        if (op != null) op.id
-    };
-    return [
-      for (final op in toggles)
-        if (!stored.contains(op.id)) op
     ];
   }
 
@@ -715,6 +724,7 @@ class SyncClient {
       }
       _loadedSinceEmit.add(goalId);
       _emittedBaseStateOpIds.addAll(baseOps.map((op) => op.id));
+      _noteAppliedToggles(goalOps);
       for (final op in workingOps) {
         _workingOps.putIfAbsent(op.id, () => op);
       }
@@ -1052,6 +1062,7 @@ class SyncClient {
     _logger?.log("Setting unsynced ops: ${newOps.map((e) => e.id)}");
 
     localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
+    _noteAppliedToggles(newOps);
     _pokeOpActivity();
     _perfLog(
         'setUnsyncedOps ${_ms(phaseSw)} (existing=${unsyncedOps.length}, new=${newOps.length})');
@@ -1591,6 +1602,7 @@ class SyncClient {
     // Prime the in-memory op and string caches before loading affected goals so
     // an incoming op already listed in goalOpsIndex resolves without a miss.
     localStore.cacheOps(newSyncedOps);
+    _noteAppliedToggles(newSyncedOps);
 
     final affectedGoalIds = await _computeAffectedGoalIds(newSyncedOps);
 
@@ -1763,6 +1775,7 @@ class SyncClient {
     }
 
     _workingOps.addAll({for (var op in workingOps) op.id: op});
+    _noteAppliedToggles(opsToApply);
 
     if (localStore is CachingLocalStore && baseStateCursor != null) {
       (localStore as CachingLocalStore).evictCachedOps(before: baseStateCursor);
@@ -1894,8 +1907,8 @@ class SyncClient {
 
         // Read before the ops land: a toggle of an op an earlier pull folded
         // in cannot be applied on top of the base it is folded into.
-        final behindBase = await _toggleOpsBehindBase(
-            await _unseenToggleOps(result.ops));
+        final behindBase =
+            await _toggleOpsBehindBase(_unseenToggleOps(result.ops));
         await _persistOps(result.ops, asBase: true);
         if (behindBase.isNotEmpty) {
           // The recompute reads the store, so these ops must be in it.

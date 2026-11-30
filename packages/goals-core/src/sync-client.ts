@@ -101,6 +101,13 @@ export class SyncClient {
    * recompute (glass_goals#447).
    */
   private readonly pullFoldedOpIds = new Set<string>();
+  /**
+   * Disables and enables this client has applied to its own state: written
+   * locally, received, or read with a goal from the store. A pull dedupes
+   * toggles against this, not against the store: another client on the same
+   * device can write a toggle's row before this one applies it.
+   */
+  private readonly appliedToggleOpIds = new Set<string>();
   private readonly pushingOpIds = new Set<string>();
   private readonly goalLoadState = new Map<string, GoalLoadState>();
   private readonly pinCount = new Map<string, number>();
@@ -251,23 +258,30 @@ export class SyncClient {
     return result;
   }
 
-  /**
-   * The disables and enables in [ops] this client has not applied yet. A pull
-   * rereads recent ops, so a toggle in memory or in the store is already in
-   * the state.
-   */
-  private async unseenToggleOps(ops: readonly AnyOp[]): Promise<AnyOp[]> {
-    const toggles = ops.filter(
-      (op) => (isDisableOp(op) || isEnableOp(op)) && !this.workingOps.has(op.id),
-    );
-    if (toggles.length === 0) return toggles;
-    const stored = new Set<string>();
-    for (const op of await this.localStore.loadOpsById(
-      toggles.map((op) => op.id),
-    )) {
-      if (op != null) stored.add(op.id);
+  /** Records the disables and enables in [ops] as applied to this client. */
+  private noteAppliedToggles(ops: Iterable<AnyOp>): void {
+    for (const op of ops) {
+      if (isDisableOp(op) || isEnableOp(op)) this.appliedToggleOpIds.add(op.id);
     }
-    return toggles.filter((op) => !stored.has(op.id));
+  }
+
+  /**
+   * The disables and enables in [ops] this client has not applied yet. A
+   * pull rereads recent ops, so one this client wrote, received or loaded is
+   * already in its state. A stored row alone is not: another client sharing
+   * the store can write it first (glass_goals_devkit#59).
+   */
+  private unseenToggleOps(ops: readonly AnyOp[]): AnyOp[] {
+    const unsyncedIds = new Set(
+      [...this.localStore.getUnsyncedOps()].map((op) => op.id),
+    );
+    return ops.filter(
+      (op) =>
+        (isDisableOp(op) || isEnableOp(op)) &&
+        !this.workingOps.has(op.id) &&
+        !unsyncedIds.has(op.id) &&
+        !this.appliedToggleOpIds.has(op.id),
+    );
   }
 
   /**
@@ -313,6 +327,7 @@ export class SyncClient {
       }
       this.loadedSinceEmit.add(goalId);
       for (const op of baseOps) this.emittedBaseStateOpIds.add(op.id);
+      this.noteAppliedToggles(goalOps);
       for (const op of workingOps) {
         if (!this.workingOps.has(op.id)) this.workingOps.set(op.id, op);
       }
@@ -667,6 +682,7 @@ export class SyncClient {
   private async handleNewUnsyncedOps(newOps: AnyOp[]): Promise<void> {
     const unsyncedOps = this.localStore.getUnsyncedOps();
     void this.localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
+    this.noteAppliedToggles(newOps);
 
     await this.push();
 
@@ -1103,6 +1119,7 @@ export class SyncClient {
     // Prime the in-memory op and string caches before loading affected goals so
     // an incoming op already listed in goalOpsIndex resolves without a miss.
     this.localStore.cacheOps(newSyncedOps);
+    this.noteAppliedToggles(newSyncedOps);
 
     const affectedGoalIds = await this.computeAffectedGoalIds(newSyncedOps);
     for (const goalId of affectedGoalIds) {
@@ -1263,6 +1280,7 @@ export class SyncClient {
     for (const op of workingOps) {
       this.workingOps.set(op.id, op);
     }
+    this.noteAppliedToggles(opsToApply);
     if (this.localStore instanceof CachingLocalStore && baseStateCursor != null) {
       this.localStore.evictCachedOps(baseStateCursor);
     }
@@ -1347,7 +1365,7 @@ export class SyncClient {
       // Read before the ops land: a toggle of an op an earlier pull folded
       // in cannot be applied on top of the base it is folded into.
       const behindBase = await this.toggleOpsBehindBase(
-        await this.unseenToggleOps(result.ops),
+        this.unseenToggleOps(result.ops),
       );
       await this.persistOps(result.ops, true, true);
       if (behindBase.size > 0) {
