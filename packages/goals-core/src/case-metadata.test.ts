@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   CASE_ENTRY_TYPE,
+  CITATION_SHORT_NAME_ENTRY_TYPE,
   REPORTER_ENTRY_TYPE,
   caseGoalLogEntryFromWire,
+  citationShortNameLogEntryFromWire,
+  citationShortNameLogEntryToWire,
+  getCitationShortName,
   caseGoalLogEntryToWire,
   reporterGoalLogEntryFromWire,
   reporterGoalLogEntryToWire,
@@ -90,5 +94,51 @@ describe("ReporterGoalLogEntry", () => {
     expect(pretty?.startPage).toBe(1);
     expect(pretty?.reporterIndex).toBe(1);
     expect(pretty?.caseGoalId).toBeNull();
+  });
+});
+
+describe("CitationShortNameLogEntry (#447)", () => {
+  it("converts a set name between wire and pretty format", () => {
+    const wire = {
+      i: "short-name-1",
+      cT: 1700000000000,
+      t: CITATION_SHORT_NAME_ENTRY_TYPE,
+      sN: "Google Books",
+    };
+    expect(CITATION_SHORT_NAME_ENTRY_TYPE).toBe("cSN");
+    const pretty = citationShortNameLogEntryFromWire(wire);
+    expect(pretty).toEqual({
+      id: "short-name-1",
+      creationTime: 1700000000000,
+      path: undefined,
+      type: "cSN",
+      shortName: "Google Books",
+    });
+    expect(citationShortNameLogEntryToWire(pretty!)).toEqual(wire);
+  });
+
+  it("round-trips a cleared entry without a name", () => {
+    const wire = { i: "short-name-2", cT: 1700000000001, t: "cSN", p: ["parent", "case"] };
+    const pretty = citationShortNameLogEntryFromWire(wire);
+    expect(pretty?.shortName).toBeNull();
+    expect(pretty?.path).toEqual(["parent", "case"]);
+    expect(citationShortNameLogEntryToWire(pretty!)).toEqual(wire);
+    expect(citationShortNameLogEntryFromWire({ ...wire, sN: null })?.shortName).toBeNull();
+  });
+
+  it("ignores other entry types", () => {
+    expect(citationShortNameLogEntryFromWire({ i: "x", cT: 0, t: "case", n: "A v. B" })).toBeNull();
+  });
+
+  it("reads the newest entry of a newest-first log; clearing restores none", () => {
+    const set = { id: "set", creationTime: 2, type: "cSN", shortName: "Warhol Found." };
+    const edit = { id: "edit", creationTime: 3, type: "cSN", shortName: "  Warhol  " };
+    const clear = { id: "clear", creationTime: 4, type: "cSN", shortName: null };
+    const caseEntry = { id: "case", creationTime: 1, type: "case", name: "Andy Warhol Found. v. Goldsmith" };
+    expect(getCitationShortName([caseEntry])).toBeNull();
+    expect(getCitationShortName([set, caseEntry])).toBe("Warhol Found.");
+    expect(getCitationShortName([edit, set, caseEntry])).toBe("Warhol");
+    expect(getCitationShortName([clear, edit, set, caseEntry])).toBeNull();
+    expect(getCitationShortName([{ ...clear, shortName: "   " }, set])).toBeNull();
   });
 });
