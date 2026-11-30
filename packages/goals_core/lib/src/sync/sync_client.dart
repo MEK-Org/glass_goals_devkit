@@ -82,6 +82,12 @@ class SyncClient {
   /// Ops received from the server since the base state was computed.
   final Map<String, Op> _workingOps = {};
 
+  /// Ops a pull folded into [_baseState] ahead of [_baseStateCursor]: the
+  /// working ops at the time, and pulled ops after the cursor. An undo or
+  /// redo of one cannot be applied on top of the base, so it takes the
+  /// per-goal recompute (glass_goals#447).
+  final Set<String> _pullFoldedOpIds = {};
+
   /// Ids of unsynced ops with a push in flight, so concurrent pushes don't
   /// send them twice.
   final Set<String> _pushingOpIds = {};
@@ -236,6 +242,8 @@ class SyncClient {
 
     // it's possible the base was updated during sync, so we set it again
     _baseStateCursor = localStore.cursor;
+    // The ops this first pull folded in are now at or before the cursor.
+    _pullFoldedOpIds.retainAll(_workingOps.keys);
 
     final futures = <Future<void>>[];
     for (final goalId in getRootGoalIds()) {
@@ -513,6 +521,7 @@ class SyncClient {
 
     for (final op in foldedOps) {
       _workingOps.remove(op.id);
+      _pullFoldedOpIds.remove(op.id);
       if (_emittedWorkingStateOpIds.remove(op.id)) {
         _foldedOpCount++;
       }
@@ -601,12 +610,12 @@ class SyncClient {
   }
 
   /// Of [ops], the disables and enables whose target is already in the
-  /// base, each with the reason. Their target is no longer in memory, so
-  /// applying them takes a recompute of the goals it touches.
+  /// base, each with the reason: a pull folded the target in ahead of the
+  /// cursor, or the target is at or before the cursor and no longer in
+  /// memory. Applying them takes a recompute of the goals it touches.
   Future<Map<Op, String>> _toggleOpsBehindBase(Iterable<Op> ops) async {
     final result = <Op, String>{};
     final baseStateCursor = _baseStateCursor;
-    if (baseStateCursor == null) return result;
     for (final op in ops) {
       final String targetId;
       final String kind;
@@ -620,6 +629,12 @@ class SyncClient {
         default:
           continue;
       }
+      // Checked first: a pull folds ops in with or without a base cursor.
+      if (_pullFoldedOpIds.contains(targetId)) {
+        result[op] = '$kind of an op a pull folded into the base';
+        continue;
+      }
+      if (baseStateCursor == null) continue;
       if (_lookupOpInMemory(targetId) != null) continue;
       final target = (await localStore.loadOpsById([targetId])).firstOrNull;
       if (target == null ||
@@ -1526,6 +1541,19 @@ class SyncClient {
     return disabledOps;
   }
 
+  /// Records the ops a pull just folded into the base ahead of the cursor:
+  /// every working op, and each pulled op after the cursor.
+  void _notePullFolded(Iterable<Op> pulledOps) {
+    final baseStateCursor = _baseStateCursor;
+    _pullFoldedOpIds.addAll(_workingOps.keys);
+    for (final op in pulledOps) {
+      if (baseStateCursor == null ||
+          !op.hlcTimestamp.comesBeforeOrEquals(baseStateCursor)) {
+        _pullFoldedOpIds.add(op.id);
+      }
+    }
+  }
+
   Future<void> _persistOps(
     Iterable<Op> newSyncedOps, {
     bool loadAffectedGoals = true,
@@ -1534,6 +1562,7 @@ class SyncClient {
     if (newSyncedOps.isEmpty) {
       if (asBase) {
         _baseState = _computeStateFromBase(_workingOps.values);
+        _notePullFolded(newSyncedOps);
       }
       return;
     }
@@ -1576,6 +1605,7 @@ class SyncClient {
     );
     if (asBase) {
       _baseState = state;
+      _notePullFolded(newSyncedOps);
       for (final op in newSyncedOps) {
         if (!_emittedWorkingStateOpIds.contains(op.id)) {
           _emittedBaseStateOpIds.add(op.id);
