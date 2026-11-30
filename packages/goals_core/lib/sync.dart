@@ -3,6 +3,7 @@ library;
 export 'src/sync/sync_client.dart';
 export 'src/sync/initial_op_fetcher.dart';
 export 'src/sync/persistence_service.dart';
+export 'src/sync/push_retry_policy.dart';
 export 'src/sync/sync_repository.dart';
 export 'src/sync/local_store.dart';
 export 'src/sync/sync_logger.dart';

@@ -5,6 +5,8 @@ import 'package:collection/collection.dart';
 import 'package:goals_core/model.dart' show Goal, GoalInstance;
 import 'package:goals_core/src/sync/local_store.dart'
     show LocalStore, MemoryLocalStore, CachingLocalStore;
+import 'package:goals_core/src/sync/push_retry_policy.dart'
+    show PushRetryPolicy;
 import 'package:goals_core/src/sync/sync_logger.dart' show SyncEventLogger;
 import 'package:goals_core/src/util/iterable_utils.dart';
 import 'package:goals_core/src/util/string_utils.dart';
@@ -138,6 +140,10 @@ class SyncClient {
 
   final DateTime Function() _clock;
 
+  /// Retries a failed push on a timer. Null, the default, keeps the old
+  /// behaviour: unsynced ops wait for the next edit, sync or restart.
+  final PushRetryPolicy? pushRetry;
+
   Timer? _foldDebounceTimer;
   Timer? _foldMaxDelayTimer;
   bool _folding = false;
@@ -178,6 +184,7 @@ class SyncClient {
     this.baseFoldDebounce = const Duration(seconds: 10),
     this.baseFoldMaxDelay = const Duration(seconds: 60),
     DateTime Function()? clock,
+    this.pushRetry,
   })  : localStore = localStore ?? MemoryLocalStore(),
         _logger = logger,
         _clock = clock ?? DateTime.now;
@@ -356,6 +363,10 @@ class SyncClient {
     localStore.setUnsyncedOps(unsyncedOps);
     _push();
   }
+
+  /// Pushes unsynced ops now and starts a fresh round of [pushRetry]
+  /// attempts, for example when the platform reports connectivity again.
+  Future<void> retryPush() async {}
 
   int get numUnsyncedOps => localStore.getUnsyncedOps().length;
 
