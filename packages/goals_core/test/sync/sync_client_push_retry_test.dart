@@ -334,7 +334,8 @@ void main() {
 
           if (viaReconnect) {
             client.retryPush();
-            async.flushMicrotasks();
+            // Also runs the save's zero-length delay to its result.
+            async.elapse(Duration.zero);
           } else {
             async.elapse(const Duration(seconds: 2));
           }
