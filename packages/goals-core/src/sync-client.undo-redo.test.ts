@@ -290,3 +290,91 @@ describe("undo/redo replays the same after a restart (#38)", () => {
     await replayed.dispose();
   });
 });
+
+// glass_goals#447: sync() pulls with the working ops folded into the base
+// state. An undo of a synced working op then has to take the per-goal
+// recompute, or the disabled entry stays in the writer's own state. A text
+// change looked fine only because re-applying the creation op overwrote it.
+// The Dart twin is in sync_client_undo_redo_test.dart.
+describe("undo/redo of a synced op after sync() (glass_goals#447)", () => {
+  async function settle(persistence: MemoryPersistenceService): Promise<void> {
+    for (let i = 0; i < 4; i++) {
+      await persistence.settled();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  }
+
+  const note = (id: string, text: string) =>
+    ({ id, creationTime: 1, type: "note", text }) as unknown as LogEntry;
+
+  async function syncedClient(): Promise<{
+    client: SyncClient;
+    persistence: MemoryPersistenceService;
+  }> {
+    const persistence = new MemoryPersistenceService();
+    const client = new SyncClient(persistence, new MemoryLocalStore());
+    await client.init();
+    return { client, persistence };
+  }
+
+  const loadedNotes = async (client: SyncClient, goalId: string) =>
+    ((await client.loadGoal(goalId))?.log ?? [])
+      .filter((e) => e.type === "note")
+      .map((e) => (e as unknown as { text: string }).text);
+
+  it("undoes and redoes a synced log entry after sync()", async () => {
+    const { client, persistence } = await syncedClient();
+    await client.modifyGoal({ id: "g", text: "Doc" });
+    await client.modifyGoal({ id: "g", logEntry: note("note-1", "a note") });
+    await settle(persistence);
+    await client.sync();
+    await settle(persistence);
+    expect(noteTexts(client, "g")).toEqual(["a note"]);
+
+    await client.undo();
+    expect(noteTexts(client, "g")).toEqual([]);
+    expect(await loadedNotes(client, "g")).toEqual([]);
+    await client.redo();
+    expect(noteTexts(client, "g")).toEqual(["a note"]);
+    expect(await loadedNotes(client, "g")).toEqual(["a note"]);
+    await client.undo();
+    expect(noteTexts(client, "g")).toEqual([]);
+    expect(textOf(client, "g")).toBe("Doc");
+    await client.dispose();
+  });
+
+  it("undoes the second of two synced log entries after sync()", async () => {
+    const { client, persistence } = await syncedClient();
+    await client.modifyGoal({ id: "g", text: "Doc" });
+    await client.modifyGoal({ id: "g", logEntry: note("note-1", "first") });
+    await settle(persistence);
+    await client.sync();
+    await client.modifyGoal({ id: "g", logEntry: note("note-2", "second") });
+    await settle(persistence);
+    await client.sync();
+    await settle(persistence);
+    expect([...noteTexts(client, "g")].sort()).toEqual(["first", "second"]);
+
+    await client.undo();
+    expect(noteTexts(client, "g")).toEqual(["first"]);
+    expect(await loadedNotes(client, "g")).toEqual(["first"]);
+    await client.redo();
+    expect([...noteTexts(client, "g")].sort()).toEqual(["first", "second"]);
+    await client.dispose();
+  });
+
+  it("control: undoes a synced text change after sync()", async () => {
+    const { client, persistence } = await syncedClient();
+    await client.modifyGoal({ id: "g", text: "Original" });
+    await client.modifyGoal({ id: "g", text: "Changed" });
+    await settle(persistence);
+    await client.sync();
+    await settle(persistence);
+
+    await client.undo();
+    expect(textOf(client, "g")).toBe("Original");
+    await client.redo();
+    expect(textOf(client, "g")).toBe("Changed");
+    await client.dispose();
+  });
+});
