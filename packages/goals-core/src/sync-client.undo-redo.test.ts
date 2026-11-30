@@ -492,14 +492,15 @@ describe("undo/redo of a synced op after sync() (glass_goals#447)", () => {
     }
   }
 
-  async function writerAndQuietPeer() {
+  async function writerAndQuietPeer<S extends MemoryLocalStore = MemoryLocalStore>(
+    peerStore: S = new MemoryLocalStore() as S,
+  ) {
     const server = new HistoryPersistence();
     const writer = new SyncClient(server, new MemoryLocalStore());
     await writer.init();
     await writer.modifyGoal({ id: "g", text: "Doc" });
     await writerSyncs(writer, server);
 
-    const peerStore = new MemoryLocalStore();
     const peer = new SyncClient(new QuietPeerPersistence(server), peerStore);
     await peer.init();
     await peer.sync();
@@ -677,4 +678,122 @@ describe("undo/redo of a synced op after sync() (glass_goals#447)", () => {
     await peer.dispose();
     await fresh.dispose();
   });
+
+  // A pull can fail after it has read a toggle: another goal in the same
+  // batch fails to load, so the cursor stays before the batch, or the
+  // recompute itself fails a read after the store cursor already covers the
+  // toggle's row. The ordinary retry must still bring the resident goal
+  // current (MEK-Org/glass_goals_devkit#59 review).
+
+  /** Fails the next read of each armed goal's ops, once. */
+  class FlakyReadStore extends MemoryLocalStore {
+    readonly failNext = new Set<string>();
+    readonly failed: string[] = [];
+    override async loadOpsForGoal(goalId: string): Promise<AnyOp[]> {
+      if (this.failNext.delete(goalId)) {
+        this.failed.push(goalId);
+        throw new Error(`injected read failure: ${goalId}`);
+      }
+      return super.loadOpsForGoal(goalId);
+    }
+  }
+
+  for (const kind of ["undo", "redo"] as const) {
+    const before = kind === "undo" ? ["a note"] : [];
+    const after = kind === "undo" ? [] : ["a note"];
+
+    /**
+     * The writer adds a note, (for a redo) undoes it, and the peer pulls
+     * both, so the note is folded into the peer's base.
+     */
+    async function residentPeer() {
+      const peerStore = new FlakyReadStore();
+      const { writer, peer, server } = await writerAndQuietPeer(peerStore);
+      await writer.modifyGoal({ id: "g", logEntry: note("note-1", "a note") });
+      await writerSyncs(writer, server);
+      if (kind === "redo") {
+        await writer.undo();
+        await writerSyncs(writer, server);
+      }
+      await peer.sync();
+      await expectPeerNotes(peer, before, "setup pulled");
+      return { writer, peer, server, peerStore };
+    }
+
+    async function toggle(writer: SyncClient): Promise<void> {
+      if (kind === "undo") {
+        await writer.undo();
+      } else {
+        await writer.redo();
+      }
+    }
+
+    async function expectFreshReplay(server: HistoryPersistence) {
+      const fresh = new SyncClient(
+        new QuietPeerPersistence(server),
+        new MemoryLocalStore(),
+      );
+      await fresh.init();
+      await expectPeerNotes(fresh, after, "fresh replay");
+      await fresh.dispose();
+    }
+
+    it(`a resident peer retries a pulled ${kind} after another goal fails to load`, async () => {
+      const { writer, peer, server, peerStore } = await residentPeer();
+
+      await toggle(writer);
+      await writer.modifyGoal({ id: "h", text: "Other" });
+      await writerSyncs(writer, server);
+      const cursor = peerStore.cursor;
+
+      peerStore.failNext.add("h");
+      await expect(peer.sync(), "first pull").rejects.toThrow(
+        "injected read failure: h",
+      );
+      expect(peerStore.failed, "the other goal's read failed").toEqual(["h"]);
+      await peerStore.settled();
+      expect(peerStore.cursor, "cursor stays before the batch").toBe(cursor);
+
+      await peer.sync();
+      await diag(`retryBatch.${kind}`, peer, peerStore);
+      await expectPeerNotes(peer, after, `${kind} after retry`);
+      expect((await peer.loadGoal("h"))?.text, "other goal loaded").toBe("Other");
+
+      await expectFreshReplay(server);
+      await writer.dispose();
+      await peer.dispose();
+    });
+
+    it(`a resident peer retries a pulled ${kind} whose recompute failed`, async () => {
+      const { writer, peer, server, peerStore } = await residentPeer();
+
+      await toggle(writer);
+      await writerSyncs(writer, server);
+      const pulledToggle = [...server.history.values()]
+        .filter((op) => op.type === "disable" || op.type === "enable")
+        .sort((a, b) =>
+          a.hlcTimestamp < b.hlcTimestamp ? -1 : a.hlcTimestamp > b.hlcTimestamp ? 1 : 0,
+        )
+        .pop()!;
+
+      peerStore.failNext.add("g");
+      await expect(peer.sync(), "first pull").rejects.toThrow(
+        "injected read failure: g",
+      );
+      expect(peerStore.failed, "the recompute's read failed").toEqual(["g"]);
+      await peerStore.settled();
+      expect(
+        peerStore.cursor! >= pulledToggle.hlcTimestamp,
+        "store cursor covers the toggle's row",
+      ).toBe(true);
+
+      await peer.sync();
+      await diag(`retryRecompute.${kind}`, peer, peerStore);
+      await expectPeerNotes(peer, after, `${kind} after retry`);
+
+      await expectFreshReplay(server);
+      await writer.dispose();
+      await peer.dispose();
+    });
+  }
 });
