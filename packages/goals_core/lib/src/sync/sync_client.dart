@@ -94,6 +94,12 @@ class SyncClient {
   /// same device can write a toggle's row before this one applies it.
   final Set<String> _appliedToggleOpIds = {};
 
+  /// Ops whose goals need the per-goal recompute, by id, with the reason.
+  /// An op leaves only once its recompute succeeds, so a pull or recompute
+  /// that fails keeps it for the next pull even when the store cursor
+  /// already covers its row (glass_goals_devkit#59).
+  final Map<String, (Op, String)> _pendingRecompute = {};
+
   /// Ids of unsynced ops with a push in flight, so concurrent pushes don't
   /// send them twice.
   final Set<String> _pushingOpIds = {};
@@ -307,11 +313,8 @@ class SyncClient {
             ...await _toggleOpsBehindBase(ops.where((op) =>
                 !lateOps.contains(op) && !ownEchoIds.contains(op.id))),
           };
-          if (behindBase.isNotEmpty) {
-            // The recompute reads the store, so these ops must be in it.
-            await localStore.settled();
-            await _recomputeGoalsBehindBase(behindBase, source: 'remote');
-          }
+          _queueRecompute(behindBase);
+          await _recomputePending(source: 'remote');
 
           if (_disposed) return;
           _computeAndEmitUnsyncedState(
@@ -653,11 +656,39 @@ class SyncClient {
   }
 
   /// Records the disables and enables in [ops] as applied to this client's
-  /// state.
+  /// state, except those still waiting for their recompute.
   void _noteAppliedToggles(Iterable<Op> ops) {
     for (final op in ops) {
-      if (op is DisableOp || op is EnableOp) _appliedToggleOpIds.add(op.id);
+      if ((op is DisableOp || op is EnableOp) &&
+          !_pendingRecompute.containsKey(op.id)) {
+        _appliedToggleOpIds.add(op.id);
+      }
     }
+  }
+
+  /// Queues [ops] for the per-goal recompute, before anything can fail.
+  void _queueRecompute(Map<Op, String> ops) {
+    for (final MapEntry(key: op, value: cause) in ops.entries) {
+      _pendingRecompute[op.id] = (op, cause);
+    }
+  }
+
+  /// Recomputes the goals of every queued op, this call's and any an
+  /// earlier failure left, then marks those ops applied. On failure they
+  /// stay queued.
+  Future<void> _recomputePending({required String source}) async {
+    if (_pendingRecompute.isEmpty) return;
+    final ops = {for (final (op, cause) in _pendingRecompute.values) op: cause};
+    // The recompute reads the store, so these ops must be in it.
+    await localStore.settled();
+    await _recomputeGoalsBehindBase(ops, source: source);
+    if (_disposed) return;
+    for (final op in ops.keys) {
+      if (identical(_pendingRecompute[op.id]?.$1, op)) {
+        _pendingRecompute.remove(op.id);
+      }
+    }
+    _noteAppliedToggles(ops.keys);
   }
 
   /// The disables and enables in [ops] this client has not applied yet. A
@@ -1602,7 +1633,6 @@ class SyncClient {
     // Prime the in-memory op and string caches before loading affected goals so
     // an incoming op already listed in goalOpsIndex resolves without a miss.
     localStore.cacheOps(newSyncedOps);
-    _noteAppliedToggles(newSyncedOps);
 
     final affectedGoalIds = await _computeAffectedGoalIds(newSyncedOps);
 
@@ -1704,6 +1734,8 @@ class SyncClient {
     // so we don't need to wait.
     localStore.storeSyncedOps(newSyncedOps);
     _storeSeq++;
+    // Only now is every affected goal's state built from these ops.
+    _noteAppliedToggles(newSyncedOps);
 
     _maybeEvict();
   }
@@ -1907,14 +1939,10 @@ class SyncClient {
 
         // Read before the ops land: a toggle of an op an earlier pull folded
         // in cannot be applied on top of the base it is folded into.
-        final behindBase =
-            await _toggleOpsBehindBase(_unseenToggleOps(result.ops));
+        _queueRecompute(
+            await _toggleOpsBehindBase(_unseenToggleOps(result.ops)));
         await _persistOps(result.ops, asBase: true);
-        if (behindBase.isNotEmpty) {
-          // The recompute reads the store, so these ops must be in it.
-          await localStore.settled();
-          await _recomputeGoalsBehindBase(behindBase, source: 'pull');
-        }
+        await _recomputePending(source: 'pull');
         if (result.ops.length >= batchSize) {
           await localStore.settled();
         }

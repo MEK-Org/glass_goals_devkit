@@ -108,6 +108,13 @@ export class SyncClient {
    * device can write a toggle's row before this one applies it.
    */
   private readonly appliedToggleOpIds = new Set<string>();
+  /**
+   * Ops whose goals need the per-goal recompute, by id, with the reason. An
+   * op leaves only once its recompute succeeds, so a pull or recompute that
+   * fails keeps it for the next pull even when the store cursor already
+   * covers its row (glass_goals_devkit#59).
+   */
+  private readonly pendingRecompute = new Map<string, [AnyOp, string]>();
   private readonly pushingOpIds = new Set<string>();
   private readonly goalLoadState = new Map<string, GoalLoadState>();
   private readonly pinCount = new Map<string, number>();
@@ -216,11 +223,8 @@ export class SyncClient {
     )) {
       behindBase.set(op, cause);
     }
-    if (behindBase.size > 0) {
-      // The recompute reads the store, so these ops must be in it.
-      await this.localStore.settled();
-      await this.recomputeGoalsBehindBase(behindBase, "remote");
-    }
+    this.queueRecompute(behindBase);
+    await this.recomputePending("remote");
 
     this.computeAndEmitUnsyncedState(trigger, affectedIds);
   }
@@ -258,11 +262,42 @@ export class SyncClient {
     return result;
   }
 
-  /** Records the disables and enables in [ops] as applied to this client. */
+  /**
+   * Records the disables and enables in [ops] as applied to this client,
+   * except those still waiting for their recompute.
+   */
   private noteAppliedToggles(ops: Iterable<AnyOp>): void {
     for (const op of ops) {
-      if (isDisableOp(op) || isEnableOp(op)) this.appliedToggleOpIds.add(op.id);
+      if (
+        (isDisableOp(op) || isEnableOp(op)) &&
+        !this.pendingRecompute.has(op.id)
+      ) {
+        this.appliedToggleOpIds.add(op.id);
+      }
     }
+  }
+
+  /** Queues [ops] for the per-goal recompute, before anything can fail. */
+  private queueRecompute(ops: Map<AnyOp, string>): void {
+    for (const [op, cause] of ops) this.pendingRecompute.set(op.id, [op, cause]);
+  }
+
+  /**
+   * Recomputes the goals of every queued op, this call's and any an earlier
+   * failure left, then marks those ops applied. On failure they stay queued.
+   */
+  private async recomputePending(source: string): Promise<void> {
+    if (this.pendingRecompute.size === 0) return;
+    const ops = new Map<AnyOp, string>(this.pendingRecompute.values());
+    // The recompute reads the store, so these ops must be in it.
+    await this.localStore.settled();
+    await this.recomputeGoalsBehindBase(ops, source);
+    for (const op of ops.keys()) {
+      if (this.pendingRecompute.get(op.id)?.[0] === op) {
+        this.pendingRecompute.delete(op.id);
+      }
+    }
+    this.noteAppliedToggles(ops.keys());
   }
 
   /**
@@ -1119,7 +1154,6 @@ export class SyncClient {
     // Prime the in-memory op and string caches before loading affected goals so
     // an incoming op already listed in goalOpsIndex resolves without a miss.
     this.localStore.cacheOps(newSyncedOps);
-    this.noteAppliedToggles(newSyncedOps);
 
     const affectedGoalIds = await this.computeAffectedGoalIds(newSyncedOps);
     for (const goalId of affectedGoalIds) {
@@ -1203,6 +1237,8 @@ export class SyncClient {
 
     this.acknowledgeReceivedOps(newSyncedOps);
     this.localStore.storeSyncedOps(newSyncedOps).catch(this.onError);
+    // Only now is every affected goal's state built from these ops.
+    this.noteAppliedToggles(newSyncedOps);
     this.maybeEvict();
   }
 
@@ -1364,15 +1400,11 @@ export class SyncClient {
       }
       // Read before the ops land: a toggle of an op an earlier pull folded
       // in cannot be applied on top of the base it is folded into.
-      const behindBase = await this.toggleOpsBehindBase(
-        this.unseenToggleOps(result.ops),
+      this.queueRecompute(
+        await this.toggleOpsBehindBase(this.unseenToggleOps(result.ops)),
       );
       await this.persistOps(result.ops, true, true);
-      if (behindBase.size > 0) {
-        // The recompute reads the store, so these ops must be in it.
-        await this.localStore.settled();
-        await this.recomputeGoalsBehindBase(behindBase, "pull");
-      }
+      await this.recomputePending("pull");
       if (result.ops.length >= batchSize) {
         await this.localStore.settled();
       }
