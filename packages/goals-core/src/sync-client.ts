@@ -112,9 +112,14 @@ export class SyncClient {
    * Ops whose goals need the per-goal recompute, by id, with the reason. An
    * op leaves only once its recompute succeeds, so a pull or recompute that
    * fails keeps it for the next pull even when the store cursor already
-   * covers its row (glass_goals_devkit#59).
+   * covers its row. A recompute reads the store, so it takes only ops whose
+   * rows are [written]: queued for the store by the delivery that brought
+   * them, whichever caller drains the queue (glass_goals_devkit#59).
    */
-  private readonly pendingRecompute = new Map<string, [AnyOp, string]>();
+  private readonly pendingRecompute = new Map<
+    string,
+    { op: AnyOp; cause: string; written: boolean }
+  >();
   private readonly pushingOpIds = new Set<string>();
   private readonly goalLoadState = new Map<string, GoalLoadState>();
   private readonly pinCount = new Map<string, number>();
@@ -223,7 +228,8 @@ export class SyncClient {
     )) {
       behindBase.set(op, cause);
     }
-    this.queueRecompute(behindBase);
+    // persistOps above has queued these rows for the store.
+    this.queueRecompute(behindBase, true);
     await this.recomputePending("remote");
 
     this.computeAndEmitUnsyncedState(trigger, affectedIds);
@@ -277,23 +283,46 @@ export class SyncClient {
     }
   }
 
-  /** Queues [ops] for the per-goal recompute, before anything can fail. */
-  private queueRecompute(ops: Map<AnyOp, string>): void {
-    for (const [op, cause] of ops) this.pendingRecompute.set(op.id, [op, cause]);
+  /**
+   * Queues [ops] for the per-goal recompute, before anything can fail. Unless
+   * their rows are already [written], no recompute takes them until
+   * persistOps queues those rows for the store.
+   */
+  private queueRecompute(ops: Map<AnyOp, string>, written: boolean): void {
+    for (const [op, cause] of ops) {
+      const queued = this.pendingRecompute.get(op.id);
+      this.pendingRecompute.set(op.id, {
+        op,
+        cause,
+        written: written || (queued?.written ?? false),
+      });
+    }
+  }
+
+  /** Marks the queued ops among [ops] written: their rows are queued. */
+  private notePendingWritten(ops: readonly AnyOp[]): void {
+    for (const op of ops) {
+      const queued = this.pendingRecompute.get(op.id);
+      if (queued != null) queued.written = true;
+    }
   }
 
   /**
-   * Recomputes the goals of every queued op, this call's and any an earlier
-   * failure left, then marks those ops applied. On failure they stay queued.
+   * Recomputes the goals of every queued op whose row is written, this
+   * call's and any an earlier failure or another delivery left, then marks
+   * those ops applied. On failure they stay queued.
    */
   private async recomputePending(source: string): Promise<void> {
-    if (this.pendingRecompute.size === 0) return;
-    const ops = new Map<AnyOp, string>(this.pendingRecompute.values());
+    const ops = new Map<AnyOp, string>();
+    for (const { op, cause, written } of this.pendingRecompute.values()) {
+      if (written) ops.set(op, cause);
+    }
+    if (ops.size === 0) return;
     // The recompute reads the store, so these ops must be in it.
     await this.localStore.settled();
     await this.recomputeGoalsBehindBase(ops, source);
     for (const op of ops.keys()) {
-      if (this.pendingRecompute.get(op.id)?.[0] === op) {
+      if (this.pendingRecompute.get(op.id)?.op === op) {
         this.pendingRecompute.delete(op.id);
       }
     }
@@ -1237,6 +1266,8 @@ export class SyncClient {
 
     this.acknowledgeReceivedOps(newSyncedOps);
     this.localStore.storeSyncedOps(newSyncedOps).catch(this.onError);
+    // A recompute that settles the store now reads these rows.
+    this.notePendingWritten(newSyncedOps);
     // Only now is every affected goal's state built from these ops.
     this.noteAppliedToggles(newSyncedOps);
     this.maybeEvict();
@@ -1399,9 +1430,12 @@ export class SyncClient {
         this.hlc = this.hlc.receive(HLC.unpack(op.hlcTimestamp));
       }
       // Read before the ops land: a toggle of an op an earlier pull folded
-      // in cannot be applied on top of the base it is folded into.
+      // in cannot be applied on top of the base it is folded into. Queued
+      // unwritten: a delivery that finishes while this pull waits must not
+      // recompute from a store that lacks these rows.
       this.queueRecompute(
         await this.toggleOpsBehindBase(this.unseenToggleOps(result.ops)),
+        false,
       );
       await this.persistOps(result.ops, true, true);
       await this.recomputePending("pull");

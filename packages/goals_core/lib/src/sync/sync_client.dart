@@ -97,8 +97,10 @@ class SyncClient {
   /// Ops whose goals need the per-goal recompute, by id, with the reason.
   /// An op leaves only once its recompute succeeds, so a pull or recompute
   /// that fails keeps it for the next pull even when the store cursor
-  /// already covers its row (glass_goals_devkit#59).
-  final Map<String, (Op, String)> _pendingRecompute = {};
+  /// already covers its row. A recompute reads the store, so it takes only
+  /// ops whose rows are written: queued for the store by the delivery that
+  /// brought them, whichever caller drains the queue (glass_goals_devkit#59).
+  final Map<String, _PendingRecompute> _pendingRecompute = {};
 
   /// Ids of unsynced ops with a push in flight, so concurrent pushes don't
   /// send them twice.
@@ -313,7 +315,8 @@ class SyncClient {
             ...await _toggleOpsBehindBase(ops.where((op) =>
                 !lateOps.contains(op) && !ownEchoIds.contains(op.id))),
           };
-          _queueRecompute(behindBase);
+          // _persistOps above has queued these rows for the store.
+          _queueRecompute(behindBase, written: true);
           await _recomputePending(source: 'remote');
 
           if (_disposed) return;
@@ -667,24 +670,38 @@ class SyncClient {
   }
 
   /// Queues [ops] for the per-goal recompute, before anything can fail.
-  void _queueRecompute(Map<Op, String> ops) {
+  /// Unless their rows are already [written], no recompute takes them until
+  /// [_persistOps] queues those rows for the store.
+  void _queueRecompute(Map<Op, String> ops, {required bool written}) {
     for (final MapEntry(key: op, value: cause) in ops.entries) {
-      _pendingRecompute[op.id] = (op, cause);
+      final queued = _pendingRecompute[op.id];
+      _pendingRecompute[op.id] = _PendingRecompute(op, cause,
+          written: written || (queued?.written ?? false));
     }
   }
 
-  /// Recomputes the goals of every queued op, this call's and any an
-  /// earlier failure left, then marks those ops applied. On failure they
-  /// stay queued.
+  /// Marks the queued ops among [ops] written: their rows are queued.
+  void _notePendingWritten(Iterable<Op> ops) {
+    for (final op in ops) {
+      _pendingRecompute[op.id]?.written = true;
+    }
+  }
+
+  /// Recomputes the goals of every queued op whose row is written, this
+  /// call's and any an earlier failure or another delivery left, then marks
+  /// those ops applied. On failure they stay queued.
   Future<void> _recomputePending({required String source}) async {
-    if (_pendingRecompute.isEmpty) return;
-    final ops = {for (final (op, cause) in _pendingRecompute.values) op: cause};
+    final ops = {
+      for (final queued in _pendingRecompute.values)
+        if (queued.written) queued.op: queued.cause,
+    };
+    if (ops.isEmpty) return;
     // The recompute reads the store, so these ops must be in it.
     await localStore.settled();
     await _recomputeGoalsBehindBase(ops, source: source);
     if (_disposed) return;
     for (final op in ops.keys) {
-      if (identical(_pendingRecompute[op.id]?.$1, op)) {
+      if (identical(_pendingRecompute[op.id]?.op, op)) {
         _pendingRecompute.remove(op.id);
       }
     }
@@ -1734,6 +1751,8 @@ class SyncClient {
     // so we don't need to wait.
     localStore.storeSyncedOps(newSyncedOps);
     _storeSeq++;
+    // A recompute that settles the store now reads these rows.
+    _notePendingWritten(newSyncedOps);
     // Only now is every affected goal's state built from these ops.
     _noteAppliedToggles(newSyncedOps);
 
@@ -1938,9 +1957,12 @@ class SyncClient {
         }
 
         // Read before the ops land: a toggle of an op an earlier pull folded
-        // in cannot be applied on top of the base it is folded into.
+        // in cannot be applied on top of the base it is folded into. Queued
+        // unwritten: a delivery that finishes while this pull waits must not
+        // recompute from a store that lacks these rows.
         _queueRecompute(
-            await _toggleOpsBehindBase(_unseenToggleOps(result.ops)));
+            await _toggleOpsBehindBase(_unseenToggleOps(result.ops)),
+            written: false);
         await _persistOps(result.ops, asBase: true);
         await _recomputePending(source: 'pull');
         if (result.ops.length >= batchSize) {
@@ -2342,4 +2364,14 @@ class WatchedGoalSet {
     }
     await _output.close();
   }
+}
+
+/// An op queued for the per-goal recompute, with the reason, and whether
+/// its row is queued for the store yet.
+class _PendingRecompute {
+  _PendingRecompute(this.op, this.cause, {required this.written});
+
+  final Op op;
+  final String cause;
+  bool written;
 }
