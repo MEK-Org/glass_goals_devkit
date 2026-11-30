@@ -646,6 +646,27 @@ class SyncClient {
     return result;
   }
 
+  /// The disables and enables in [ops] this client has not applied yet. A
+  /// pull rereads recent ops, so a toggle in memory or in the store is
+  /// already in the state.
+  Future<List<Op>> _unseenToggleOps(Iterable<Op> ops) async {
+    final toggles = [
+      for (final op in ops)
+        if ((op is DisableOp || op is EnableOp) &&
+            !_workingOps.containsKey(op.id))
+          op
+    ];
+    if (toggles.isEmpty) return toggles;
+    final stored = {
+      for (final op in await localStore.loadOpsById(toggles.map((op) => op.id)))
+        if (op != null) op.id
+    };
+    return [
+      for (final op in toggles)
+        if (!stored.contains(op.id)) op
+    ];
+  }
+
   /// Recomputes the base entry of each loaded goal touched by [ops] from
   /// its stored ops, in place. This is the slow path for an op the working
   /// ops cannot express; it is per goal, never a rebuild of everything.
@@ -1871,7 +1892,16 @@ class SyncClient {
           hlc = hlc.receive(HLC.unpack(op.hlcTimestamp), now: _nowMs());
         }
 
+        // Read before the ops land: a toggle of an op an earlier pull folded
+        // in cannot be applied on top of the base it is folded into.
+        final behindBase = await _toggleOpsBehindBase(
+            await _unseenToggleOps(result.ops));
         await _persistOps(result.ops, asBase: true);
+        if (behindBase.isNotEmpty) {
+          // The recompute reads the store, so these ops must be in it.
+          await localStore.settled();
+          await _recomputeGoalsBehindBase(behindBase, source: 'pull');
+        }
         if (result.ops.length >= batchSize) {
           await localStore.settled();
         }
