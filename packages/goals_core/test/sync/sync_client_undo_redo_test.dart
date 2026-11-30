@@ -21,6 +21,43 @@ List<String?> _notes(SyncClient client, String goalId) => [
         if (entry is NoteLogEntry) entry.text
     ];
 
+/// A server double that keeps every op it was ever sent, so a peer that
+/// pulls later still finds ops from earlier saves.
+class _HistoryPersistence extends MemoryPersistenceService {
+  final Map<String, Op> history = {};
+
+  @override
+  Future<void> save(Iterable<Op> ops) {
+    for (final op in ops) {
+      history[op.id] = op;
+    }
+    return super.save(ops);
+  }
+}
+
+/// A peer's view of [_HistoryPersistence] with its live listener paused: it
+/// only sees ops when it pulls.
+class _QuietPeerPersistence extends MemoryPersistenceService {
+  final _HistoryPersistence server;
+  _QuietPeerPersistence(this.server);
+
+  @override
+  Future<LoadOpsResp> load({String? cursor, int? limit}) {
+    ops = server.history.values.toList()
+      ..sort((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp));
+    return super.load(cursor: cursor, limit: limit);
+  }
+
+  @override
+  Future<String?> loadString(String entryId) => server.loadString(entryId);
+
+  @override
+  Future<void> save(Iterable<Op> ops) => server.save(ops);
+
+  @override
+  Stream<(Iterable<Op>, String)> stream(_) => const Stream.empty();
+}
+
 void main() {
   group('SyncClient undo/redo keeps op identity (#38)', () {
     test('undo after redo restores the earlier value', () async {
@@ -383,6 +420,109 @@ void main() {
       await client.redo();
       expect(_text(client, 'g'), 'Changed');
       client.dispose();
+    });
+
+    // A peer with its listener paused gets the note and its undo by pull
+    // alone. The first pull folds the note into the base; a toggle pulled
+    // later must recompute the goal, as one from the listener does.
+    Future<
+        ({
+          SyncClient writer,
+          SyncClient peer,
+          _HistoryPersistence server,
+          MemoryLocalStore peerStore,
+        })> writerAndQuietPeer() async {
+      final server = _HistoryPersistence();
+      final writer =
+          SyncClient(persistenceService: server, localStore: MemoryLocalStore());
+      await writer.init();
+      await writer.modifyGoal(GoalDelta(id: 'g', text: 'Doc'));
+      await settle(server);
+      await writer.sync();
+      await settle(server);
+
+      final peerStore = MemoryLocalStore();
+      final peer = SyncClient(
+          persistenceService: _QuietPeerPersistence(server),
+          localStore: peerStore);
+      await peer.init();
+      await peer.sync();
+      expect((await peer.loadGoal('g'))?.text, 'Doc');
+      return (writer: writer, peer: peer, server: server, peerStore: peerStore);
+    }
+
+    /// The peer's emitted and loaded goal is present, so an absent goal
+    /// cannot pass for an absent note, and both list exactly [want].
+    Future<void> expectPeerNotes(SyncClient peer, List<String?> want,
+        {required String step}) async {
+      expect(_text(peer, 'g'), 'Doc', reason: '$step: emitted goal present');
+      expect((await peer.loadGoal('g'))?.text, 'Doc',
+          reason: '$step: loaded goal present');
+      expect(_notes(peer, 'g'), want, reason: '$step: emitted notes');
+      expect(await loadedNotes(peer, 'g'), want, reason: '$step: loaded notes');
+    }
+
+    Future<void> writerSyncs(SyncClient writer, MemoryPersistenceService server) async {
+      await settle(server);
+      await writer.sync();
+      await settle(server);
+    }
+
+    test('a resident peer pulls a note, then its undo and redo', () async {
+      final (:writer, :peer, :server, :peerStore) = await writerAndQuietPeer();
+
+      await writer
+          .modifyGoal(GoalDelta(id: 'g', logEntry: note('note-1', 'a note')));
+      await writerSyncs(writer, server);
+      await peer.sync();
+      await expectPeerNotes(peer, ['a note'], step: 'note pulled');
+
+      await writer.undo();
+      await writerSyncs(writer, server);
+      await peer.sync();
+      await diag('pullFirst.afterUndo', peer, peerStore);
+      await expectPeerNotes(peer, [], step: 'undo pulled');
+
+      await writer.redo();
+      await writerSyncs(writer, server);
+      await peer.sync();
+      await diag('pullFirst.afterRedo', peer, peerStore);
+      await expectPeerNotes(peer, ['a note'], step: 'redo pulled');
+
+      // Control: a fresh client replays the same ops to the same state.
+      final fresh = SyncClient(
+          persistenceService: _QuietPeerPersistence(server),
+          localStore: MemoryLocalStore());
+      await fresh.init();
+      await expectPeerNotes(fresh, ['a note'], step: 'fresh replay');
+      writer.dispose();
+      peer.dispose();
+      fresh.dispose();
+    });
+
+    test('a resident peer pulls a note with its undo, then the redo',
+        () async {
+      final (:writer, :peer, :server, :peerStore) = await writerAndQuietPeer();
+
+      await writer
+          .modifyGoal(GoalDelta(id: 'g', logEntry: note('note-1', 'a note')));
+      await writer.undo();
+      await writerSyncs(writer, server);
+      await peer.sync();
+      await expectPeerNotes(peer, [], step: 'note+undo pulled');
+
+      await writer.redo();
+      await writerSyncs(writer, server);
+      await peer.sync();
+      await diag('pullTogether.afterRedo', peer, peerStore);
+      await expectPeerNotes(peer, ['a note'], step: 'redo pulled');
+
+      await writer.undo();
+      await writerSyncs(writer, server);
+      await peer.sync();
+      await expectPeerNotes(peer, [], step: 'second undo pulled');
+      writer.dispose();
+      peer.dispose();
     });
   });
 }
