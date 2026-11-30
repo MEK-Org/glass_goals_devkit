@@ -94,6 +94,13 @@ export class SyncClient {
   private readonly emittedBaseStateOpIds = new Set<string>();
   private readonly emittedWorkingStateOpIds = new Set<string>();
   private readonly workingOps = new Map<string, AnyOp>();
+  /**
+   * Ops a pull folded into the base state ahead of the base cursor: the
+   * working ops at the time, and pulled ops after the cursor. An undo or redo
+   * of one cannot be applied on top of the base, so it takes the per-goal
+   * recompute (glass_goals#447).
+   */
+  private readonly pullFoldedOpIds = new Set<string>();
   private readonly pushingOpIds = new Set<string>();
   private readonly goalLoadState = new Map<string, GoalLoadState>();
   private readonly pinCount = new Map<string, number>();
@@ -135,6 +142,10 @@ export class SyncClient {
     this.baseStateCursor = this.localStore.cursor;
     await this.sync();
     this.baseStateCursor = this.localStore.cursor;
+    // The ops this first pull folded in are now at or before the cursor.
+    for (const id of [...this.pullFoldedOpIds]) {
+      if (!this.workingOps.has(id)) this.pullFoldedOpIds.delete(id);
+    }
 
     await Promise.all(
       [...this.getRootGoalIds()].map((goalId) => this.loadGoal(goalId)),
@@ -209,17 +220,24 @@ export class SyncClient {
 
   /**
    * Of [ops], the disables and enables whose target is already in the base,
-   * each with the reason. Their target is not in memory, so applying them
-   * takes a recompute of the goals it touches.
+   * each with the reason: a pull folded the target in ahead of the cursor, or
+   * the target is at or before the cursor and no longer in memory. Applying
+   * them takes a recompute of the goals it touches.
    */
   private async toggleOpsBehindBase(
     ops: Iterable<AnyOp>,
   ): Promise<Map<AnyOp, string>> {
     const result = new Map<AnyOp, string>();
     const baseStateCursor = this.baseStateCursor;
-    if (baseStateCursor == null) return result;
     for (const op of ops) {
       if (!isDisableOp(op) && !isEnableOp(op)) continue;
+      const kind = isDisableOp(op) ? "disable" : "enable";
+      // Checked first: a pull folds ops in with or without a base cursor.
+      if (this.pullFoldedOpIds.has(op.opId)) {
+        result.set(op, `${kind} of an op a pull folded into the base`);
+        continue;
+      }
+      if (baseStateCursor == null) continue;
       if (this.lookupOpInMemory(op.opId) != null) continue;
       const target = (await this.localStore.loadOpsById([op.opId]))[0];
       if (
@@ -228,10 +246,7 @@ export class SyncClient {
       ) {
         continue;
       }
-      result.set(
-        op,
-        `${isDisableOp(op) ? "disable" : "enable"} of an op at or before the base`,
-      );
+      result.set(op, `${kind} of an op at or before the base`);
     }
     return result;
   }
@@ -1029,6 +1044,23 @@ export class SyncClient {
   }
 
   /**
+   * Records the ops a pull just folded into the base ahead of the cursor:
+   * every working op, and each pulled op after the cursor.
+   */
+  private notePullFolded(pulledOps: AnyOp[]): void {
+    const baseStateCursor = this.baseStateCursor;
+    for (const id of this.workingOps.keys()) this.pullFoldedOpIds.add(id);
+    for (const op of pulledOps) {
+      if (
+        baseStateCursor == null ||
+        compareHlc(op.hlcTimestamp, baseStateCursor) > 0
+      ) {
+        this.pullFoldedOpIds.add(op.id);
+      }
+    }
+  }
+
+  /**
    * Loads the goals [newSyncedOps] affect, applies the ops, updates the root,
    * status and name indices, and queues the ops for local storage.
    *
@@ -1044,6 +1076,7 @@ export class SyncClient {
     if (newSyncedOps.length === 0) {
       if (asBase) {
         this.baseState = this.computeStateFromBase(this.workingOps.values());
+        this.notePullFolded(newSyncedOps);
       }
       return;
     }
@@ -1085,6 +1118,7 @@ export class SyncClient {
     );
     if (asBase) {
       this.baseState = state;
+      this.notePullFolded(newSyncedOps);
       for (const op of newSyncedOps) {
         if (!this.emittedWorkingStateOpIds.has(op.id)) {
           this.emittedBaseStateOpIds.add(op.id);
