@@ -150,6 +150,14 @@ class SyncClient {
   /// Consecutive failed pushes since the last success or [retryPush].
   int _pushRetryAttempts = 0;
 
+  /// Whether the latest push failure was transient, so [retryPush] may
+  /// resend. A permanent failure, a success or [logOut] clears it.
+  bool _pushRetryArmed = false;
+
+  /// Bumped by [logOut] and [dispose]. A push that started in an earlier
+  /// session never schedules a retry, even if it fails after sign-out.
+  int _pushSession = 0;
+
   Timer? _foldDebounceTimer;
   Timer? _foldMaxDelayTimer;
   bool _folding = false;
@@ -331,7 +339,7 @@ class SyncClient {
   void dispose() {
     _disposed = true;
     _cancelFoldTimers();
-    _cancelPushRetry();
+    _endPushSession();
     stateSubject.close();
     syncSubject.close();
     _goalSubjects.closeAll();
@@ -373,8 +381,10 @@ class SyncClient {
 
   /// Pushes unsynced ops now and starts a fresh round of [pushRetry]
   /// attempts, for example when the platform reports connectivity again.
+  /// Does nothing unless the latest push failed transiently: a write the
+  /// server rejected, or a signed-out client, is not resent.
   Future<void> retryPush() async {
-    if (_disposed) return;
+    if (_disposed || !_pushRetryArmed) return;
     _cancelPushRetry();
     await _push();
   }
@@ -385,16 +395,30 @@ class SyncClient {
     _pushRetryAttempts = 0;
   }
 
-  /// Schedules the next retry after a push failed with [error], if the
-  /// policy treats it as transient and attempts remain. One timer at a time:
-  /// a failure while a retry is already scheduled leaves it in place.
-  void _schedulePushRetry(Object error) {
+  /// Ends the current push session: cancels any retry and makes failures of
+  /// pushes already in flight schedule none.
+  void _endPushSession() {
+    _pushSession++;
+    _pushRetryArmed = false;
+    _cancelPushRetry();
+  }
+
+  /// Schedules the next retry after a push of session [session] failed with
+  /// [error], if the policy treats it as transient and attempts remain. The
+  /// latest failure decides: a permanent one cancels a scheduled retry. One
+  /// timer at a time: a transient failure while a retry is already scheduled
+  /// leaves it in place.
+  void _schedulePushRetry(Object error, int session) {
     final policy = pushRetry;
-    if (policy == null || _disposed || _pushRetryTimer != null) return;
+    if (policy == null || _disposed || session != _pushSession) return;
     if (!policy.isTransient(error)) {
       print('[SYNC-DIAG] _push: not retrying a permanent failure');
+      _pushRetryArmed = false;
+      _cancelPushRetry();
       return;
     }
+    _pushRetryArmed = true;
+    if (_pushRetryTimer != null) return;
     if (_pushRetryAttempts >= policy.maxAttempts) {
       print('[SYNC-DIAG] _push: retries exhausted after '
           '${policy.maxAttempts} attempts');
@@ -406,7 +430,7 @@ class SyncClient {
         '${delay.inMilliseconds}ms');
     _pushRetryTimer = Timer(delay, () {
       _pushRetryTimer = null;
-      if (_disposed) return;
+      if (_disposed || session != _pushSession) return;
       unawaited(_push());
     });
   }
@@ -1961,6 +1985,7 @@ class SyncClient {
 
   Future<void> _push() async {
     _logger?.log('_push');
+    final session = _pushSession;
     if (persistenceService == null) {
       print('[SYNC-DIAG] _push: skipped (no persistenceService)');
       return;
@@ -2025,11 +2050,12 @@ class SyncClient {
         // A scheduled retry stays scheduled: it may cover ops of a
         // concurrent push that failed, and has nothing to send otherwise.
         _pushRetryAttempts = 0;
+        if (_pushRetryTimer == null) _pushRetryArmed = false;
       } catch (e, stackTrace) {
         print('[SYNC-DIAG] _push: SAVE FAILED error=$e');
         print('[SYNC-DIAG] _push: stack=$stackTrace');
         print('[_push] Save failed: $e');
-        _schedulePushRetry(e);
+        _schedulePushRetry(e, session);
       } finally {
         _pushingOpIds.removeAll(pushingOpIds);
       }
@@ -2063,8 +2089,9 @@ class SyncClient {
   }
 
   Future<void> logOut() async {
-    // No retry may push the signed-out user's queue.
-    _cancelPushRetry();
+    // No retry may push the signed-out user's queue, including one a push
+    // still in flight would schedule when it fails.
+    _endPushSession();
     try {
       await localStore.clear();
     } catch (e) {
