@@ -150,9 +150,15 @@ class SyncClient {
   /// Consecutive failed pushes since the last success or [retryPush].
   int _pushRetryAttempts = 0;
 
-  /// Whether the latest push failure was transient, so [retryPush] may
-  /// resend. A permanent failure, a success or [logOut] clears it.
-  bool _pushRetryArmed = false;
+  /// Ids of ops whose latest save failed transiently. The timer and
+  /// [retryPush] act only while some remain. A success, a permanent failure
+  /// of the same op or [logOut] removes them.
+  final Set<String> _transientlyFailedOpIds = {};
+
+  /// Ids of ops whose latest save the server rejected. Timer and
+  /// [retryPush] retries leave them out; they stay queued, and an explicit
+  /// push (an edit, [sync] or a restart) still sends them.
+  final Set<String> _rejectedOpIds = {};
 
   /// Bumped by [logOut] and [dispose]. A push that started in an earlier
   /// session never schedules a retry, even if it fails after sign-out.
@@ -381,12 +387,19 @@ class SyncClient {
 
   /// Pushes unsynced ops now and starts a fresh round of [pushRetry]
   /// attempts, for example when the platform reports connectivity again.
-  /// Does nothing unless the latest push failed transiently: a write the
-  /// server rejected, or a signed-out client, is not resent.
+  /// Does nothing unless some queued op's latest push failed transiently,
+  /// and never resends a write the server rejected. A signed-out client has
+  /// nothing to resend.
   Future<void> retryPush() async {
-    if (_disposed || !_pushRetryArmed) return;
+    if (_disposed) return;
+    // A failed op may have been received since, if its save reached the
+    // server after all; it no longer needs a retry.
+    final queuedIds = {for (final op in localStore.getUnsyncedOps()) op.id};
+    _transientlyFailedOpIds.retainAll(queuedIds);
+    _rejectedOpIds.retainAll(queuedIds);
+    if (_transientlyFailedOpIds.isEmpty) return;
     _cancelPushRetry();
-    await _push();
+    await _push(automaticRetry: true);
   }
 
   void _cancelPushRetry() {
@@ -399,25 +412,29 @@ class SyncClient {
   /// pushes already in flight schedule none.
   void _endPushSession() {
     _pushSession++;
-    _pushRetryArmed = false;
+    _transientlyFailedOpIds.clear();
+    _rejectedOpIds.clear();
     _cancelPushRetry();
   }
 
-  /// Schedules the next retry after a push of session [session] failed with
-  /// [error], if the policy treats it as transient and attempts remain. The
-  /// latest failure decides: a permanent one cancels a scheduled retry. One
-  /// timer at a time: a transient failure while a retry is already scheduled
+  /// Records that the save of [opIds], by a push of session [session],
+  /// failed with [error], and schedules the next retry if the policy treats
+  /// it as transient and attempts remain. A permanent failure marks only its
+  /// own ops rejected; another op's pending retry stays scheduled. One timer
+  /// at a time: a transient failure while a retry is already scheduled
   /// leaves it in place.
-  void _schedulePushRetry(Object error, int session) {
+  void _schedulePushRetry(Object error, Set<String> opIds, int session) {
     final policy = pushRetry;
     if (policy == null || _disposed || session != _pushSession) return;
     if (!policy.isTransient(error)) {
       print('[SYNC-DIAG] _push: not retrying a permanent failure');
-      _pushRetryArmed = false;
-      _cancelPushRetry();
+      _transientlyFailedOpIds.removeAll(opIds);
+      _rejectedOpIds.addAll(opIds);
+      if (_transientlyFailedOpIds.isEmpty) _cancelPushRetry();
       return;
     }
-    _pushRetryArmed = true;
+    _rejectedOpIds.removeAll(opIds);
+    _transientlyFailedOpIds.addAll(opIds);
     if (_pushRetryTimer != null) return;
     if (_pushRetryAttempts >= policy.maxAttempts) {
       print('[SYNC-DIAG] _push: retries exhausted after '
@@ -431,7 +448,7 @@ class SyncClient {
     _pushRetryTimer = Timer(delay, () {
       _pushRetryTimer = null;
       if (_disposed || session != _pushSession) return;
-      unawaited(_push());
+      unawaited(_push(automaticRetry: true));
     });
   }
 
@@ -1983,7 +2000,10 @@ class SyncClient {
     }
   }
 
-  Future<void> _push() async {
+  /// Pushes the unsynced ops that are neither acked nor already in flight.
+  /// An [automaticRetry], from the retry timer or [retryPush], also leaves
+  /// out ops the server rejected, so they cannot sink the retried batch.
+  Future<void> _push({bool automaticRetry = false}) async {
     _logger?.log('_push');
     final session = _pushSession;
     if (persistenceService == null) {
@@ -1997,7 +2017,9 @@ class SyncClient {
     Iterable<Op> sortedUnsyncedOps = localStore
         .getUnsyncedOps()
         .where((op) =>
-            !ackedOpIds.contains(op.id) && !_pushingOpIds.contains(op.id))
+            !ackedOpIds.contains(op.id) &&
+            !_pushingOpIds.contains(op.id) &&
+            !(automaticRetry && _rejectedOpIds.contains(op.id)))
         .sorted(
           (a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp),
         );
@@ -2012,8 +2034,12 @@ class SyncClient {
       }
       final pushingOpIds = sortedUnsyncedOps.map((op) => op.id).toSet();
       _pushingOpIds.addAll(pushingOpIds);
+      // The ops of the batch being saved, which a failure applies to. Ops of
+      // batches not yet attempted keep their state.
+      var savingOpIds = <String>{};
       try {
         for (final batch in unsyncedOpsBatches) {
+          savingOpIds = {for (final op in batch) op.id};
           final mappedOps = _reHlcOps(batch);
           for (final op in mappedOps) {
             _logger?.log('Pushing op to remote', opId: op.id);
@@ -2046,16 +2072,20 @@ class SyncClient {
             localStore.setUnsyncedOps(
                 unsyncedOps.map((op) => pushedOps[op.id] ?? op)),
           ]);
+          if (session == _pushSession) {
+            _transientlyFailedOpIds.removeAll(savingOpIds);
+            _rejectedOpIds.removeAll(savingOpIds);
+          }
         }
-        // A scheduled retry stays scheduled: it may cover ops of a
-        // concurrent push that failed, and has nothing to send otherwise.
+        // A retry still owed to ops of a concurrent push that failed stays
+        // scheduled; with none left, there is nothing to retry.
         _pushRetryAttempts = 0;
-        if (_pushRetryTimer == null) _pushRetryArmed = false;
+        if (_transientlyFailedOpIds.isEmpty) _cancelPushRetry();
       } catch (e, stackTrace) {
         print('[SYNC-DIAG] _push: SAVE FAILED error=$e');
         print('[SYNC-DIAG] _push: stack=$stackTrace');
         print('[_push] Save failed: $e');
-        _schedulePushRetry(e, session);
+        _schedulePushRetry(e, savingOpIds, session);
       } finally {
         _pushingOpIds.removeAll(pushingOpIds);
       }
