@@ -22,10 +22,13 @@ GoalDelta _parent(String child, String? parent,
     );
 
 Future<SyncClient> _client(
-    {MemoryPersistenceService? persistence, bool seed = true}) async {
+    {MemoryPersistenceService? persistence,
+    bool seed = true,
+    DateTime Function()? clock}) async {
   final client = SyncClient(
       localStore: MemoryLocalStore(),
-      persistenceService: persistence ?? MemoryPersistenceService());
+      persistenceService: persistence ?? MemoryPersistenceService(),
+      clock: clock);
   await client.init();
   if (seed) {
     await client.modifyGoals([
@@ -302,13 +305,17 @@ void main() {
       'after sync', () async {
     final persistence = _SharedPersistence();
     addTearDown(persistence.dispose);
-    final first = await _client(persistence: persistence);
+    // One clock for both devices that moves a millisecond on every read, so
+    // each stamp is later than every stamp before it. On the wall clock the
+    // two partitioned edits can share a millisecond, and the HLC tie then
+    // decides by node id which edit counts as earlier.
+    var nowMs = DateTime.now().millisecondsSinceEpoch;
+    DateTime clock() => DateTime.fromMillisecondsSinceEpoch(nowMs++);
+    final first = await _client(persistence: persistence, clock: clock);
     addTearDown(first.dispose);
     await first.sync();
-    // Ensure the second client starts with a strictly later wall-clock time
-    // so its logical clock comes after the first client's seeded edits.
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-    final second = await _client(persistence: persistence, seed: false);
+    final second =
+        await _client(persistence: persistence, seed: false, clock: clock);
     addTearDown(second.dispose);
     await second.sync();
     expect(second.stateSubject.value.keys, containsAll(['a', 'b', 'old', 'root']));
