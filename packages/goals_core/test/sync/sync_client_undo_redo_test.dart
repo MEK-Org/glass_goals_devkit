@@ -524,5 +524,90 @@ void main() {
       writer.dispose();
       peer.dispose();
     });
+
+    // Another client on the same device can write a synced toggle row into
+    // the shared repository before this resident client pulls it. The row is
+    // readable by id, but this client has not applied it, so its pull must
+    // still recompute the goal (MEK-Org/glass_goals_devkit#59 review).
+
+    /// Writes the newest toggle the writer saved into [peerStore]'s
+    /// repository only, leaving the peer's cursor and state untouched.
+    Future<Op> shareToggleRow(
+        _HistoryPersistence server, MemoryLocalStore peerStore) async {
+      final toggle = (server.history.values
+              .where((op) => op is DisableOp || op is EnableOp)
+              .toList()
+            ..sort((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp)))
+          .last;
+      final cursor = peerStore.cursor;
+      await peerStore.repo.storeSyncedOps([toggle]);
+      expect(peerStore.cursor, cursor, reason: 'shared row leaves the cursor');
+      expect((await peerStore.loadOpsById([toggle.id])).single?.id, toggle.id,
+          reason: 'shared row is readable by id');
+      return toggle;
+    }
+
+    test('a resident peer pulls an undo another client already stored',
+        () async {
+      final (:writer, :peer, :server, :peerStore) = await writerAndQuietPeer();
+
+      await writer
+          .modifyGoal(GoalDelta(id: 'g', logEntry: note('note-1', 'a note')));
+      await writerSyncs(writer, server);
+      await peer.sync();
+      await expectPeerNotes(peer, ['a note'], step: 'note pulled');
+
+      await writer.undo();
+      await writerSyncs(writer, server);
+      final undo = await shareToggleRow(server, peerStore);
+      expect(undo, isA<DisableOp>());
+      await expectPeerNotes(peer, ['a note'], step: 'undo row shared');
+
+      await peer.sync();
+      await diag('sharedRow.afterUndo', peer, peerStore);
+      await expectPeerNotes(peer, [], step: 'undo pulled');
+
+      final fresh = SyncClient(
+          persistenceService: _QuietPeerPersistence(server),
+          localStore: MemoryLocalStore());
+      await fresh.init();
+      await expectPeerNotes(fresh, [], step: 'fresh replay');
+      writer.dispose();
+      peer.dispose();
+      fresh.dispose();
+    });
+
+    test('a resident peer pulls a redo another client already stored',
+        () async {
+      final (:writer, :peer, :server, :peerStore) = await writerAndQuietPeer();
+
+      await writer
+          .modifyGoal(GoalDelta(id: 'g', logEntry: note('note-1', 'a note')));
+      await writerSyncs(writer, server);
+      await peer.sync();
+      await writer.undo();
+      await writerSyncs(writer, server);
+      await peer.sync();
+      await expectPeerNotes(peer, [], step: 'undo pulled');
+
+      await writer.redo();
+      await writerSyncs(writer, server);
+      final redo = await shareToggleRow(server, peerStore);
+      expect(redo, isA<EnableOp>());
+      await expectPeerNotes(peer, [], step: 'redo row shared');
+
+      await peer.sync();
+      await diag('sharedRow.afterRedo', peer, peerStore);
+      await expectPeerNotes(peer, ['a note'], step: 'redo pulled');
+
+      final fresh = SyncClient(
+          persistenceService: _QuietPeerPersistence(server),
+          localStore: MemoryLocalStore());
+      await fresh.init();
+      await expectPeerNotes(fresh, ['a note'], step: 'fresh replay');
+      writer.dispose();
+      peer.dispose();
+      fresh.dispose();
+    });
   });
 }
