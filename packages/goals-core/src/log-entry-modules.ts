@@ -9,8 +9,9 @@ import {
 } from "./book-metadata";
 import {
   caseGoalLogEntryFromWire, caseGoalLogEntryToWire,
+  citationShortNameLogEntryFromWire, citationShortNameLogEntryToWire,
   reporterGoalLogEntryFromWire, reporterGoalLogEntryToWire,
-  type CaseGoalLogEntry, type ReporterGoalLogEntry,
+  type CaseGoalLogEntry, type CitationShortNameLogEntry, type ReporterGoalLogEntry,
 } from "./case-metadata";
 
 let registered = false;
@@ -33,6 +34,11 @@ export function registerCoreLogEntryModules(): void {
     toWire: (entry) => entry.type === "case"
       ? caseGoalLogEntryToWire(entry as CaseGoalLogEntry)
       : reporterGoalLogEntryToWire(entry as ReporterGoalLogEntry),
+  });
+  registerLogEntryModule({
+    wireTypes: ["cSN"], types: ["cSN"],
+    fromWire: (wire) => citationShortNameLogEntryFromWire(wire)!,
+    toWire: (entry) => citationShortNameLogEntryToWire(entry as CitationShortNameLogEntry),
   });
   const courseFields = {
     classesFolderGoalId: "cfGI", textbookGoalId: "tGI",

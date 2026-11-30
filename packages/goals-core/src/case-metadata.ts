@@ -1,13 +1,19 @@
 import {
   GoalLogEntry,
   WireCaseGoalLogEntry,
+  WireCitationShortNameLogEntry,
   WireReporterGoalLogEntry,
 } from "@thkp-eng/goals-types";
 
-export type { WireCaseGoalLogEntry, WireReporterGoalLogEntry };
+export type {
+  WireCaseGoalLogEntry,
+  WireCitationShortNameLogEntry,
+  WireReporterGoalLogEntry,
+};
 
 export const CASE_ENTRY_TYPE = "case";
 export const REPORTER_ENTRY_TYPE = "rep";
+export const CITATION_SHORT_NAME_ENTRY_TYPE = "cSN";
 
 export const CASE_NAME_JSON_KEY = "n";
 export const CASE_COURT_JSON_KEY = "c";
@@ -18,6 +24,8 @@ export const REPORTER_NAME_JSON_KEY = "r";
 export const REPORTER_START_PAGE_JSON_KEY = "sP";
 export const REPORTER_INDEX_JSON_KEY = "rI";
 export const REPORTER_CASE_GOAL_ID_JSON_KEY = "cGI";
+
+export const CITATION_SHORT_NAME_JSON_KEY = "sN";
 
 /**
  * Pretty format for Case Goal Log Entry
@@ -125,4 +133,62 @@ export function reporterGoalLogEntryToWire(
     wire[REPORTER_CASE_GOAL_ID_JSON_KEY] = pretty.caseGoalId;
   }
   return wire as WireReporterGoalLogEntry;
+}
+
+/**
+ * Pretty format for Citation Short Name Log Entry: the name a case's
+ * short-form citations use in place of the one derived from its caption
+ * (glass_goals#447). A null shortName clears it.
+ */
+export interface CitationShortNameLogEntry extends GoalLogEntry {
+  type: typeof CITATION_SHORT_NAME_ENTRY_TYPE;
+  shortName: string | null;
+}
+
+export function citationShortNameLogEntryFromWire(
+  wire: any,
+): CitationShortNameLogEntry | null {
+  if (wire?.t === CITATION_SHORT_NAME_ENTRY_TYPE || wire?.type === CITATION_SHORT_NAME_ENTRY_TYPE) {
+    const shortName = wire[CITATION_SHORT_NAME_JSON_KEY] ?? wire.shortName ?? null;
+    return {
+      id: wire.i ?? wire.id,
+      creationTime: wire.cT ?? wire.creationTime,
+      path: wire.p || wire.path,
+      type: CITATION_SHORT_NAME_ENTRY_TYPE,
+      shortName: typeof shortName === "string" ? shortName : null,
+    };
+  }
+  return null;
+}
+
+export function citationShortNameLogEntryToWire(
+  pretty: CitationShortNameLogEntry,
+): WireCitationShortNameLogEntry {
+  const wire: any = {
+    i: pretty.id,
+    cT: pretty.creationTime,
+    t: CITATION_SHORT_NAME_ENTRY_TYPE,
+  };
+  if (pretty.path) wire.p = pretty.path;
+  if (pretty.shortName !== undefined && pretty.shortName !== null) {
+    wire[CITATION_SHORT_NAME_JSON_KEY] = pretty.shortName;
+  }
+  return wire as WireCitationShortNameLogEntry;
+}
+
+/**
+ * The citation short name set by the newest short-name entry of [log], a
+ * goal's log newest first, trimmed; null when none is set or the newest
+ * entry clears it.
+ */
+export function getCitationShortName(
+  log: Iterable<{ type?: unknown; [field: string]: unknown }>,
+): string | null {
+  for (const entry of log) {
+    if (entry.type === CITATION_SHORT_NAME_ENTRY_TYPE) {
+      const name = typeof entry.shortName === "string" ? entry.shortName.trim() : "";
+      return name ? name : null;
+    }
+  }
+  return null;
 }
