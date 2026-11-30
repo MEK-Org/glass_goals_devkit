@@ -82,6 +82,26 @@ class SyncClient {
   /// Ops received from the server since the base state was computed.
   final Map<String, Op> _workingOps = {};
 
+  /// Ops a pull folded into [_baseState] ahead of [_baseStateCursor]: the
+  /// working ops at the time, and pulled ops after the cursor. An undo or
+  /// redo of one cannot be applied on top of the base, so it takes the
+  /// per-goal recompute (glass_goals#447).
+  final Set<String> _pullFoldedOpIds = {};
+
+  /// Disables and enables this client has applied to its own state: written
+  /// locally, received, or read with a goal from the store. A pull dedupes
+  /// toggles against this, not against the store: another client on the
+  /// same device can write a toggle's row before this one applies it.
+  final Set<String> _appliedToggleOpIds = {};
+
+  /// Ops whose goals need the per-goal recompute, by id, with the reason.
+  /// An op leaves only once its recompute succeeds, so a pull or recompute
+  /// that fails keeps it for the next pull even when the store cursor
+  /// already covers its row. A recompute reads the store, so it takes only
+  /// ops whose rows are written: queued for the store by the delivery that
+  /// brought them, whichever caller drains the queue (glass_goals_devkit#59).
+  final Map<String, _PendingRecompute> _pendingRecompute = {};
+
   /// Ids of unsynced ops with a push in flight, so concurrent pushes don't
   /// send them twice.
   final Set<String> _pushingOpIds = {};
@@ -236,6 +256,8 @@ class SyncClient {
 
     // it's possible the base was updated during sync, so we set it again
     _baseStateCursor = localStore.cursor;
+    // The ops this first pull folded in are now at or before the cursor.
+    _pullFoldedOpIds.retainAll(_workingOps.keys);
 
     final futures = <Future<void>>[];
     for (final goalId in getRootGoalIds()) {
@@ -293,11 +315,9 @@ class SyncClient {
             ...await _toggleOpsBehindBase(ops.where((op) =>
                 !lateOps.contains(op) && !ownEchoIds.contains(op.id))),
           };
-          if (behindBase.isNotEmpty) {
-            // The recompute reads the store, so these ops must be in it.
-            await localStore.settled();
-            await _recomputeGoalsBehindBase(behindBase, source: 'remote');
-          }
+          // _persistOps above has queued these rows for the store.
+          _queueRecompute(behindBase, written: true);
+          await _recomputePending(source: 'remote');
 
           if (_disposed) return;
           _computeAndEmitUnsyncedState(
@@ -513,6 +533,7 @@ class SyncClient {
 
     for (final op in foldedOps) {
       _workingOps.remove(op.id);
+      _pullFoldedOpIds.remove(op.id);
       if (_emittedWorkingStateOpIds.remove(op.id)) {
         _foldedOpCount++;
       }
@@ -601,12 +622,12 @@ class SyncClient {
   }
 
   /// Of [ops], the disables and enables whose target is already in the
-  /// base, each with the reason. Their target is no longer in memory, so
-  /// applying them takes a recompute of the goals it touches.
+  /// base, each with the reason: a pull folded the target in ahead of the
+  /// cursor, or the target is at or before the cursor and no longer in
+  /// memory. Applying them takes a recompute of the goals it touches.
   Future<Map<Op, String>> _toggleOpsBehindBase(Iterable<Op> ops) async {
     final result = <Op, String>{};
     final baseStateCursor = _baseStateCursor;
-    if (baseStateCursor == null) return result;
     for (final op in ops) {
       final String targetId;
       final String kind;
@@ -620,6 +641,12 @@ class SyncClient {
         default:
           continue;
       }
+      // Checked first: a pull folds ops in with or without a base cursor.
+      if (_pullFoldedOpIds.contains(targetId)) {
+        result[op] = '$kind of an op a pull folded into the base';
+        continue;
+      }
+      if (baseStateCursor == null) continue;
       if (_lookupOpInMemory(targetId) != null) continue;
       final target = (await localStore.loadOpsById([targetId])).firstOrNull;
       if (target == null ||
@@ -629,6 +656,72 @@ class SyncClient {
       result[op] = '$kind of an op at or before the base';
     }
     return result;
+  }
+
+  /// Records the disables and enables in [ops] as applied to this client's
+  /// state, except those still waiting for their recompute.
+  void _noteAppliedToggles(Iterable<Op> ops) {
+    for (final op in ops) {
+      if ((op is DisableOp || op is EnableOp) &&
+          !_pendingRecompute.containsKey(op.id)) {
+        _appliedToggleOpIds.add(op.id);
+      }
+    }
+  }
+
+  /// Queues [ops] for the per-goal recompute, before anything can fail.
+  /// Unless their rows are already [written], no recompute takes them until
+  /// [_persistOps] queues those rows for the store.
+  void _queueRecompute(Map<Op, String> ops, {required bool written}) {
+    for (final MapEntry(key: op, value: cause) in ops.entries) {
+      final queued = _pendingRecompute[op.id];
+      _pendingRecompute[op.id] = _PendingRecompute(op, cause,
+          written: written || (queued?.written ?? false));
+    }
+  }
+
+  /// Marks the queued ops among [ops] written: their rows are queued.
+  void _notePendingWritten(Iterable<Op> ops) {
+    for (final op in ops) {
+      _pendingRecompute[op.id]?.written = true;
+    }
+  }
+
+  /// Recomputes the goals of every queued op whose row is written, this
+  /// call's and any an earlier failure or another delivery left, then marks
+  /// those ops applied. On failure they stay queued.
+  Future<void> _recomputePending({required String source}) async {
+    final ops = {
+      for (final queued in _pendingRecompute.values)
+        if (queued.written) queued.op: queued.cause,
+    };
+    if (ops.isEmpty) return;
+    // The recompute reads the store, so these ops must be in it.
+    await localStore.settled();
+    await _recomputeGoalsBehindBase(ops, source: source);
+    if (_disposed) return;
+    for (final op in ops.keys) {
+      if (identical(_pendingRecompute[op.id]?.op, op)) {
+        _pendingRecompute.remove(op.id);
+      }
+    }
+    _noteAppliedToggles(ops.keys);
+  }
+
+  /// The disables and enables in [ops] this client has not applied yet. A
+  /// pull rereads recent ops, so one this client wrote, received or loaded
+  /// is already in its state. A stored row alone is not: another client
+  /// sharing the store can write it first (glass_goals_devkit#59).
+  List<Op> _unseenToggleOps(Iterable<Op> ops) {
+    final unsyncedIds = {for (final op in localStore.getUnsyncedOps()) op.id};
+    return [
+      for (final op in ops)
+        if ((op is DisableOp || op is EnableOp) &&
+            !_workingOps.containsKey(op.id) &&
+            !unsyncedIds.contains(op.id) &&
+            !_appliedToggleOpIds.contains(op.id))
+          op
+    ];
   }
 
   /// Recomputes the base entry of each loaded goal touched by [ops] from
@@ -679,6 +772,7 @@ class SyncClient {
       }
       _loadedSinceEmit.add(goalId);
       _emittedBaseStateOpIds.addAll(baseOps.map((op) => op.id));
+      _noteAppliedToggles(goalOps);
       for (final op in workingOps) {
         _workingOps.putIfAbsent(op.id, () => op);
       }
@@ -1016,6 +1110,7 @@ class SyncClient {
     _logger?.log("Setting unsynced ops: ${newOps.map((e) => e.id)}");
 
     localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
+    _noteAppliedToggles(newOps);
     _pokeOpActivity();
     _perfLog(
         'setUnsyncedOps ${_ms(phaseSw)} (existing=${unsyncedOps.length}, new=${newOps.length})');
@@ -1526,6 +1621,19 @@ class SyncClient {
     return disabledOps;
   }
 
+  /// Records the ops a pull just folded into the base ahead of the cursor:
+  /// every working op, and each pulled op after the cursor.
+  void _notePullFolded(Iterable<Op> pulledOps) {
+    final baseStateCursor = _baseStateCursor;
+    _pullFoldedOpIds.addAll(_workingOps.keys);
+    for (final op in pulledOps) {
+      if (baseStateCursor == null ||
+          !op.hlcTimestamp.comesBeforeOrEquals(baseStateCursor)) {
+        _pullFoldedOpIds.add(op.id);
+      }
+    }
+  }
+
   Future<void> _persistOps(
     Iterable<Op> newSyncedOps, {
     bool loadAffectedGoals = true,
@@ -1534,6 +1642,7 @@ class SyncClient {
     if (newSyncedOps.isEmpty) {
       if (asBase) {
         _baseState = _computeStateFromBase(_workingOps.values);
+        _notePullFolded(newSyncedOps);
       }
       return;
     }
@@ -1576,6 +1685,7 @@ class SyncClient {
     );
     if (asBase) {
       _baseState = state;
+      _notePullFolded(newSyncedOps);
       for (final op in newSyncedOps) {
         if (!_emittedWorkingStateOpIds.contains(op.id)) {
           _emittedBaseStateOpIds.add(op.id);
@@ -1641,6 +1751,10 @@ class SyncClient {
     // so we don't need to wait.
     localStore.storeSyncedOps(newSyncedOps);
     _storeSeq++;
+    // A recompute that settles the store now reads these rows.
+    _notePendingWritten(newSyncedOps);
+    // Only now is every affected goal's state built from these ops.
+    _noteAppliedToggles(newSyncedOps);
 
     _maybeEvict();
   }
@@ -1712,6 +1826,7 @@ class SyncClient {
     }
 
     _workingOps.addAll({for (var op in workingOps) op.id: op});
+    _noteAppliedToggles(opsToApply);
 
     if (localStore is CachingLocalStore && baseStateCursor != null) {
       (localStore as CachingLocalStore).evictCachedOps(before: baseStateCursor);
@@ -1841,7 +1956,15 @@ class SyncClient {
           hlc = hlc.receive(HLC.unpack(op.hlcTimestamp), now: _nowMs());
         }
 
+        // Read before the ops land: a toggle of an op an earlier pull folded
+        // in cannot be applied on top of the base it is folded into. Queued
+        // unwritten: a delivery that finishes while this pull waits must not
+        // recompute from a store that lacks these rows.
+        _queueRecompute(
+            await _toggleOpsBehindBase(_unseenToggleOps(result.ops)),
+            written: false);
         await _persistOps(result.ops, asBase: true);
+        await _recomputePending(source: 'pull');
         if (result.ops.length >= batchSize) {
           await localStore.settled();
         }
@@ -2241,4 +2364,14 @@ class WatchedGoalSet {
     }
     await _output.close();
   }
+}
+
+/// An op queued for the per-goal recompute, with the reason, and whether
+/// its row is queued for the store yet.
+class _PendingRecompute {
+  _PendingRecompute(this.op, this.cause, {required this.written});
+
+  final Op op;
+  final String cause;
+  bool written;
 }

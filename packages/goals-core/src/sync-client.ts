@@ -94,6 +94,32 @@ export class SyncClient {
   private readonly emittedBaseStateOpIds = new Set<string>();
   private readonly emittedWorkingStateOpIds = new Set<string>();
   private readonly workingOps = new Map<string, AnyOp>();
+  /**
+   * Ops a pull folded into the base state ahead of the base cursor: the
+   * working ops at the time, and pulled ops after the cursor. An undo or redo
+   * of one cannot be applied on top of the base, so it takes the per-goal
+   * recompute (glass_goals#447).
+   */
+  private readonly pullFoldedOpIds = new Set<string>();
+  /**
+   * Disables and enables this client has applied to its own state: written
+   * locally, received, or read with a goal from the store. A pull dedupes
+   * toggles against this, not against the store: another client on the same
+   * device can write a toggle's row before this one applies it.
+   */
+  private readonly appliedToggleOpIds = new Set<string>();
+  /**
+   * Ops whose goals need the per-goal recompute, by id, with the reason. An
+   * op leaves only once its recompute succeeds, so a pull or recompute that
+   * fails keeps it for the next pull even when the store cursor already
+   * covers its row. A recompute reads the store, so it takes only ops whose
+   * rows are [written]: queued for the store by the delivery that brought
+   * them, whichever caller drains the queue (glass_goals_devkit#59).
+   */
+  private readonly pendingRecompute = new Map<
+    string,
+    { op: AnyOp; cause: string; written: boolean }
+  >();
   private readonly pushingOpIds = new Set<string>();
   private readonly goalLoadState = new Map<string, GoalLoadState>();
   private readonly pinCount = new Map<string, number>();
@@ -135,6 +161,10 @@ export class SyncClient {
     this.baseStateCursor = this.localStore.cursor;
     await this.sync();
     this.baseStateCursor = this.localStore.cursor;
+    // The ops this first pull folded in are now at or before the cursor.
+    for (const id of [...this.pullFoldedOpIds]) {
+      if (!this.workingOps.has(id)) this.pullFoldedOpIds.delete(id);
+    }
 
     await Promise.all(
       [...this.getRootGoalIds()].map((goalId) => this.loadGoal(goalId)),
@@ -198,28 +228,33 @@ export class SyncClient {
     )) {
       behindBase.set(op, cause);
     }
-    if (behindBase.size > 0) {
-      // The recompute reads the store, so these ops must be in it.
-      await this.localStore.settled();
-      await this.recomputeGoalsBehindBase(behindBase, "remote");
-    }
+    // persistOps above has queued these rows for the store.
+    this.queueRecompute(behindBase, true);
+    await this.recomputePending("remote");
 
     this.computeAndEmitUnsyncedState(trigger, affectedIds);
   }
 
   /**
    * Of [ops], the disables and enables whose target is already in the base,
-   * each with the reason. Their target is not in memory, so applying them
-   * takes a recompute of the goals it touches.
+   * each with the reason: a pull folded the target in ahead of the cursor, or
+   * the target is at or before the cursor and no longer in memory. Applying
+   * them takes a recompute of the goals it touches.
    */
   private async toggleOpsBehindBase(
     ops: Iterable<AnyOp>,
   ): Promise<Map<AnyOp, string>> {
     const result = new Map<AnyOp, string>();
     const baseStateCursor = this.baseStateCursor;
-    if (baseStateCursor == null) return result;
     for (const op of ops) {
       if (!isDisableOp(op) && !isEnableOp(op)) continue;
+      const kind = isDisableOp(op) ? "disable" : "enable";
+      // Checked first: a pull folds ops in with or without a base cursor.
+      if (this.pullFoldedOpIds.has(op.opId)) {
+        result.set(op, `${kind} of an op a pull folded into the base`);
+        continue;
+      }
+      if (baseStateCursor == null) continue;
       if (this.lookupOpInMemory(op.opId) != null) continue;
       const target = (await this.localStore.loadOpsById([op.opId]))[0];
       if (
@@ -228,12 +263,89 @@ export class SyncClient {
       ) {
         continue;
       }
-      result.set(
-        op,
-        `${isDisableOp(op) ? "disable" : "enable"} of an op at or before the base`,
-      );
+      result.set(op, `${kind} of an op at or before the base`);
     }
     return result;
+  }
+
+  /**
+   * Records the disables and enables in [ops] as applied to this client,
+   * except those still waiting for their recompute.
+   */
+  private noteAppliedToggles(ops: Iterable<AnyOp>): void {
+    for (const op of ops) {
+      if (
+        (isDisableOp(op) || isEnableOp(op)) &&
+        !this.pendingRecompute.has(op.id)
+      ) {
+        this.appliedToggleOpIds.add(op.id);
+      }
+    }
+  }
+
+  /**
+   * Queues [ops] for the per-goal recompute, before anything can fail. Unless
+   * their rows are already [written], no recompute takes them until
+   * persistOps queues those rows for the store.
+   */
+  private queueRecompute(ops: Map<AnyOp, string>, written: boolean): void {
+    for (const [op, cause] of ops) {
+      const queued = this.pendingRecompute.get(op.id);
+      this.pendingRecompute.set(op.id, {
+        op,
+        cause,
+        written: written || (queued?.written ?? false),
+      });
+    }
+  }
+
+  /** Marks the queued ops among [ops] written: their rows are queued. */
+  private notePendingWritten(ops: readonly AnyOp[]): void {
+    for (const op of ops) {
+      const queued = this.pendingRecompute.get(op.id);
+      if (queued != null) queued.written = true;
+    }
+  }
+
+  /**
+   * Recomputes the goals of every queued op whose row is written, this
+   * call's and any an earlier failure or another delivery left, then marks
+   * those ops applied. On failure they stay queued.
+   */
+  private async recomputePending(source: string): Promise<void> {
+    const ops = new Map<AnyOp, string>();
+    for (const { op, cause, written } of this.pendingRecompute.values()) {
+      if (written) ops.set(op, cause);
+    }
+    if (ops.size === 0) return;
+    // The recompute reads the store, so these ops must be in it.
+    await this.localStore.settled();
+    await this.recomputeGoalsBehindBase(ops, source);
+    for (const op of ops.keys()) {
+      if (this.pendingRecompute.get(op.id)?.op === op) {
+        this.pendingRecompute.delete(op.id);
+      }
+    }
+    this.noteAppliedToggles(ops.keys());
+  }
+
+  /**
+   * The disables and enables in [ops] this client has not applied yet. A
+   * pull rereads recent ops, so one this client wrote, received or loaded is
+   * already in its state. A stored row alone is not: another client sharing
+   * the store can write it first (glass_goals_devkit#59).
+   */
+  private unseenToggleOps(ops: readonly AnyOp[]): AnyOp[] {
+    const unsyncedIds = new Set(
+      [...this.localStore.getUnsyncedOps()].map((op) => op.id),
+    );
+    return ops.filter(
+      (op) =>
+        (isDisableOp(op) || isEnableOp(op)) &&
+        !this.workingOps.has(op.id) &&
+        !unsyncedIds.has(op.id) &&
+        !this.appliedToggleOpIds.has(op.id),
+    );
   }
 
   /**
@@ -279,6 +391,7 @@ export class SyncClient {
       }
       this.loadedSinceEmit.add(goalId);
       for (const op of baseOps) this.emittedBaseStateOpIds.add(op.id);
+      this.noteAppliedToggles(goalOps);
       for (const op of workingOps) {
         if (!this.workingOps.has(op.id)) this.workingOps.set(op.id, op);
       }
@@ -633,6 +746,7 @@ export class SyncClient {
   private async handleNewUnsyncedOps(newOps: AnyOp[]): Promise<void> {
     const unsyncedOps = this.localStore.getUnsyncedOps();
     void this.localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
+    this.noteAppliedToggles(newOps);
 
     await this.push();
 
@@ -1029,6 +1143,23 @@ export class SyncClient {
   }
 
   /**
+   * Records the ops a pull just folded into the base ahead of the cursor:
+   * every working op, and each pulled op after the cursor.
+   */
+  private notePullFolded(pulledOps: AnyOp[]): void {
+    const baseStateCursor = this.baseStateCursor;
+    for (const id of this.workingOps.keys()) this.pullFoldedOpIds.add(id);
+    for (const op of pulledOps) {
+      if (
+        baseStateCursor == null ||
+        compareHlc(op.hlcTimestamp, baseStateCursor) > 0
+      ) {
+        this.pullFoldedOpIds.add(op.id);
+      }
+    }
+  }
+
+  /**
    * Loads the goals [newSyncedOps] affect, applies the ops, updates the root,
    * status and name indices, and queues the ops for local storage.
    *
@@ -1044,6 +1175,7 @@ export class SyncClient {
     if (newSyncedOps.length === 0) {
       if (asBase) {
         this.baseState = this.computeStateFromBase(this.workingOps.values());
+        this.notePullFolded(newSyncedOps);
       }
       return;
     }
@@ -1085,6 +1217,7 @@ export class SyncClient {
     );
     if (asBase) {
       this.baseState = state;
+      this.notePullFolded(newSyncedOps);
       for (const op of newSyncedOps) {
         if (!this.emittedWorkingStateOpIds.has(op.id)) {
           this.emittedBaseStateOpIds.add(op.id);
@@ -1133,6 +1266,10 @@ export class SyncClient {
 
     this.acknowledgeReceivedOps(newSyncedOps);
     this.localStore.storeSyncedOps(newSyncedOps).catch(this.onError);
+    // A recompute that settles the store now reads these rows.
+    this.notePendingWritten(newSyncedOps);
+    // Only now is every affected goal's state built from these ops.
+    this.noteAppliedToggles(newSyncedOps);
     this.maybeEvict();
   }
 
@@ -1210,6 +1347,7 @@ export class SyncClient {
     for (const op of workingOps) {
       this.workingOps.set(op.id, op);
     }
+    this.noteAppliedToggles(opsToApply);
     if (this.localStore instanceof CachingLocalStore && baseStateCursor != null) {
       this.localStore.evictCachedOps(baseStateCursor);
     }
@@ -1291,7 +1429,16 @@ export class SyncClient {
       for (const op of result.ops) {
         this.hlc = this.hlc.receive(HLC.unpack(op.hlcTimestamp));
       }
+      // Read before the ops land: a toggle of an op an earlier pull folded
+      // in cannot be applied on top of the base it is folded into. Queued
+      // unwritten: a delivery that finishes while this pull waits must not
+      // recompute from a store that lacks these rows.
+      this.queueRecompute(
+        await this.toggleOpsBehindBase(this.unseenToggleOps(result.ops)),
+        false,
+      );
       await this.persistOps(result.ops, true, true);
+      await this.recomputePending("pull");
       if (result.ops.length >= batchSize) {
         await this.localStore.settled();
       }
