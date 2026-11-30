@@ -455,4 +455,136 @@ describe("undo/redo of a synced op after sync() (glass_goals#447)", () => {
     expect(textOf(client, "g")).toBe("Changed");
     await client.dispose();
   });
+
+  // A peer with its listener paused gets the note and its undo by pull
+  // alone. The first pull folds the note into the base; a toggle pulled
+  // later must recompute the goal, as one from the listener does.
+
+  /** Keeps every op it was ever sent, so a later pull finds earlier saves. */
+  class HistoryPersistence extends MemoryPersistenceService {
+    readonly history = new Map<string, AnyOp>();
+    override async save(ops: Iterable<AnyOp>): Promise<void> {
+      const saved = [...ops];
+      for (const op of saved) this.history.set(op.id, op);
+      await super.save(saved);
+    }
+  }
+
+  /** A peer's view of [server] with its live listener paused. */
+  class QuietPeerPersistence extends MemoryPersistenceService {
+    constructor(private readonly server: HistoryPersistence) {
+      super();
+    }
+    override async load(options: { cursor?: string | null; limit?: number }) {
+      this.ops = [...this.server.history.values()].sort((a, b) =>
+        a.hlcTimestamp < b.hlcTimestamp ? -1 : a.hlcTimestamp > b.hlcTimestamp ? 1 : 0,
+      );
+      return super.load(options);
+    }
+    override loadString(entryId: string) {
+      return this.server.loadString(entryId);
+    }
+    override save(ops: Iterable<AnyOp>) {
+      return this.server.save(ops);
+    }
+    override subscribeJSON(): () => void {
+      return () => {};
+    }
+  }
+
+  async function writerAndQuietPeer() {
+    const server = new HistoryPersistence();
+    const writer = new SyncClient(server, new MemoryLocalStore());
+    await writer.init();
+    await writer.modifyGoal({ id: "g", text: "Doc" });
+    await writerSyncs(writer, server);
+
+    const peerStore = new MemoryLocalStore();
+    const peer = new SyncClient(new QuietPeerPersistence(server), peerStore);
+    await peer.init();
+    await peer.sync();
+    expect((await peer.loadGoal("g"))?.text).toBe("Doc");
+    return { writer, peer, server, peerStore };
+  }
+
+  async function writerSyncs(
+    writer: SyncClient,
+    server: MemoryPersistenceService,
+  ): Promise<void> {
+    await settle(server);
+    await writer.sync();
+    await settle(server);
+  }
+
+  /**
+   * The peer's emitted and loaded goal is present, so an absent goal cannot
+   * pass for an absent note, and both list exactly [want].
+   */
+  async function expectPeerNotes(
+    peer: SyncClient,
+    want: string[],
+    step: string,
+  ): Promise<void> {
+    expect(textOf(peer, "g"), `${step}: emitted goal present`).toBe("Doc");
+    expect((await peer.loadGoal("g"))?.text, `${step}: loaded goal present`).toBe(
+      "Doc",
+    );
+    expect(noteTexts(peer, "g"), `${step}: emitted notes`).toEqual(want);
+    expect(await loadedNotes(peer, "g"), `${step}: loaded notes`).toEqual(want);
+  }
+
+  it("a resident peer pulls a note, then its undo and redo", async () => {
+    const { writer, peer, server, peerStore } = await writerAndQuietPeer();
+
+    await writer.modifyGoal({ id: "g", logEntry: note("note-1", "a note") });
+    await writerSyncs(writer, server);
+    await peer.sync();
+    await expectPeerNotes(peer, ["a note"], "note pulled");
+
+    await writer.undo();
+    await writerSyncs(writer, server);
+    await peer.sync();
+    await diag("pullFirst.afterUndo", peer, peerStore);
+    await expectPeerNotes(peer, [], "undo pulled");
+
+    await writer.redo();
+    await writerSyncs(writer, server);
+    await peer.sync();
+    await diag("pullFirst.afterRedo", peer, peerStore);
+    await expectPeerNotes(peer, ["a note"], "redo pulled");
+
+    // Control: a fresh client replays the same ops to the same state.
+    const fresh = new SyncClient(
+      new QuietPeerPersistence(server),
+      new MemoryLocalStore(),
+    );
+    await fresh.init();
+    await expectPeerNotes(fresh, ["a note"], "fresh replay");
+    await writer.dispose();
+    await peer.dispose();
+    await fresh.dispose();
+  });
+
+  it("a resident peer pulls a note with its undo, then the redo", async () => {
+    const { writer, peer, server, peerStore } = await writerAndQuietPeer();
+
+    await writer.modifyGoal({ id: "g", logEntry: note("note-1", "a note") });
+    await writer.undo();
+    await writerSyncs(writer, server);
+    await peer.sync();
+    await expectPeerNotes(peer, [], "note+undo pulled");
+
+    await writer.redo();
+    await writerSyncs(writer, server);
+    await peer.sync();
+    await diag("pullTogether.afterRedo", peer, peerStore);
+    await expectPeerNotes(peer, ["a note"], "redo pulled");
+
+    await writer.undo();
+    await writerSyncs(writer, server);
+    await peer.sync();
+    await expectPeerNotes(peer, [], "second undo pulled");
+    await writer.dispose();
+    await peer.dispose();
+  });
 });
