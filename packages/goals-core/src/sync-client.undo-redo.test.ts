@@ -310,11 +310,49 @@ describe("undo/redo of a synced op after sync() (glass_goals#447)", () => {
   async function syncedClient(): Promise<{
     client: SyncClient;
     persistence: MemoryPersistenceService;
+    store: MemoryLocalStore;
   }> {
     const persistence = new MemoryPersistenceService();
-    const client = new SyncClient(persistence, new MemoryLocalStore());
+    const store = new MemoryLocalStore();
+    const client = new SyncClient(persistence, store);
     await client.init();
-    return { client, persistence };
+    return { client, persistence, store };
+  }
+
+  /**
+   * Prints the base cursor, the store cursor and every stored op in HLC
+   * order, so a run shows the ordering the toggle detector saw.
+   */
+  async function diag(
+    label: string,
+    client: SyncClient,
+    store: MemoryLocalStore,
+  ): Promise<void> {
+    const ops = [...(await store.getAllOps())].sort((a, b) =>
+      a.hlcTimestamp < b.hlcTimestamp ? -1 : a.hlcTimestamp > b.hlcTimestamp ? 1 : 0,
+    );
+    const describe = (op: AnyOp) => {
+      const o = op as unknown as {
+        type: string;
+        opId?: string;
+        delta?: { logEntry?: { id: string } };
+      };
+      if (o.type === "disable") return `dO>${o.opId}`;
+      if (o.type === "enable") return `eO>${o.opId}`;
+      if (o.type === "delta") {
+        const entry = o.delta?.logEntry;
+        return entry == null ? "text" : `entry:${entry.id}`;
+      }
+      return o.type;
+    };
+    const base = (client as unknown as { baseStateCursor: string | null })
+      .baseStateCursor;
+    console.log(
+      `[447-DIAG] ${label} base=${base} store=${store.cursor} ` +
+        `unsynced=${store.getUnsyncedOps().length} ops=[` +
+        ops.map((op) => `${op.id}@${op.hlcTimestamp}:${describe(op)}`).join(" ") +
+        "]",
+    );
   }
 
   const loadedNotes = async (client: SyncClient, goalId: string) =>
@@ -323,7 +361,7 @@ describe("undo/redo of a synced op after sync() (glass_goals#447)", () => {
       .map((e) => (e as unknown as { text: string }).text);
 
   it("undoes and redoes a synced log entry after sync()", async () => {
-    const { client, persistence } = await syncedClient();
+    const { client, persistence, store } = await syncedClient();
     await client.modifyGoal({ id: "g", text: "Doc" });
     await client.modifyGoal({ id: "g", logEntry: note("note-1", "a note") });
     await settle(persistence);
@@ -331,10 +369,13 @@ describe("undo/redo of a synced op after sync() (glass_goals#447)", () => {
     await settle(persistence);
     expect(noteTexts(client, "g")).toEqual(["a note"]);
 
+    await diag("one.beforeUndo", client, store);
     await client.undo();
+    await diag("one.afterUndo", client, store);
     expect(noteTexts(client, "g")).toEqual([]);
     expect(await loadedNotes(client, "g")).toEqual([]);
     await client.redo();
+    await diag("one.afterRedo", client, store);
     expect(noteTexts(client, "g")).toEqual(["a note"]);
     expect(await loadedNotes(client, "g")).toEqual(["a note"]);
     await client.undo();
@@ -343,8 +384,41 @@ describe("undo/redo of a synced op after sync() (glass_goals#447)", () => {
     await client.dispose();
   });
 
+  it("undoes and redoes a synced log entry after sync() on a reopened store", async () => {
+    const persistence = new MemoryPersistenceService();
+    const store = new MemoryLocalStore();
+    const first = new SyncClient(persistence, store);
+    await first.init();
+    await first.modifyGoal({ id: "g", text: "Doc" });
+    await settle(persistence);
+    await first.dispose();
+
+    // Reopened, the base cursor is the stored cursor, so the note sits
+    // after it.
+    const client = new SyncClient(persistence, store);
+    await client.init();
+    await client.loadGoal("g");
+    await client.modifyGoal({ id: "g", logEntry: note("note-1", "a note") });
+    await settle(persistence);
+    await client.sync();
+    await settle(persistence);
+    expect(noteTexts(client, "g")).toEqual(["a note"]);
+
+    await diag("reopened.beforeUndo", client, store);
+    await client.undo();
+    await diag("reopened.afterUndo", client, store);
+    expect(noteTexts(client, "g")).toEqual([]);
+    expect(await loadedNotes(client, "g")).toEqual([]);
+    await client.redo();
+    await diag("reopened.afterRedo", client, store);
+    expect(noteTexts(client, "g")).toEqual(["a note"]);
+    expect(await loadedNotes(client, "g")).toEqual(["a note"]);
+    expect(textOf(client, "g")).toBe("Doc");
+    await client.dispose();
+  });
+
   it("undoes the second of two synced log entries after sync()", async () => {
-    const { client, persistence } = await syncedClient();
+    const { client, persistence, store } = await syncedClient();
     await client.modifyGoal({ id: "g", text: "Doc" });
     await client.modifyGoal({ id: "g", logEntry: note("note-1", "first") });
     await settle(persistence);
@@ -355,7 +429,9 @@ describe("undo/redo of a synced op after sync() (glass_goals#447)", () => {
     await settle(persistence);
     expect([...noteTexts(client, "g")].sort()).toEqual(["first", "second"]);
 
+    await diag("two.beforeUndo", client, store);
     await client.undo();
+    await diag("two.afterUndo", client, store);
     expect(noteTexts(client, "g")).toEqual(["first"]);
     expect(await loadedNotes(client, "g")).toEqual(["first"]);
     await client.redo();
@@ -364,14 +440,16 @@ describe("undo/redo of a synced op after sync() (glass_goals#447)", () => {
   });
 
   it("control: undoes a synced text change after sync()", async () => {
-    const { client, persistence } = await syncedClient();
+    const { client, persistence, store } = await syncedClient();
     await client.modifyGoal({ id: "g", text: "Original" });
     await client.modifyGoal({ id: "g", text: "Changed" });
     await settle(persistence);
     await client.sync();
     await settle(persistence);
 
+    await diag("control.beforeUndo", client, store);
     await client.undo();
+    await diag("control.afterUndo", client, store);
     expect(textOf(client, "g")).toBe("Original");
     await client.redo();
     expect(textOf(client, "g")).toBe("Changed");

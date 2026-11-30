@@ -241,6 +241,27 @@ void main() {
           text: text,
         );
 
+    /// Prints the base cursor, the store cursor and every stored op in HLC
+    /// order, so a run shows the ordering the toggle detector saw.
+    Future<void> diag(
+        String label, SyncClient client, MemoryLocalStore store) async {
+      final ops = (await store.getAllOps()).toList()
+        ..sort((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp));
+      String describe(Op op) => switch (op) {
+            DisableOp(:final opId) => 'dO>$opId',
+            EnableOp(:final opId) => 'eO>$opId',
+            DeltaOp(:final delta) => delta.logEntry == null
+                ? 'text'
+                : 'entry:${delta.logEntry!.id}',
+            _ => op.runtimeType.toString(),
+          };
+      // ignore: avoid_print
+      print('[447-DIAG] $label base=${client.baseStateCursor} '
+          'store=${store.cursor} '
+          'unsynced=${store.getUnsyncedOps().length} ops=['
+          '${ops.map((op) => '${op.id}@${op.hlcTimestamp}:${describe(op)}').join(' ')}]');
+    }
+
     Future<List<String?>> loadedNotes(SyncClient client, String goalId) async =>
         [
           for (final entry in (await client.loadGoal(goalId))?.log ??
@@ -250,8 +271,9 @@ void main() {
 
     test('undoes and redoes a synced log entry after sync()', () async {
       final persistence = MemoryPersistenceService();
-      final client = SyncClient(
-          persistenceService: persistence, localStore: MemoryLocalStore());
+      final store = MemoryLocalStore();
+      final client =
+          SyncClient(persistenceService: persistence, localStore: store);
       await client.init();
       await client.modifyGoal(GoalDelta(id: 'g', text: 'Doc'));
       await client
@@ -261,10 +283,13 @@ void main() {
       await settle(persistence);
       expect(_notes(client, 'g'), ['a note']);
 
+      await diag('one.beforeUndo', client, store);
       await client.undo();
+      await diag('one.afterUndo', client, store);
       expect(_notes(client, 'g'), isEmpty);
       expect(await loadedNotes(client, 'g'), isEmpty);
       await client.redo();
+      await diag('one.afterRedo', client, store);
       expect(_notes(client, 'g'), ['a note']);
       expect(await loadedNotes(client, 'g'), ['a note']);
       await client.undo();
@@ -273,11 +298,49 @@ void main() {
       client.dispose();
     });
 
+    test('undoes and redoes a synced log entry after sync() on a reopened '
+        'store', () async {
+      final persistence = MemoryPersistenceService();
+      final store = MemoryLocalStore();
+      final first =
+          SyncClient(persistenceService: persistence, localStore: store);
+      await first.init();
+      await first.modifyGoal(GoalDelta(id: 'g', text: 'Doc'));
+      await settle(persistence);
+      first.dispose();
+
+      // Reopened, the base cursor is the stored cursor, so the note sits
+      // after it.
+      final client =
+          SyncClient(persistenceService: persistence, localStore: store);
+      await client.init();
+      await client.loadGoal('g');
+      await client
+          .modifyGoal(GoalDelta(id: 'g', logEntry: note('note-1', 'a note')));
+      await settle(persistence);
+      await client.sync();
+      await settle(persistence);
+      expect(_notes(client, 'g'), ['a note']);
+
+      await diag('reopened.beforeUndo', client, store);
+      await client.undo();
+      await diag('reopened.afterUndo', client, store);
+      expect(_notes(client, 'g'), isEmpty);
+      expect(await loadedNotes(client, 'g'), isEmpty);
+      await client.redo();
+      await diag('reopened.afterRedo', client, store);
+      expect(_notes(client, 'g'), ['a note']);
+      expect(await loadedNotes(client, 'g'), ['a note']);
+      expect(_text(client, 'g'), 'Doc');
+      client.dispose();
+    });
+
     test('undoes the second of two synced log entries after sync()',
         () async {
       final persistence = MemoryPersistenceService();
-      final client = SyncClient(
-          persistenceService: persistence, localStore: MemoryLocalStore());
+      final store = MemoryLocalStore();
+      final client =
+          SyncClient(persistenceService: persistence, localStore: store);
       await client.init();
       await client.modifyGoal(GoalDelta(id: 'g', text: 'Doc'));
       await client
@@ -291,7 +354,9 @@ void main() {
       await settle(persistence);
       expect(_notes(client, 'g').toSet(), {'first', 'second'});
 
+      await diag('two.beforeUndo', client, store);
       await client.undo();
+      await diag('two.afterUndo', client, store);
       expect(_notes(client, 'g'), ['first']);
       expect(await loadedNotes(client, 'g'), ['first']);
       await client.redo();
@@ -301,8 +366,9 @@ void main() {
 
     test('control: undoes a synced text change after sync()', () async {
       final persistence = MemoryPersistenceService();
-      final client = SyncClient(
-          persistenceService: persistence, localStore: MemoryLocalStore());
+      final store = MemoryLocalStore();
+      final client =
+          SyncClient(persistenceService: persistence, localStore: store);
       await client.init();
       await client.modifyGoal(GoalDelta(id: 'g', text: 'Original'));
       await client.modifyGoal(GoalDelta(id: 'g', text: 'Changed'));
@@ -310,7 +376,9 @@ void main() {
       await client.sync();
       await settle(persistence);
 
+      await diag('control.beforeUndo', client, store);
       await client.undo();
+      await diag('control.afterUndo', client, store);
       expect(_text(client, 'g'), 'Original');
       await client.redo();
       expect(_text(client, 'g'), 'Changed');
