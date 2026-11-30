@@ -31,6 +31,7 @@ import 'package:flutter/widgets.dart'
         Container,
         DragTarget,
         Draggable,
+        Expanded,
         Flexible,
         Focus,
         FocusNode,
@@ -119,6 +120,9 @@ class GoalItemWidget extends StatefulWidget {
 }
 
 class _GoalItemWidgetState extends State<GoalItemWidget> {
+  /// Width of the trailing expand/collapse arrow's slot.
+  static const double _arrowSlotWidth = 32;
+
   final TextEditingController _textController = TextEditingController();
   final FocusNode _focusNode = FocusNode();
 
@@ -441,6 +445,8 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     final pathParentEntry = getPathParentEntry(_goalMap, widget.path);
     final isInstanceSpecific = pathParentEntry?.path != null;
     final isGoalInstance = goal is GoalInstance;
+    final showArrow =
+        widget.showExpansionArrow && widget.hasRenderableChildren;
     final bullet = SizedBox(
       width: uiUnit(10),
       height: uiUnit(hasMouse ? 8 : 12),
@@ -489,14 +495,17 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
           child: Padding(
             padding: widget.padding,
             // Overlay hover actions in a Stack so showing/hiding them never
-            // changes the Row constraints or reflows PathBreadcrumb.
+            // changes the Row constraints or reflows PathBreadcrumb. The
+            // expansion arrow has its own trailing slot and the overlay ends
+            // where that slot begins, so the actions never cover the arrow
+            // (glass_goals#478).
             child: Stack(
               alignment: Alignment.centerRight,
               children: [
                 Row(
                   mainAxisSize: MainAxisSize.max,
                   children: [
-                    Flexible(
+                    Expanded(
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
                         widget.dragHandle == GoalItemDragHandle.bullet &&
                                 !this._editing
@@ -585,27 +594,26 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                             padding: EdgeInsets.only(left: uiUnit(2)),
                             path: widget.path,
                           ),
-                        if (this.widget.showExpansionArrow &&
-                            widget.hasRenderableChildren)
-                          SizedBox(
-                            width: 32,
-                            height: 32,
-                            child: IconButton(
-                                padding: EdgeInsets.zero,
-                                onPressed: () => onExpanded(widget.path),
-                                icon: Icon(
-                                    size: 24,
-                                    isExpanded
-                                        ? Icons.arrow_drop_down
-                                        : Icons.arrow_right)),
-                          ),
                       ]),
                     ),
+                    if (showArrow)
+                      SizedBox(
+                        width: _arrowSlotWidth,
+                        height: _arrowSlotWidth,
+                        child: IconButton(
+                            padding: EdgeInsets.zero,
+                            onPressed: () => onExpanded(widget.path),
+                            icon: Icon(
+                                size: 24,
+                                isExpanded
+                                    ? Icons.arrow_drop_down
+                                    : Icons.arrow_right)),
+                      ),
                   ],
                 ),
                 if (!isNarrow && !_editing && _hovering)
                   Positioned(
-                    right: 0,
+                    right: showArrow ? _arrowSlotWidth : 0,
                     top: 0,
                     bottom: 0,
                     child: ColoredBox(
