@@ -40,11 +40,22 @@ class FlakyServer implements PersistenceService {
   Map<String, int> get accepted =>
       committed.groupFoldBy((op) => op.id, (int? n, _) => (n ?? 0) + 1);
 
+  /// While set, each save waits until the test completes its entry in
+  /// [held], so overlapping saves can finish in any order and outcome.
+  bool holdSaves = false;
+  final held = <Completer<void>>[];
+
   @override
   Future<void> save(Iterable<Op> ops) async {
     attempts.add((now(), [for (final op in ops) op.id]));
-    await Future<void>.delayed(saveDelay);
-    if (failure != null) throw failure!;
+    if (holdSaves) {
+      final completer = Completer<void>();
+      held.add(completer);
+      await completer.future;
+    } else {
+      await Future<void>.delayed(saveDelay);
+      if (failure != null) throw failure!;
+    }
     committed.addAll(ops);
     _controller.add((ops.toList(), ops.last.hlcTimestamp));
   }
@@ -90,6 +101,32 @@ SyncClient _clientWithFailedEdit(
   expect(server.attempts, hasLength(1), reason: 'the edit pushes once');
   expect(client.numUnsyncedOps, greaterThan(0));
   return client;
+}
+
+/// A started client with two edits whose saves are both in flight: edit A
+/// ('a') started first, then edit B ('b'), with disjoint op ids. Later saves
+/// are not held.
+(SyncClient, List<String>, List<String>) _overlappingSaves(
+    FakeAsync async, FlakyServer server) {
+  final client = SyncClient(
+    persistenceService: server,
+    localStore: MemoryLocalStore(),
+    clock: () => _start.add(async.elapsed),
+    pushRetry: _policy(),
+  );
+  client.init();
+  async.elapse(const Duration(seconds: 1));
+  server.holdSaves = true;
+  client.modifyGoal(GoalDelta(id: 'a', text: 'Edit A'));
+  async.flushMicrotasks();
+  client.modifyGoal(GoalDelta(id: 'b', text: 'Edit B'));
+  async.flushMicrotasks();
+  server.holdSaves = false;
+  expect(server.held, hasLength(2), reason: 'both saves are in flight');
+  final [(_, a), (_, b)] = server.attempts;
+  expect(a.toSet().intersection(b.toSet()), isEmpty,
+      reason: 'the overlapping saves carry disjoint ops');
+  return (client, a, b);
 }
 
 List<int> _attemptSeconds(FlakyServer server) =>
@@ -267,6 +304,66 @@ void main() {
       client.dispose();
     });
   });
+
+  // Edit A's save is rejected and edit B's fails transiently, in either
+  // completion order. Only B is retried, by the timer or on reconnect; A
+  // stays queued, unsent, until an explicit sync.
+  for (final permanentFirst in [true, false]) {
+    final order = permanentFirst
+        ? 'rejected save completes first'
+        : 'transient failure completes first';
+    void completeBoth(FlakyServer server) {
+      final [saveA, saveB] = server.held;
+      void rejectA() => saveA.completeError(StateError('Permission denied'));
+      void failB() => saveB.completeError(Unavailable());
+      (permanentFirst ? rejectA : failB)();
+      (permanentFirst ? failB : rejectA)();
+    }
+
+    for (final viaReconnect in [false, true]) {
+      test(
+          'overlapping saves ($order): only the transient edit is retried '
+          '${viaReconnect ? 'on reconnect' : 'by the timer'}, the rejected '
+          'one is kept for explicit recovery', () {
+        fakeAsync((async) {
+          final server = FlakyServer(() => async.elapsed);
+          final (client, a, b) = _overlappingSaves(async, server);
+          completeBoth(server);
+          async.flushMicrotasks();
+          server.failure = null;
+
+          if (viaReconnect) {
+            client.retryPush();
+            async.flushMicrotasks();
+          } else {
+            async.elapse(const Duration(seconds: 2));
+          }
+          expect(server.attempts, hasLength(3),
+              reason: 'the transient failure is retried once');
+          expect(server.attempts[2].$2, b,
+              reason: 'the retry carries only the transiently failed edit');
+          expect(server.accepted, {for (final id in b) id: 1});
+          expect(client.stateSubject.value['b']?.text, 'Edit B');
+          expect(client.numUnsyncedOps, a.length,
+              reason: 'the rejected edit stays queued');
+
+          // Neither the timer nor a connectivity signal resends edit A.
+          client.retryPush();
+          async.elapse(const Duration(minutes: 10));
+          expect(server.attempts, hasLength(3));
+          expect(async.pendingTimers, isEmpty);
+
+          // An explicit sync still delivers it once the server accepts it.
+          client.sync();
+          async.elapse(Duration.zero);
+          expect(server.attempts, hasLength(4));
+          expect(server.accepted, {for (final id in [...a, ...b]) id: 1});
+          expect(client.numUnsyncedOps, 0);
+          client.dispose();
+        });
+      });
+    }
+  }
 
   test('without a retry policy a failed push waits, as before', () {
     fakeAsync((async) {
