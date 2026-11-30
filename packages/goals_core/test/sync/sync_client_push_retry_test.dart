@@ -29,6 +29,9 @@ class FlakyServer implements PersistenceService {
   /// Thrown by every save while non-null.
   Object? failure = Unavailable();
 
+  /// How long each save takes before it succeeds or fails.
+  Duration saveDelay = Duration.zero;
+
   final attempts = <(Duration, List<String>)>[];
   final committed = <Op>[];
   final _controller = StreamController<(Iterable<Op>, String)>.broadcast();
@@ -40,7 +43,7 @@ class FlakyServer implements PersistenceService {
   @override
   Future<void> save(Iterable<Op> ops) async {
     attempts.add((now(), [for (final op in ops) op.id]));
-    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(saveDelay);
     if (failure != null) throw failure!;
     committed.addAll(ops);
     _controller.add((ops.toList(), ops.last.hlcTimestamp));
@@ -189,6 +192,79 @@ void main() {
       expect(async.pendingTimers, hasLength(1), reason: 'a retry is scheduled');
       client.dispose();
       expect(async.pendingTimers, isEmpty);
+    });
+  });
+
+  test('a save that fails after logOut finished schedules no retry', () {
+    fakeAsync((async) {
+      final server = FlakyServer(() => async.elapsed)
+        ..saveDelay = const Duration(seconds: 1);
+      final client = SyncClient(
+        persistenceService: server,
+        localStore: MemoryLocalStore(),
+        clock: () => _start.add(async.elapsed),
+        pushRetry: _policy(),
+      );
+      client.init();
+      async.elapse(const Duration(seconds: 1));
+      client.modifyGoal(GoalDelta(id: 'g', text: 'Edit before sign-out'));
+      async.flushMicrotasks();
+      expect(server.attempts, hasLength(1), reason: 'the save is in flight');
+
+      // Sign-out completes while the save is still in flight.
+      client.logOut();
+      async.flushMicrotasks();
+      expect(client.numUnsyncedOps, 0, reason: 'sign-out cleared the queue');
+
+      // The in-flight save then fails with a transient error.
+      async.elapse(const Duration(seconds: 1));
+      expect(async.pendingTimers, isEmpty,
+          reason: 'a push from before sign-out schedules no retry');
+      async.elapse(const Duration(minutes: 10));
+      expect(server.attempts, hasLength(1));
+      client.dispose();
+    });
+  });
+
+  test('retryPush does not resend after a permanent failure', () {
+    fakeAsync((async) {
+      final server = FlakyServer(() => async.elapsed)
+        ..failure = StateError('Permission denied');
+      final client = _clientWithFailedEdit(async, server, _policy());
+
+      // A connectivity signal after the server rejected the write.
+      client.retryPush();
+      async.elapse(const Duration(minutes: 10));
+      expect(server.attempts, hasLength(1),
+          reason: 'a rejected write is not resent on a connectivity signal');
+      expect(async.pendingTimers, isEmpty);
+      expect(client.numUnsyncedOps, greaterThan(0),
+          reason: 'the op stays queued for an explicit recovery');
+      client.dispose();
+    });
+  });
+
+  test('retryPush does nothing when no push has failed', () {
+    fakeAsync((async) {
+      final server = FlakyServer(() => async.elapsed)..failure = null;
+      final client = SyncClient(
+        persistenceService: server,
+        localStore: MemoryLocalStore(),
+        clock: () => _start.add(async.elapsed),
+        pushRetry: _policy(),
+      );
+      client.init();
+      async.elapse(const Duration(seconds: 1));
+      client.modifyGoal(GoalDelta(id: 'g', text: 'Online edit'));
+      async.elapse(Duration.zero);
+      expect(server.attempts, hasLength(1));
+      expect(client.numUnsyncedOps, 0);
+
+      client.retryPush();
+      async.elapse(const Duration(minutes: 1));
+      expect(server.attempts, hasLength(1));
+      expect(async.pendingTimers, isEmpty);
+      client.dispose();
     });
   });
 
