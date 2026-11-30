@@ -685,11 +685,35 @@ describe("undo/redo of a synced op after sync() (glass_goals#447)", () => {
   // toggle's row. The ordinary retry must still bring the resident goal
   // current (MEK-Org/glass_goals_devkit#59 review).
 
-  /** Fails the next read of each armed goal's ops, once. */
+  /** Fails, or holds until released, the next read of an armed goal's ops. */
   class FlakyReadStore extends MemoryLocalStore {
     readonly failNext = new Set<string>();
     readonly failed: string[] = [];
+    private readonly holds = new Map<
+      string,
+      { reached: () => void; gate: Promise<void> }
+    >();
+
+    /**
+     * Holds the next read of [goalId]'s ops: `reached` resolves once that
+     * read is waiting, and `release` lets it go on.
+     */
+    holdNext(goalId: string): { reached: Promise<void>; release: () => void } {
+      let reached!: () => void;
+      let release!: () => void;
+      const reachedPromise = new Promise<void>((resolve) => (reached = resolve));
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      this.holds.set(goalId, { reached, gate });
+      return { reached: reachedPromise, release };
+    }
+
     override async loadOpsForGoal(goalId: string): Promise<AnyOp[]> {
+      const hold = this.holds.get(goalId);
+      if (hold != null) {
+        this.holds.delete(goalId);
+        hold.reached();
+        await hold.gate;
+      }
       if (this.failNext.delete(goalId)) {
         this.failed.push(goalId);
         throw new Error(`injected read failure: ${goalId}`);
@@ -790,6 +814,53 @@ describe("undo/redo of a synced op after sync() (glass_goals#447)", () => {
       await peer.sync();
       await diag(`retryRecompute.${kind}`, peer, peerStore);
       await expectPeerNotes(peer, after, `${kind} after retry`);
+
+      await expectFreshReplay(server);
+      await writer.dispose();
+      await peer.dispose();
+    });
+
+    // A pull queues the toggle, then waits on another goal's read before it
+    // stores the batch. A delivery that finishes meanwhile must not take the
+    // toggle's recompute from a store that lacks its row.
+    it(`a resident peer keeps a pulled ${kind} queued while another delivery recomputes`, async () => {
+      const { writer, peer, server, peerStore } = await residentPeer();
+
+      await toggle(writer);
+      await writer.modifyGoal({ id: "h", text: "Other" });
+      await writerSyncs(writer, server);
+      const pulledToggle = [...server.history.values()]
+        .filter((op) => op.type === "disable" || op.type === "enable")
+        .sort((a, b) =>
+          a.hlcTimestamp < b.hlcTimestamp ? -1 : a.hlcTimestamp > b.hlcTimestamp ? 1 : 0,
+        )
+        .pop()!;
+
+      const held = peerStore.holdNext("h");
+      const pull = peer.sync();
+      await held.reached;
+
+      const watched: DeltaOp = {
+        hlcTimestamp: new HLC(Date.now() + 1, 0, "watch").pack(),
+        id: "watched-edit",
+        version: 6,
+        type: "delta",
+        delta: { id: "u", text: "Watched" },
+      };
+      await peer.applyOps([watched]);
+      expect(textOf(peer, "u"), "the other delivery finished").toBe("Watched");
+      expect(
+        (await peerStore.repo.loadOps([pulledToggle.id]))[0] ?? null,
+        "the toggle's row is not stored yet",
+      ).toBeNull();
+      expect(noteTexts(peer, "g"), "notes while the pull waits").toEqual(before);
+
+      held.release();
+      await pull;
+      await diag(`watchDuringPull.${kind}`, peer, peerStore);
+      await expectPeerNotes(peer, after, `${kind} after the pull`);
+      expect((await peer.loadGoal("h"))?.text, "other goal loaded").toBe("Other");
+      expect(textOf(peer, "u"), "watched edit kept").toBe("Watched");
 
       await expectFreshReplay(server);
       await writer.dispose();

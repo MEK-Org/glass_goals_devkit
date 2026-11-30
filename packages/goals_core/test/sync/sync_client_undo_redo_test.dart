@@ -3,7 +3,10 @@
 // The TypeScript suite (goals-core/src/sync-client.undo-redo.test.ts) covers
 // the same cases against the TypeScript SyncClient; the shared
 // `reenabled_op_identity` parity scenario covers remote Enable/Disable order.
+import 'dart:async';
+
 import 'package:goals_core/sync.dart';
+import 'package:hlc/hlc.dart';
 import 'package:test/test.dart';
 
 Future<SyncClient> _freshClient() async {
@@ -36,10 +39,15 @@ class _HistoryPersistence extends MemoryPersistenceService {
 }
 
 /// A peer's view of [_HistoryPersistence] with its live listener paused: it
-/// only sees ops when it pulls.
+/// only sees ops when it pulls, or when a test [deliver]s them.
 class _QuietPeerPersistence extends MemoryPersistenceService {
   final _HistoryPersistence server;
   _QuietPeerPersistence(this.server);
+
+  final _watch = StreamController<(Iterable<Op>, String)>.broadcast();
+
+  /// Delivers [ops] through the peer's live listener, as a watch would.
+  void deliver(List<Op> ops) => _watch.add((ops, ops.last.hlcTimestamp));
 
   @override
   Future<LoadOpsResp> load({String? cursor, int? limit}) {
@@ -55,7 +63,7 @@ class _QuietPeerPersistence extends MemoryPersistenceService {
   Future<void> save(Iterable<Op> ops) => server.save(ops);
 
   @override
-  Stream<(Iterable<Op>, String)> stream(_) => const Stream.empty();
+  Stream<(Iterable<Op>, String)> stream(_) => _watch.stream;
 }
 
 void main() {
@@ -712,17 +720,97 @@ void main() {
         writer.dispose();
         peer.dispose();
       });
+
+      // A pull queues the toggle, then waits on another goal's read before
+      // it stores the batch. A delivery that finishes meanwhile must not
+      // take the toggle's recompute from a store that lacks its row.
+      test('a resident peer keeps a pulled $kind queued while another '
+          'delivery recomputes', () async {
+        final (:writer, :peer, :server, :peerStore) = await residentPeer();
+
+        await toggle(writer);
+        await writer.modifyGoal(GoalDelta(id: 'h', text: 'Other'));
+        await writerSyncs(writer, server);
+        final pulledToggle = (server.history.values
+                .where((op) => op is DisableOp || op is EnableOp)
+                .toList()
+              ..sort((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp)))
+            .last;
+
+        final held = peerStore.holdNext('h');
+        final pull = peer.sync();
+        await held.reached;
+
+        (peer.persistenceService! as _QuietPeerPersistence).deliver([
+          DeltaOp(
+              id: 'watched-edit',
+              hlcTimestamp: HLC(
+                      timestamp: DateTime.now().millisecondsSinceEpoch + 1,
+                      count: 0,
+                      node: 'watch')
+                  .pack(),
+              delta: GoalDelta(id: 'u', text: 'Watched')),
+        ]);
+        // The listener is not awaitable: wait for its edit and stored row,
+        // then for its recompute, whose store reads batch on 10-30 ms timers.
+        // A short wait could only hide the red, never fail a correct client.
+        for (var i = 0;
+            i < 400 &&
+                ((await peerStore.repo.loadOps(['watched-edit'])).single ==
+                        null ||
+                    _text(peer, 'u') == null);
+            i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        expect(_text(peer, 'u'), 'Watched',
+            reason: 'the other delivery finished');
+        expect((await peerStore.repo.loadOps(['watched-edit'])).single?.id,
+            'watched-edit',
+            reason: "the other delivery's row is stored");
+        expect((await peerStore.repo.loadOps([pulledToggle.id])).single, isNull,
+            reason: "the toggle's row is not stored yet");
+        expect(_notes(peer, 'g'), before, reason: 'notes while the pull waits');
+
+        held.release();
+        await pull;
+        await diag('watchDuringPull.$kind', peer, peerStore);
+        await expectPeerNotes(peer, after, step: '$kind after the pull');
+        expect((await peer.loadGoal('h'))?.text, 'Other',
+            reason: 'other goal loaded');
+        expect(_text(peer, 'u'), 'Watched', reason: 'watched edit kept');
+
+        await expectFreshReplay(server);
+        writer.dispose();
+        peer.dispose();
+      });
     }
   });
 }
 
-/// Fails the next read of each armed goal's ops, once.
+/// Fails, or holds until released, the next read of an armed goal's ops.
 class _FlakyReadStore extends MemoryLocalStore {
   final Set<String> failNext = {};
   final List<String> failed = [];
+  final Map<String, (Completer<void>, Completer<void>)> _holds = {};
+
+  /// Holds the next read of [goalId]'s ops: `reached` completes once that
+  /// read is waiting, and `release` lets it go on.
+  ({Future<void> reached, void Function() release}) holdNext(String goalId) {
+    final reached = Completer<void>();
+    final gate = Completer<void>();
+    _holds[goalId] = (reached, gate);
+    return (reached: reached.future, release: gate.complete);
+  }
 
   @override
   Future<Iterable<Op>> loadOpsForGoal(String goalId) async {
+    final hold = _holds.remove(goalId);
+    if (hold != null) {
+      final (reached, gate) = hold;
+      reached.complete();
+      await gate.future;
+    }
     if (failNext.remove(goalId)) {
       failed.add(goalId);
       throw StateError('injected read failure: $goalId');
