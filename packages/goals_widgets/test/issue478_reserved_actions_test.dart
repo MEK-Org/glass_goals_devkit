@@ -240,10 +240,27 @@ void main() {
         'arrow': tester.getRect(arrow()),
       };
 
-  /// The right edge of the visible title: the chip when it shows, else the
-  /// breadcrumb path or the name.
-  double titleEnd(Map<String, Rect> lead) =>
-      (lead['chip'] ?? lead['path'] ?? lead['name']!).right;
+  /// Master's order, which #478 keeps (glass_goals#487 review 6142015212):
+  /// the name or breadcrumb path, the status chip, then the expand arrow.
+  /// A shown chip sits right after the title and the arrow right after the
+  /// chip; with the chip hidden, the arrow sits right after the title.
+  void expectChipThenArrow(Map<String, Rect> lead, String why) {
+    final title = lead['path'] ?? lead['name']!;
+    final arrowRect = lead['arrow']!;
+    final chip = lead['chip'];
+    if (chip == null) {
+      expect(arrowRect.left, moreOrLessEquals(title.right),
+          reason: 'With the chip hidden the arrow sits right after the '
+              'title$why.');
+      return;
+    }
+    expect(chip.left, moreOrLessEquals(title.right),
+        reason: 'The status chip sits right after the title$why.');
+    expect(chip.right, lessThanOrEqualTo(arrowRect.left + 0.01),
+        reason: 'The status chip comes before the arrow$why.');
+    expect(arrowRect.left, moreOrLessEquals(chip.right),
+        reason: 'The arrow sits right after the status chip$why.');
+  }
 
   bool isTopHit(WidgetTester tester, Finder target, Offset point) {
     final box = tester.renderObject(target);
@@ -308,8 +325,7 @@ void main() {
     final why = context == null ? '' : ' ($context)';
     expect(find.byKey(_toolbarKey), findsNothing);
     final before = leadRects(tester);
-    expect(before['arrow']!.left, moreOrLessEquals(titleEnd(before)),
-        reason: 'The arrow sits right after the title$why.');
+    expectChipThenArrow(before, why);
     final resting = before['arrow']!.center;
 
     final gesture = await createMouse(tester);
@@ -365,6 +381,7 @@ void main() {
           'width sweep, $rowLabel, $actionsLabel: nothing moves on hover',
           (tester) async {
         setViewport(tester, const Size(1000, 300));
+        final chipSeen = <double, bool>{};
         for (final width in widths) {
           expandCalls.clear();
           selectCalls.clear();
@@ -376,6 +393,17 @@ void main() {
               labels: labels);
           await hoverToggleAndClick(tester, path,
               labels: labels, context: '${width}px');
+          chipSeen[width] = chipShown(tester);
+        }
+        // A goal with no status shows the To Do chip, as on a fresh guest
+        // Home row, so the sweep checks the order with the chip shown and,
+        // for the long name, with it hidden.
+        expect(chipSeen[900.0], isTrue,
+            reason: 'The wide pane shows the To Do chip.');
+        expect(find.text('To Do'), findsOneWidget);
+        if (rowLabel == 'long name') {
+          expect(chipSeen[248.0], isFalse,
+              reason: 'The narrowest pane hides the chip.');
         }
         expect(tester.takeException(), isNull);
       });
@@ -404,9 +432,7 @@ void main() {
         expect(folded || crumbs.length == 1, isTrue);
       }
       if (folded) sawFolded = true;
-      expect(tester.getRect(arrow()).left,
-          moreOrLessEquals(titleEnd(leadRects(tester))),
-          reason: 'At ${width}px the arrow sits right after the title.');
+      expectChipThenArrow(leadRects(tester), ' at ${width}px');
     }
     expect(sawFolded, isTrue);
     expect(sawTruncated, isTrue);
@@ -475,6 +501,7 @@ void main() {
     final before = leadRects(tester);
     expect(before['arrow']!.right, greaterThan(420 - 2 * _slot),
         reason: 'Without hover actions the title uses the whole row.');
+    expectChipThenArrow(before, ' (narrow viewport)');
     final gesture = await createMouse(tester);
     await moveMouse(tester, gesture, before['arrow']!.center);
     expect(find.byKey(_toolbarKey), findsNothing);

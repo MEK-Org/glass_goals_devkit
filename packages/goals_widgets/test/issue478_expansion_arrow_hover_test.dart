@@ -183,10 +183,13 @@ void main() {
         matching: find.byType(IconButton),
       );
 
-  /// The arrow sits right after the goal name and its status chip.
+  /// Master's order (glass_goals#487 review 6142015212): the name, its
+  /// status chip, then the arrow right after the chip.
   void expectArrowAnchoredToName(WidgetTester tester) {
     final arrowRect = tester.getRect(arrow());
     final chipRect = tester.getRect(find.byType(CurrentStatusChip));
+    expect(chipRect.right, lessThanOrEqualTo(arrowRect.left + 0.01),
+        reason: 'The status chip comes before the arrow.');
     expect(arrowRect.left, moreOrLessEquals(chipRect.right),
         reason: 'The arrow stays anchored to the right edge of the name.');
   }
