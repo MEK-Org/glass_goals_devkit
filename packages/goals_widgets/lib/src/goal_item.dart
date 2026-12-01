@@ -117,6 +117,8 @@ class GoalItemWidget extends StatefulWidget {
 }
 
 class _GoalItemWidgetState extends State<GoalItemWidget> {
+  static const _hoverActionsTrailingPadding = 16.0;
+
   final TextEditingController _textController = TextEditingController();
   final FocusNode _focusNode = FocusNode();
 
@@ -439,6 +441,18 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     final pathParentEntry = getPathParentEntry(_goalMap, widget.path);
     final isInstanceSpecific = pathParentEntry?.path != null;
     final isGoalInstance = goal is GoalInstance;
+    // Narrow viewports never show the hover actions. Elsewhere a toolbar that
+    // reports its width gets that space reserved, plus its trailing padding,
+    // so the row looks the same with or without it (glass_goals#478).
+    final hoverActions =
+        isNarrow ? null : widget.hoverActionsBuilder(widget.path);
+    final hoverActionsWidth = switch (hoverActions) {
+      HoverActionsExtent extent => extent.hoverActionsWidth(context),
+      _ => 0.0,
+    };
+    final reservedActionsWidth = hoverActionsWidth > 0
+        ? hoverActionsWidth + _hoverActionsTrailingPadding
+        : 0.0;
     final bullet = SizedBox(
       width: uiUnit(10),
       height: uiUnit(hasMouse ? 8 : 12),
@@ -486,11 +500,15 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
           ),
           child: Padding(
             padding: widget.padding,
-            // GoalRowLayout overlays the hover actions, so showing/hiding them
-            // never changes the lead's constraints or reflows PathBreadcrumb.
-            // The expansion arrow stays anchored to the right edge of the name
-            // and the actions never cover it (glass_goals#478).
+            // GoalRowLayout keeps the hover actions' reserved width free, so
+            // showing/hiding them never changes the lead's constraints or
+            // reflows PathBreadcrumb. The expansion arrow stays anchored to the
+            // right edge of the name and the actions never cover it
+            // (glass_goals#478).
             child: GoalRowLayout(
+              reservedActionsWidth: reservedActionsWidth,
+              leadMinWidth: uiUnit(goal == null ? 40 : 10),
+              nameMinWidth: uiUnit(12),
               lead: Row(mainAxisSize: MainAxisSize.min, children: [
                         widget.dragHandle == GoalItemDragHandle.bullet &&
                                 !this._editing
@@ -507,22 +525,24 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                 fadeTheme: FadeTheme.light,
                               )
                             : _editing
-                                ? IntrinsicWidth(
-                                    child: TextField(
-                                      autocorrect: false,
-                                      controller: _textController,
-                                      decoration: null,
+                                ? Flexible(
+                                    child: IntrinsicWidth(
+                                      child: TextField(
+                                        autocorrect: false,
+                                        controller: _textController,
+                                        decoration: null,
 
-                                      // NOTE: this is a workaround so that the text field doesn't
-                                      // auto-highlight when switching between windows.
-                                      maxLines: hasMouse ? null : 1,
-                                      style: mainTextStyle,
-                                      onChanged: (_) => _editRevision++,
-                                      onEditingComplete: _updateGoal,
-                                      onTapOutside: (_) {
-                                        _updateGoal();
-                                      },
-                                      focusNode: _focusNode,
+                                        // NOTE: this is a workaround so that the text field doesn't
+                                        // auto-highlight when switching between windows.
+                                        maxLines: hasMouse ? null : 1,
+                                        style: mainTextStyle,
+                                        onChanged: (_) => _editRevision++,
+                                        onEditingComplete: _updateGoal,
+                                        onTapOutside: (_) {
+                                          _updateGoal();
+                                        },
+                                        focusNode: _focusNode,
+                                      ),
                                     ),
                                   )
                                 : (widget.renderedPath?.length ?? 1) > 1
@@ -572,14 +592,15 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                           ),
                                         ),
                                       ),
-                        // chip-like container widget around text status widget:
-                        if (goal != null)
-                          CurrentStatusChip(
-                            goal: goal!,
-                            padding: EdgeInsets.only(left: uiUnit(2)),
-                            path: widget.path,
-                          ),
                       ]),
+              // chip-like container widget around text status widget:
+              status: goal == null
+                  ? null
+                  : CurrentStatusChip(
+                      goal: goal!,
+                      padding: EdgeInsets.only(left: uiUnit(2)),
+                      path: widget.path,
+                    ),
               arrow: this.widget.showExpansionArrow &&
                       widget.hasRenderableChildren
                   ? SizedBox(
@@ -595,17 +616,20 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                   : Icons.arrow_right)),
                     )
                   : null,
-              actions: !isNarrow && !_editing && _hovering
+              actions: hoverActions != null && !_editing && _hovering
                   ? ColoredBox(
                       color: Color.alphaBlend(
                         emphasizedLightBackground,
                         theme.scaffoldBackgroundColor,
                       ),
                       child: Padding(
-                        padding: const EdgeInsets.only(left: 8.0, right: 16.0),
-                        child: Center(
-                          child: widget.hoverActionsBuilder(this.widget.path),
+                        // A reserved toolbar never overlaps the name, so it
+                        // needs no leading gap.
+                        padding: EdgeInsets.only(
+                          left: reservedActionsWidth > 0 ? 0.0 : 8.0,
+                          right: _hoverActionsTrailingPadding,
                         ),
+                        child: Center(child: hoverActions),
                       ),
                     )
                   : null,
