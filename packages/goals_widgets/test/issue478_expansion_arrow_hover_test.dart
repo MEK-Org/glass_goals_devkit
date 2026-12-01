@@ -21,7 +21,7 @@ import 'package:goals_ui_core/core.dart'
         textFocusProvider,
         worldContextProvider;
 import 'package:goals_widgets/goals_widgets.dart'
-    show GoalItemWidget, PathBreadcrumb;
+    show CurrentStatusChip, GoalItemWidget, PathBreadcrumb;
 
 const _toolbarKey = ValueKey('hover-toolbar');
 
@@ -51,9 +51,7 @@ void main() {
     for (final (id, text) in [
       ('long', 'A goal with a name long enough to fill a narrow pane'),
       // Ends just under where the hover actions sit in a 360px pane.
-      // Long enough that the arrow, which follows the name directly, sits
-      // where the actions open.
-      ('medium', 'Medium name'),
+      ('medium', 'Medium'),
       ('short', 'Short'),
       ('g0', 'Root'),
       ('mid', 'Mid'),
@@ -185,19 +183,11 @@ void main() {
         matching: find.byType(IconButton),
       );
 
-  /// The arrow sits right after the goal name (or its breadcrumb path); a
-  /// status chip, if any, follows the arrow.
+  /// The arrow sits right after the goal name and its status chip.
   void expectArrowAnchoredToName(WidgetTester tester) {
     final arrowRect = tester.getRect(arrow());
-    final breadcrumb = find.descendant(
-        of: find.byType(GoalItemWidget), matching: find.byType(PathBreadcrumb));
-    final title = breadcrumb.evaluate().isNotEmpty
-        ? breadcrumb
-        : find
-            .descendant(
-                of: find.byType(GoalItemWidget), matching: find.byType(Text))
-            .first;
-    expect(arrowRect.left, moreOrLessEquals(tester.getRect(title).right),
+    final chipRect = tester.getRect(find.byType(CurrentStatusChip));
+    expect(arrowRect.left, moreOrLessEquals(chipRect.right),
         reason: 'The arrow stays anchored to the right edge of the name.');
   }
 

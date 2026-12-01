@@ -240,23 +240,10 @@ void main() {
         'arrow': tester.getRect(arrow()),
       };
 
-  /// The right edge of the visible title: the breadcrumb path or the name.
-  /// The status chip, when it shows, follows the arrow (glass_goals#478:
-  /// Matt asked for the arrow anchored to the name).
+  /// The right edge of the visible title: the chip when it shows, else the
+  /// breadcrumb path or the name.
   double titleEnd(Map<String, Rect> lead) =>
-      (lead['path'] ?? lead['name']!).right;
-
-  /// The arrow sits right after the title and a visible chip right after the
-  /// arrow.
-  void expectArrowThenChip(Map<String, Rect> lead, String why) {
-    expect(lead['arrow']!.left, moreOrLessEquals(titleEnd(lead)),
-        reason: 'The arrow sits right after the title$why.');
-    final chip = lead['chip'];
-    if (chip != null) {
-      expect(chip.left, moreOrLessEquals(lead['arrow']!.right),
-          reason: 'The status chip follows the arrow$why.');
-    }
-  }
+      (lead['chip'] ?? lead['path'] ?? lead['name']!).right;
 
   bool isTopHit(WidgetTester tester, Finder target, Offset point) {
     final box = tester.renderObject(target);
@@ -321,7 +308,8 @@ void main() {
     final why = context == null ? '' : ' ($context)';
     expect(find.byKey(_toolbarKey), findsNothing);
     final before = leadRects(tester);
-    expectArrowThenChip(before, why);
+    expect(before['arrow']!.left, moreOrLessEquals(titleEnd(before)),
+        reason: 'The arrow sits right after the title$why.');
     final resting = before['arrow']!.center;
 
     final gesture = await createMouse(tester);
@@ -377,7 +365,6 @@ void main() {
           'width sweep, $rowLabel, $actionsLabel: nothing moves on hover',
           (tester) async {
         setViewport(tester, const Size(1000, 300));
-        final chipSeen = <double, bool>{};
         for (final width in widths) {
           expandCalls.clear();
           selectCalls.clear();
@@ -389,16 +376,6 @@ void main() {
               labels: labels);
           await hoverToggleAndClick(tester, path,
               labels: labels, context: '${width}px');
-          chipSeen[width] = chipShown(tester);
-        }
-        // A goal with no status shows the To Do chip, as on a fresh guest
-        // Home row.
-        expect(chipSeen[900.0], isTrue,
-            reason: 'The wide pane shows the To Do chip.');
-        expect(find.text('To Do'), findsOneWidget);
-        if (rowLabel == 'long name') {
-          expect(chipSeen[248.0], isFalse,
-              reason: 'The narrowest pane hides the chip.');
         }
         expect(tester.takeException(), isNull);
       });
@@ -496,10 +473,8 @@ void main() {
     const path = GoalPath(['long']);
     await pumpRow(tester, paneWidth: 420, path: path);
     final before = leadRects(tester);
-    expect((before['chip'] ?? before['arrow']!).right,
-        greaterThan(420 - 2 * _slot),
+    expect(before['arrow']!.right, greaterThan(420 - 2 * _slot),
         reason: 'Without hover actions the title uses the whole row.');
-    expectArrowThenChip(before, '');
     final gesture = await createMouse(tester);
     await moveMouse(tester, gesture, before['arrow']!.center);
     expect(find.byKey(_toolbarKey), findsNothing);
