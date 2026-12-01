@@ -1,6 +1,7 @@
 // glass_goals#478: the hover actions must never cover a goal row's
-// expand/collapse arrow. The arrow keeps one fixed hit target across hover,
-// both toggle directions, and every pane width.
+// expand/collapse arrow. The arrow stays anchored to the right edge of the
+// goal name (Matt, gchat spaces/AAQA29JwOwg/messages/8T700_GSe-w.8zyMAU5HjTc)
+// and keeps one fixed hit target across hover and both toggle directions.
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,7 +21,7 @@ import 'package:goals_ui_core/core.dart'
         textFocusProvider,
         worldContextProvider;
 import 'package:goals_widgets/goals_widgets.dart'
-    show GoalItemWidget, PathBreadcrumb;
+    show CurrentStatusChip, GoalItemWidget, PathBreadcrumb;
 
 const _toolbarKey = ValueKey('hover-toolbar');
 
@@ -49,6 +50,8 @@ void main() {
     await client.init();
     for (final (id, text) in [
       ('long', 'A goal with a name long enough to fill a narrow pane'),
+      // Ends just under where the hover actions sit in a 360px pane.
+      ('medium', 'Medium'),
       ('short', 'Short'),
       ('g0', 'Root'),
       ('mid', 'Mid'),
@@ -180,6 +183,25 @@ void main() {
         matching: find.byType(IconButton),
       );
 
+  /// The arrow sits right after the goal name and its status chip.
+  void expectArrowAnchoredToName(WidgetTester tester) {
+    final arrowRect = tester.getRect(arrow());
+    final chipRect = tester.getRect(find.byType(CurrentStatusChip));
+    expect(arrowRect.left, moreOrLessEquals(chipRect.right),
+        reason: 'The arrow stays anchored to the right edge of the name.');
+  }
+
+  /// The hover actions are fully inside the row and clear of the arrow.
+  void expectActionsClearOfArrow(WidgetTester tester) {
+    final arrowRect = tester.getRect(arrow());
+    final toolbarRect = tester.getRect(find.byKey(_toolbarKey));
+    final rowRect = tester.getRect(find.byType(GoalItemWidget));
+    expect(toolbarRect.overlaps(arrowRect), isFalse,
+        reason: 'The hover actions must not overlap the arrow.');
+    expect(toolbarRect.left, greaterThanOrEqualTo(rowRect.left));
+    expect(toolbarRect.right, lessThanOrEqualTo(rowRect.right));
+  }
+
   /// The arrow is the topmost hit target at [point], so nothing covers it.
   void expectArrowOnTop(WidgetTester tester, Offset point) {
     final arrowBox = tester.renderObject(arrow());
@@ -202,26 +224,34 @@ void main() {
   }) async {
     expect(find.byKey(_toolbarKey), findsNothing);
     expect(find.byIcon(Icons.arrow_right), findsOneWidget);
+    expectArrowAnchoredToName(tester);
     final resting = tester.getCenter(arrow());
     final gesture = await createMouse(tester);
 
     await moveMouse(tester, gesture, resting);
-    expect(find.byKey(_toolbarKey), expectActions ? findsOneWidget : findsNothing);
+    expect(
+        find.byKey(_toolbarKey), expectActions ? findsOneWidget : findsNothing);
     expect(tester.getCenter(arrow()), resting,
         reason: 'Hover must not move the arrow.');
-    if (expectActions) expectArrowOnTop(tester, resting);
+    expectArrowAnchoredToName(tester);
+    if (expectActions) {
+      expectArrowOnTop(tester, resting);
+      expectActionsClearOfArrow(tester);
+    }
 
     await clickAt(tester, gesture, resting);
     expect(expandCalls, [path], reason: 'Click on the arrow expands.');
     expect(selectCalls, isEmpty, reason: 'The arrow click is not a row tap.');
     expect(find.byIcon(Icons.arrow_drop_down), findsOneWidget);
-    expect(find.byKey(_toolbarKey), expectActions ? findsOneWidget : findsNothing);
+    expect(
+        find.byKey(_toolbarKey), expectActions ? findsOneWidget : findsNothing);
     expect(tester.getCenter(arrow()), resting);
 
     await clickAt(tester, gesture, resting);
     expect(expandCalls, [path, path], reason: 'Same button collapses.');
     expect(find.byIcon(Icons.arrow_right), findsOneWidget);
     expect(tester.getCenter(arrow()), resting);
+    expectArrowAnchoredToName(tester);
     return gesture;
   }
 
@@ -245,6 +275,24 @@ void main() {
   });
 
   testWidgets(
+      'medium name whose arrow sits where the actions open keeps both usable',
+      (tester) async {
+    setViewport(tester, const Size(1000, 300));
+    const path = GoalPath(['medium']);
+    await pumpRow(tester, paneWidth: 360, path: path);
+    // Without hover the arrow sits inside the strip the actions cover.
+    final rowRight = tester.getRect(find.byType(GoalItemWidget)).right;
+    // The actions strip is two 72px buttons plus 8px + 16px padding.
+    expect(tester.getRect(arrow()).left, greaterThan(rowRight - 168));
+    expect(tester.getRect(arrow()).right, lessThan(rowRight - 32));
+
+    final gesture =
+        await toggleFromRestingArrow(tester, path, expectActions: true);
+    await clickActions(tester, gesture);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
       'narrow pane with omitted crumbs keeps breadcrumb geometry and the arrow',
       (tester) async {
     setViewport(tester, const Size(1000, 300));
@@ -253,7 +301,8 @@ void main() {
       tester,
       paneWidth: 360,
       path: path,
-      renderedPath: const GoalPath(['g0', 'mid', 'hidden', 'long_suffix', 'leaf']),
+      renderedPath:
+          const GoalPath(['g0', 'mid', 'hidden', 'long_suffix', 'leaf']),
     );
     expect(find.text('…'), findsOneWidget);
     final breadcrumbRect = tester.getRect(find.byType(PathBreadcrumb));
