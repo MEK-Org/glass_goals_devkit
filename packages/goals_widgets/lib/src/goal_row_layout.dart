@@ -5,9 +5,10 @@ import 'package:flutter/widgets.dart';
 
 enum GoalRowSlot { lead, status, arrow, actions }
 
-/// Lays out a goal row: [lead] (bullet and name), the [status] chip after it,
-/// the expansion [arrow] anchored to the right edge of whichever of those is
-/// last, and the hover [actions] at the row's trailing edge.
+/// Lays out a goal row: [lead] (bullet and name), the expansion [arrow]
+/// anchored to the lead's right edge, the [status] chip after the arrow, and
+/// the hover [actions] at the row's trailing edge. The arrow follows the name
+/// directly, as in the prototype Matt approved (glass_goals#478).
 ///
 /// The lead, status and arrow share the row's width minus
 /// [reservedActionsWidth], so a toolbar that fits in the reserved space never
@@ -203,17 +204,17 @@ class RenderGoalRowLayout extends RenderBox
           Offset(0, (size.height - leadSize.height) / 2);
     }
 
-    final status = _status;
-    if (status != null) {
-      (status.parentData! as BoxParentData).offset =
-          Offset(leadSize.width, (size.height - statusSize.height) / 2);
-    }
-
     final arrow = _arrow;
-    final arrowLeft = leadSize.width + (statusShown ? statusSize.width : 0.0);
+    final arrowLeft = leadSize.width;
     if (arrow != null) {
       (arrow.parentData! as BoxParentData).offset =
           Offset(arrowLeft, (size.height - arrowSize.height) / 2);
+    }
+
+    final status = _status;
+    if (status != null) {
+      (status.parentData! as BoxParentData).offset = Offset(
+          arrowLeft + arrowSize.width, (size.height - statusSize.height) / 2);
     }
 
     final actions = _actions;
