@@ -174,6 +174,12 @@ export class CachingLocalStore implements LocalStore {
    * (#496).
    */
   private readonly unindexedOps = new Map<string, AnyOp>();
+  /**
+   * Ops from batches whose string or op write failed. Each later batch writes
+   * them again with its own, and the cursor stays put until they are stored
+   * and indexed (#496).
+   */
+  private readonly unstoredOps = new Map<string, AnyOp>();
   private readonly stringCache = new LruCache<string>(1000, 10 * 60 * 1000);
   /** Serializes op storage, like the Dart's `_opStorageQueue`. */
   private opStorageQueue: Promise<void> = Promise.resolve();
@@ -608,7 +614,10 @@ export class CachingLocalStore implements LocalStore {
   }
 
   private async doOpStorage(ops: AnyOp[]): Promise<void> {
-    const sortedOps = [...ops].sort(byHlc);
+    const sortedOps = [
+      ...new Map([...this.unstoredOps.values(), ...ops].map((op) => [op.id, op])).values(),
+    ].sort(byHlc);
+    this.unstoredOps.clear();
     const stringsToWrite = new Map<string, string>();
     const addedOpIds = new Map<string, Set<string>>();
     const opsToWrite: AnyOp[] = [];
@@ -637,8 +646,17 @@ export class CachingLocalStore implements LocalStore {
       }
     }
 
-    await this.repo.storeStrings(stringsToWrite);
-    await this.repo.storeSyncedOps(opsToWrite);
+    try {
+      await this.repo.storeStrings(stringsToWrite);
+      await this.repo.storeSyncedOps(opsToWrite);
+    } catch (e) {
+      // Keep the whole batch for the next one and hold the cursor, so a later
+      // batch cannot move it past ops that were never stored (#496).
+      for (const op of sortedOps) {
+        this.unstoredOps.set(op.id, op);
+      }
+      throw e;
+    }
 
     // Index the ops for their goals, with any an earlier batch could not
     // index. One op failing to index must not cost the others theirs (#496).
@@ -766,9 +784,11 @@ export class CachingLocalStore implements LocalStore {
     // Only now that the ops are stored and indexed does the cursor cover
     // them; a stop before this point pulls them again on restart (#42).
     // Keep the cursor monotonic so a late older-HLC batch never rewinds it.
-    // While any stored op is unindexed, the cursor must not pass it (#496).
+    // While any op is unstored or unindexed, the cursor must not pass it
+    // (#496).
     if (
       this.unindexedOps.size === 0 &&
+      this.unstoredOps.size === 0 &&
       maxHlc != null &&
       (this.repo.cursor == null || compareHlc(maxHlc, this.repo.cursor) > 0)
     ) {
@@ -782,6 +802,9 @@ export class CachingLocalStore implements LocalStore {
     }
     await this.repo.clear();
     this.clearCaches();
+    // Ops held for retry belong to the store just cleared.
+    this.unindexedOps.clear();
+    this.unstoredOps.clear();
   }
 
   async loadOpsById(opIds: Iterable<string>): Promise<Array<AnyOp | null>> {

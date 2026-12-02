@@ -25,6 +25,34 @@ class FailingIndexWriteRepository extends MemorySyncRepository {
   }
 }
 
+/** A repository whose string or op writes fail, before anything of the batch is stored. */
+class FailingOpWriteRepository extends MemorySyncRepository {
+  failNextOpWrite = false;
+  failNextStringWrite = false;
+  /** Any op write that includes one of these ops fails, every time. */
+  readonly failingOpIds = new Set<string>();
+
+  override async storeSyncedOps(ops: Iterable<AnyOp>): Promise<void> {
+    ops = [...ops];
+    if ((ops as AnyOp[]).some((op) => this.failingOpIds.has(op.id))) {
+      throw new Error("op write keeps failing");
+    }
+    if (this.failNextOpWrite) {
+      this.failNextOpWrite = false;
+      throw new Error("op write failed");
+    }
+    await super.storeSyncedOps(ops);
+  }
+
+  override async storeStrings(values: Map<string, string>): Promise<void> {
+    if (this.failNextStringWrite) {
+      this.failNextStringWrite = false;
+      throw new Error("string write failed");
+    }
+    await super.storeStrings(values);
+  }
+}
+
 const EXCERPT_ID = "excerpt";
 const PARENT_ID = "parent";
 const CREATED = Date.UTC(2026, 11, 1);
@@ -133,6 +161,67 @@ describe("CachingLocalStore unindexed batch (#496)", () => {
     await store.settled();
 
     expect(repo.cursor).toBe(earlier.hlcTimestamp);
+  });
+
+  for (const [label, inject] of [
+    ["op", (repo: FailingOpWriteRepository) => (repo.failNextOpWrite = true)],
+    ["string", (repo: FailingOpWriteRepository) => (repo.failNextStringWrite = true)],
+  ] as const) {
+    it(`stores and indexes a batch whose ${label} write failed once a later batch lands, across a restart`, async () => {
+      const repo = new FailingOpWriteRepository();
+      const store = new CachingLocalStore(repo);
+
+      inject(repo);
+      const batch1 = [EXCERPT_NAMED, EXCERPT_CONTENTS, PARENT_CONTENTS];
+      await expect(store.storeSyncedOps(batch1)).rejects.toThrow(`${label} write failed`);
+      expect(repo.cursor).toBeNull();
+
+      await store.storeSyncedOps([LATER_OP]);
+      await store.settled();
+      expect(repo.cursor).toBe(LATER_OP.hlcTimestamp);
+
+      expect((await repo.loadOps(batch1.map((op) => op.id))).filter((op) => op != null)).toHaveLength(3);
+      expect(await repo.loadString("op_excerpt_contents-entry")).toBe("Excerpt text.");
+      expect(await coldOpIds(repo, EXCERPT_ID)).toEqual(["op_named", "op_excerpt_contents"]);
+      expect(await coldOpIds(repo, PARENT_ID)).toEqual(["op_named", "op_parent_contents"]);
+    });
+  }
+
+  it("holds the cursor before a batch whose op write keeps failing, so a restart pulls it again", async () => {
+    const repo = new FailingOpWriteRepository();
+    const store = new CachingLocalStore(repo);
+    const earlier = contents("op_earlier", "001796159360000:00001:N7aN", "elsewhere", "Before.");
+    await store.storeSyncedOps([earlier]);
+    expect(repo.cursor).toBe(earlier.hlcTimestamp);
+
+    // Batch 1's write keeps failing; batch 2 on its own would store fine.
+    repo.failingOpIds.add(EXCERPT_CONTENTS.id);
+    await store.storeSyncedOps([EXCERPT_NAMED, EXCERPT_CONTENTS, PARENT_CONTENTS]).catch(() => {});
+    await store.storeSyncedOps([LATER_OP]).catch(() => {});
+    await store.settled();
+
+    expect(repo.cursor).toBe(earlier.hlcTimestamp);
+
+    // Once the write succeeds again, the next batch stores everything held.
+    repo.failingOpIds.clear();
+    const next = contents("op_next", "001796159370000:00001:N7aN", "elsewhere", "After.");
+    await store.storeSyncedOps([next]);
+    await store.settled();
+    expect(repo.cursor).toBe(next.hlcTimestamp);
+    expect(await coldOpIds(repo, EXCERPT_ID)).toEqual(["op_named", "op_excerpt_contents"]);
+    expect(await coldOpIds(repo, "elsewhere")).toEqual(["op_earlier", "op_later", "op_next"]);
+  });
+
+  it("drops the ops it held for retry when the store is cleared", async () => {
+    const repo = new FailingOpWriteRepository();
+    const store = new CachingLocalStore(repo);
+    repo.failNextOpWrite = true;
+    await store.storeSyncedOps([EXCERPT_NAMED, EXCERPT_CONTENTS]).catch(() => {});
+    await store.clear();
+
+    await store.storeSyncedOps([LATER_OP]);
+    await store.settled();
+    expect([...(await repo.loadAllSyncedOps())].map((op) => op.id)).toEqual(["op_later"]);
   });
 
   it("indexes every op of a nest_text-shaped batch for its goals (control)", async () => {

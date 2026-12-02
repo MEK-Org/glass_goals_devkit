@@ -112,6 +112,11 @@ class CachingLocalStore implements LocalStore {
   /// (#496).
   final _unindexedOps = <String, Op>{};
 
+  /// Ops from batches whose string or op write failed. Each later batch writes
+  /// them again with its own, and the cursor stays put until they are stored
+  /// and indexed (#496).
+  final _unstoredOps = <String, Op>{};
+
   final _opStorageQueue = Queue();
 
   final _opReadQueue = Queue();
@@ -605,8 +610,11 @@ class CachingLocalStore implements LocalStore {
   }
 
   Future<void> _doOpStorage(Iterable<Op> ops) async {
-    final sortedOps = ops.toList()
+    final sortedOps = {
+      for (final op in [..._unstoredOps.values, ...ops]) op.id: op,
+    }.values.toList()
       ..sort((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp));
+    _unstoredOps.clear();
     final stringsToWrite = <String, String>{};
     final addedOpIds = <String, Set<String>>{};
     final opsToWrite = <Op>[];
@@ -645,8 +653,17 @@ class CachingLocalStore implements LocalStore {
       }
     }
 
-    await repo.storeStrings(stringsToWrite);
-    await repo.storeSyncedOps(opsToWrite);
+    try {
+      await repo.storeStrings(stringsToWrite);
+      await repo.storeSyncedOps(opsToWrite);
+    } catch (_) {
+      // Keep the whole batch for the next one and hold the cursor, so a later
+      // batch cannot move it past ops that were never stored (#496).
+      for (final op in sortedOps) {
+        _unstoredOps[op.id] = op;
+      }
+      rethrow;
+    }
 
     // Index the ops for their goals, with any an earlier batch could not
     // index. One op failing to index must not cost the others theirs (#496).
@@ -785,8 +802,10 @@ class CachingLocalStore implements LocalStore {
     // Only now that the ops are stored and indexed does the cursor cover
     // them; a stop before this point pulls them again on restart (#42).
     // Keep the cursor monotonic so a late older-HLC batch never rewinds it.
-    // While any stored op is unindexed, the cursor must not pass it (#496).
+    // While any op is unstored or unindexed, the cursor must not pass it
+    // (#496).
     if (_unindexedOps.isEmpty &&
+        _unstoredOps.isEmpty &&
         maxHlc != null &&
         (repo.cursor == null || maxHlc.comesAfter(repo.cursor!))) {
       repo.cursor = maxHlc;
@@ -800,6 +819,9 @@ class CachingLocalStore implements LocalStore {
     }
     await repo.clear();
     clearCaches();
+    // Ops held for retry belong to the store just cleared.
+    _unindexedOps.clear();
+    _unstoredOps.clear();
   }
 
   @override
