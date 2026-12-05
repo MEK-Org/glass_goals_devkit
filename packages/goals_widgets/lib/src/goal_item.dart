@@ -51,7 +51,13 @@ import 'package:flutter/widgets.dart'
         Widget,
         pointerDragAnchorStrategy;
 import 'package:goals_core/model.dart'
-    show Goal, GoalInstance, GoalPath, getPathParentEntry;
+    show
+        Goal,
+        GoalInstance,
+        GoalPath,
+        getPathParentEntry,
+        goalsActedOn,
+        isGoalSelected;
 import 'package:goals_core/sync.dart';
 import 'package:goals_ui_core/core.dart';
 import 'package:fade_shimmer/fade_shimmer.dart' show FadeShimmer, FadeTheme;
@@ -361,8 +367,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
 
   Widget _dragWrapWidget({
     required Widget child,
-    required bool isSelected,
-    required List<List<String>> selectedGoals,
+    required List<GoalPath> selectedGoals,
   }) {
     return Draggable<GoalDragDetails>(
       data: GoalDragDetails(path: this.widget.path),
@@ -395,10 +400,22 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
         });
       },
       feedback: _GoalDragFeedback(
-        count: isSelected ? selectedGoals.length : 1,
+        count: goalsActedOn(selectedGoals, widget.path).length,
       ),
       child: child,
     );
+  }
+
+  // A ctrl/cmd-click on the name is a multi-selection gesture: route it
+  // exactly like a click elsewhere on the row instead of editing.
+  void _onNameTap(TapUpDetails tap) {
+    if (isCtrlHeld()) {
+      final actions = GoalActionsContext.of(context);
+      actions.onSelected.call(widget.path);
+      actions.onFocused.call(widget.path);
+      return;
+    }
+    _startEditing(tap);
   }
 
   /// Starts editing with the caret where the click landed in the name, or at
@@ -470,7 +487,9 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     final selectedGoals = _selectedGoals;
     final hasMouse = _hasMouse;
 
-    final isSelected = selectedGoals.contains(widget.path);
+    // By goal id: the same goal can be rendered under several paths (other
+    // panes, nested occurrences), and operations act on goals.
+    final isSelected = isGoalSelected(selectedGoals, widget.path);
     final isNarrow = MediaQuery.of(context).size.width < 600;
     final onExpanded = GoalActionsContext.of(context).onExpanded;
     final onFocused = GoalActionsContext.of(context).onFocused;
@@ -551,7 +570,6 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                 !this._editing
                             ? _dragWrapWidget(
                                 child: bullet,
-                                isSelected: isSelected,
                                 selectedGoals: selectedGoals,
                               )
                             : bullet,
@@ -601,7 +619,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                               cursor: SystemMouseCursors.text,
                                               child: GestureDetector(
                                                 onTapUp: hasMouse
-                                                    ? _startEditing
+                                                    ? _onNameTap
                                                     : null,
                                                 onLongPress: !hasMouse
                                                     ? _startEditing
@@ -730,7 +748,6 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
         builder: (context, _, __) =>
             widget.dragHandle == GoalItemDragHandle.item && !this._editing
                 ? _dragWrapWidget(
-                    isSelected: isSelected,
                     selectedGoals: selectedGoals,
                     child: content,
                   )
