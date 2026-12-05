@@ -161,6 +161,10 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
 
   // TODO: maybe this should be a state machine?
   bool _editing = false;
+
+  /// Whether one of the row's breadcrumbs is editing its goal's name
+  /// (glass_goals#512). The row then neither opens on a click nor drags.
+  bool _crumbEditing = false;
   int _editRevision = 0;
   int _focusRevision = 0;
   final Set<int> _pendingEdits = {};
@@ -368,8 +372,10 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
   Widget _dragWrapWidget({
     required Widget child,
     required List<GoalPath> selectedGoals,
+    bool enabled = true,
   }) {
     return Draggable<GoalDragDetails>(
+      maxSimultaneousDrags: enabled ? null : 0,
       data: GoalDragDetails(path: this.widget.path),
       hitTestBehavior: HitTestBehavior.opaque,
       dragAnchorStrategy: pointerDragAnchorStrategy,
@@ -537,13 +543,13 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
         }
       },
       child: GestureDetector(
-        onTap: _editing
+        onTap: _editing || _crumbEditing
             ? null
             : () {
                 onSelected.call(widget.path);
                 onFocused.call(widget.path);
               },
-        onTertiaryTapUp: _editing
+        onTertiaryTapUp: _editing || _crumbEditing
             ? null
             : (details) {
                 onFocused.call(widget.path, inPlace: true);
@@ -571,6 +577,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                             ? _dragWrapWidget(
                                 child: bullet,
                                 selectedGoals: selectedGoals,
+                                enabled: !_crumbEditing,
                               )
                             : bullet,
                         goal == null
@@ -603,6 +610,15 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                           style: mainTextStyle,
                                           contextPath: widget.path,
                                           maxWidth: null,
+                                          editableCrumbs: true,
+                                          onCrumbEditingChanged: (editing) =>
+                                              setState(() =>
+                                                  _crumbEditing = editing),
+                                          // As on the row's own name (#506).
+                                          onCrumbModifierTap: () {
+                                            onSelected.call(widget.path);
+                                            onFocused.call(widget.path);
+                                          },
                                           omissionStrategy:
                                               PathOmissionStrategy.middle,
                                           abbreviationStrategy:
@@ -666,7 +682,10 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                   : Icons.arrow_right)),
                     )
                   : null,
-              actions: hoverActions != null && !_editing && _hovering
+              actions: hoverActions != null &&
+                      !_editing &&
+                      !_crumbEditing &&
+                      _hovering
                   ? ColoredBox(
                       color: Color.alphaBlend(
                         emphasizedLightBackground,
@@ -718,12 +737,12 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
               _updateGoal(advance: true);
             },
           ),
-        if (!this._editing)
+        if (!this._editing && !_crumbEditing)
           ActivateIntent:
               CallbackAction<ActivateIntent>(onInvoke: (ActivateIntent intent) {
             onExpanded.call(GoalPath(widget.path));
           }),
-        if (!this._editing)
+        if (!this._editing && !_crumbEditing)
           AcceptIntent: CallbackAction<AcceptIntent>(
             onInvoke: (_) {
               onSelected.call(widget.path);
@@ -750,6 +769,8 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                 ? _dragWrapWidget(
                     selectedGoals: selectedGoals,
                     child: content,
+                    // Kept in the tree, so an edited crumb under it stays.
+                    enabled: !_crumbEditing,
                   )
                 : content,
       ),

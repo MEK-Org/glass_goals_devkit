@@ -1,4 +1,5 @@
 import 'dart:async' show StreamSubscription, Timer;
+import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import 'package:fade_shimmer/fade_shimmer.dart' show FadeShimmer;
@@ -27,8 +28,8 @@ import 'package:flutter/painting.dart'
         TextSpan,
         TextStyle,
         VoidCallback;
-import 'package:flutter/rendering.dart' show LayerLink;
-import 'package:flutter/services.dart' show SystemMouseCursors;
+import 'package:flutter/rendering.dart' show LayerLink, RenderParagraph;
+import 'package:flutter/services.dart' show SystemMouseCursors, TextSelection;
 import 'package:flutter/widgets.dart'
     show
         Align,
@@ -41,7 +42,11 @@ import 'package:flutter/widgets.dart'
         CrossAxisAlignment,
         DefaultTextStyle,
         Directionality,
+        FocusManager,
+        FocusNode,
+        FocusScopeNode,
         GestureDetector,
+        GlobalKey,
         Icon,
         LayoutBuilder,
         MainAxisSize,
@@ -54,19 +59,29 @@ import 'package:flutter/widgets.dart'
         SizedBox,
         State,
         StatefulWidget,
+        TapUpDetails,
         Text,
         ValueKey,
         Widget,
         WidgetsBinding;
 import 'package:goals_core/model.dart' show Goal, GoalPath, isAnchor;
-import 'package:goals_core/sync.dart' show SyncClient, WatchedGoalSet;
+import 'package:goals_core/sync.dart'
+    show GoalDelta, SyncClient, WatchedGoalSet;
 import 'package:goals_ui_core/core.dart'
     show
         BreadcrumbHoverRequest,
         GoalActionsContext,
         GoalWidgetsContext,
-        GoalsTheme;
+        GoalsTheme,
+        hasMouseProvider,
+        isCtrlHeld,
+        pathsMatch,
+        textFocusProvider;
 import 'package:rxdart/rxdart.dart' show ThrottleExtensions;
+import 'package:super_editor/super_editor.dart'
+    show AttributedText, AttributedTextEditingController;
+
+import 'goal_name_field.dart';
 
 enum CrumbAbbreviationStrategy {
   /// Don't abbreviate any parts of the path.
@@ -132,6 +147,19 @@ class Breadcrumb extends StatefulWidget {
   /// Told whether the crumb's hover (#404) shows, by a popover that lists
   /// the crumb and must stay open while it does.
   final ValueChanged<bool>? onHoverShowingChanged;
+
+  /// Whether clicking the crumb edits its goal's name in place, as a goal
+  /// row's own name does (glass_goals#512), rather than opening the goal.
+  /// An editable crumb is not underlined and shows a text cursor.
+  final bool editable;
+
+  /// Told the draft while an [editable] crumb is edited, and null once the
+  /// edit is saved or cancelled, so the path can give the draft its width.
+  final ValueChanged<String?>? onEditingChanged;
+
+  /// What a Ctrl/Cmd-click on an [editable] crumb does instead of editing.
+  final VoidCallback? onModifierTap;
+
   const Breadcrumb({
     super.key,
     this.style,
@@ -141,6 +169,9 @@ class Breadcrumb extends StatefulWidget {
     this.maxWidth,
     this.onTap,
     this.onHoverShowingChanged,
+    this.editable = false,
+    this.onEditingChanged,
+    this.onModifierTap,
   });
 
   @override
@@ -186,9 +217,27 @@ class _BreadcrumbState extends State<Breadcrumb> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(_focusListener);
+    _controller.addListener(_draftListener);
+  }
+
+  @override
   void dispose() {
     _watchSub?.cancel();
     _watch?.dispose();
+    if (_editing) {
+      final focusPath = _focusPath;
+      // Not while the tree is being torn down: listeners may rebuild.
+      Future.microtask(() {
+        if (pathsMatch(textFocusProvider.value, focusPath)) {
+          textFocusProvider.add(null);
+        }
+      });
+    }
+    _focusNode.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
@@ -196,6 +245,126 @@ class _BreadcrumbState extends State<Breadcrumb> {
   void _openGoal() {
     GoalActionsContext.of(context).onFocused(widget.path);
     widget.onTap?.call();
+  }
+
+  bool get _isEditable => widget.editable && widget.allowTapping;
+
+  final _controller = AttributedTextEditingController();
+  final _focusNode = FocusNode();
+
+  /// The read-only text, asked where in it a click landed.
+  final _textKey = GlobalKey();
+
+  bool _editing = false;
+  bool _saving = false;
+
+  /// Bumped whenever an edit starts or ends, so late callbacks from an
+  /// earlier edit do nothing.
+  int _editRevision = 0;
+  String _draftText = '';
+
+  String get _draft => _controller.text.toPlainText();
+
+  /// The app-wide text focus while the crumb is edited: the crumb's own path,
+  /// which no row shares.
+  GoalPath get _focusPath => widget.path;
+
+  void _draftListener() {
+    if (!_editing) return;
+    final text = _draft;
+    if (text == _draftText) return;
+    _draftText = text;
+    widget.onEditingChanged?.call(text);
+  }
+
+  void _focusListener() {
+    if (_focusNode.hasFocus ||
+        !_editing ||
+        !pathsMatch(textFocusProvider.value, _focusPath)) {
+      return;
+    }
+    // Focus went to no field (the window lost it, a scope took it): take it
+    // back while the crumb still holds the text focus.
+    final revision = _editRevision;
+    Future.delayed(Duration.zero, () {
+      if (mounted &&
+          _editing &&
+          revision == _editRevision &&
+          pathsMatch(textFocusProvider.value, _focusPath) &&
+          FocusManager.instance.primaryFocus is FocusScopeNode) {
+        _focusNode.requestFocus();
+      }
+    });
+  }
+
+  void _onTapUp(TapUpDetails tap) {
+    if (isCtrlHeld()) {
+      widget.onModifierTap?.call();
+      return;
+    }
+    _startEditing(tap);
+  }
+
+  /// Edits the goal's whole name with the caret where the click landed, or
+  /// at the end when there was no click or the crumb shows an abbreviation
+  /// of the name.
+  void _startEditing([TapUpDetails? tap]) {
+    final goal = _goal;
+    if (goal == null || _editing) return;
+    final text = goal.text;
+    int? caretOffset;
+    final paragraph = _textKey.currentContext?.findRenderObject();
+    final shown = widget.abbreviateGoalName ? _doAbbreviation(text) : text;
+    if (tap != null && shown == text && paragraph is RenderParagraph) {
+      caretOffset = paragraph
+          .getPositionForOffset(paragraph.globalToLocal(tap.globalPosition))
+          .offset;
+    }
+    _editRevision++;
+    _draftText = text;
+    _controller.updateTextAndSelection(
+      text: AttributedText(text),
+      selection: TextSelection.collapsed(
+        offset: (caretOffset ?? text.length).clamp(0, text.length),
+      ),
+    );
+    textFocusProvider.add(_focusPath);
+    setState(() => _editing = true);
+    widget.onEditingChanged?.call(text);
+    final revision = _editRevision;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _editing && revision == _editRevision) {
+        _focusNode.requestFocus();
+      }
+    });
+  }
+
+  Future<void> _save() async {
+    if (!_editing || _saving) return;
+    final revision = _editRevision;
+    final draft = _draft;
+    if (draft != _goal?.text) {
+      _saving = true;
+      try {
+        await GoalWidgetsContext.of(context)
+            .syncClient
+            .modifyGoal(GoalDelta(id: widget.path.goalId, text: draft));
+      } finally {
+        _saving = false;
+      }
+    }
+    if (!mounted || revision != _editRevision) return;
+    _endEditing();
+  }
+
+  void _endEditing() {
+    if (!_editing) return;
+    _editRevision++;
+    setState(() => _editing = false);
+    if (pathsMatch(textFocusProvider.value, _focusPath)) {
+      textFocusProvider.add(null);
+    }
+    widget.onEditingChanged?.call(null);
   }
 
   @override
@@ -208,7 +377,48 @@ class _BreadcrumbState extends State<Breadcrumb> {
         widget.abbreviateGoalName ? _doAbbreviation(_goal?.text) : _goal?.text;
 
     Widget child;
-    if (crumbText == null) {
+    if (crumbText != null && _editing) {
+      child = GoalNameField(
+        controller: _controller,
+        focusNode: _focusNode,
+        style: DefaultTextStyle.of(context).style.merge(widget.style),
+        shrinkWrap: true,
+        wrap: hasMouseProvider.value,
+        onSubmit: _save,
+        onCancel: _endEditing,
+        onTapOutside: _save,
+      );
+    } else if (crumbText != null && _isEditable) {
+      final hasMouse = hasMouseProvider.value;
+      child = MouseRegion(
+        cursor: SystemMouseCursors.text,
+        child: GestureDetector(
+          onTapUp: hasMouse ? _onTapUp : null,
+          onLongPress: hasMouse ? null : _startEditing,
+          child: Text(
+            key: _textKey,
+            crumbText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            softWrap: false,
+            style: widget.style,
+          ),
+        ),
+      );
+      final hoverBuilder =
+          GoalWidgetsContext.of(context).breadcrumbHoverBuilder;
+      if (hoverBuilder != null) {
+        child = hoverBuilder(
+          context,
+          BreadcrumbHoverRequest(
+            path: widget.path,
+            child: child,
+            onOpenGoal: _openGoal,
+            onShowingChanged: widget.onHoverShowingChanged,
+          ),
+        );
+      }
+    } else if (crumbText == null) {
       child = FadeShimmer(
         width: 50,
         height: widget.style?.fontSize ?? 14,
@@ -267,6 +477,17 @@ class PathBreadcrumb extends StatefulWidget {
   final CrumbAbbreviationStrategy abbreviationStrategy;
   final double? maxWidth;
   final PathOmissionStrategy omissionStrategy;
+
+  /// Whether the crumbs drawn on the path edit their goal's name in place
+  /// (glass_goals#512). Crumbs listed in the `…` popup still open their goal.
+  final bool editableCrumbs;
+
+  /// Told when an [editableCrumbs] crumb starts and stops being edited.
+  final ValueChanged<bool>? onCrumbEditingChanged;
+
+  /// What a Ctrl/Cmd-click on an [editableCrumbs] crumb does.
+  final VoidCallback? onCrumbModifierTap;
+
   const PathBreadcrumb({
     super.key,
     required this.renderedPath,
@@ -277,6 +498,9 @@ class PathBreadcrumb extends StatefulWidget {
     this.abbreviationStrategy = CrumbAbbreviationStrategy.none,
     this.maxWidth = defaultMaxWidth,
     this.omissionStrategy = PathOmissionStrategy.start,
+    this.editableCrumbs = false,
+    this.onCrumbEditingChanged,
+    this.onCrumbModifierTap,
   });
 
   @override
@@ -293,6 +517,27 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
   bool _hovered = false;
   WatchedGoalSet? _watch;
   StreamSubscription? _watchSub;
+
+  /// What the path drew last while no crumb was edited: crumbs by index,
+  /// omissions (`omitted` set) and chevrons (neither set).
+  List<({int? crumb, List<int>? omitted})>? _lastPlan;
+
+  /// The crumb being edited and its draft. While one is, the path keeps the
+  /// crumbs it showed and gives the draft its width, so the crumb does not
+  /// move or fold into the `…` as it grows.
+  int? _editingIndex;
+  String? _editingDraft;
+
+  void _onCrumbEditingChanged(int index, String? draft) {
+    final wasEditing = _editingIndex != null;
+    setState(() {
+      _editingIndex = draft == null ? null : index;
+      _editingDraft = draft;
+    });
+    if (wasEditing != (draft != null)) {
+      widget.onCrumbEditingChanged?.call(draft != null);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -383,8 +628,18 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
                 ) +
                 (pathLength - 1) * _chevronWidth;
             final widgets = <Widget>[];
+            final plan = <({int? crumb, List<int>? omitted})>[];
+            final editingIndex = _editingIndex;
+            final frozenPlan = editingIndex != null &&
+                    _lastPlan != null &&
+                    _lastPlan!.every((slot) =>
+                        (slot.crumb ?? 0) < pathLength &&
+                        (slot.omitted ?? const []).every((i) => i < pathLength))
+                ? _lastPlan
+                : null;
 
             void addBreadcrumb(int index, double maxWidth) {
+              plan.add((crumb: index, omitted: null));
               final shouldAbbreviate = switch (widget.abbreviationStrategy) {
                 CrumbAbbreviationStrategy.none => false,
                 CrumbAbbreviationStrategy.show_last =>
@@ -392,6 +647,7 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
                 CrumbAbbreviationStrategy.all => true,
               };
               widgets.add(Breadcrumb(
+                key: ValueKey('crumb-$index'),
                 style: widget.style,
                 maxWidth: maxWidth,
                 path: GoalPath([
@@ -400,10 +656,16 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
                 ]),
                 allowTapping: widget.allowTappingCrumbs,
                 abbreviateGoalName: shouldAbbreviate,
+                editable: widget.editableCrumbs,
+                onEditingChanged: widget.editableCrumbs
+                    ? (draft) => _onCrumbEditingChanged(index, draft)
+                    : null,
+                onModifierTap: widget.onCrumbModifierTap,
               ));
             }
 
             void addOmission(List<int> omittedIndices) {
+              plan.add((crumb: null, omitted: omittedIndices));
               if (omittedIndices.isEmpty) {
                 widgets.add(const SizedBox(
                   width: _omissionWidth,
@@ -422,10 +684,67 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
             }
 
             void addChevron() {
+              plan.add((crumb: null, omitted: null));
               widgets.add(const Icon(Icons.chevron_right));
             }
 
-            if (pathLength == 0) {
+            if (frozenPlan != null) {
+              // A crumb is being edited: draw the same crumbs, with the
+              // edited one as wide as its draft (as far as the row allows)
+              // and the last crumb taking what is left.
+              final visible = [
+                for (final slot in frozenPlan)
+                  if (slot.crumb != null) slot.crumb!,
+              ];
+              final chevrons = frozenPlan
+                  .where((slot) => slot.crumb == null && slot.omitted == null)
+                  .length;
+              final omissions =
+                  frozenPlan.where((slot) => slot.omitted != null).length;
+              final overhead =
+                  chevrons * _chevronWidth + omissions * _omissionWidth;
+              final last = visible.last;
+              final others = visible
+                  .where((i) => i != last && i != editingIndex)
+                  .fold<double>(0.0, (sum, i) => sum + naturalWidths[i]);
+              final draftPainter = TextPainter(
+                text: TextSpan(
+                  text: _editingDraft ?? '',
+                  style: DefaultTextStyle.of(context).style.merge(widget.style),
+                ),
+                textDirection: Directionality.of(context),
+                textScaler: MediaQuery.textScalerOf(context),
+                maxLines: 1,
+              )..layout();
+              final draftWidth = draftPainter.width.ceilToDouble();
+              draftPainter.dispose();
+              var editedWidth = 0.0;
+              if (editingIndex != last) {
+                final leafMin = math.min(naturalWidths[last], 48.0);
+                editedWidth = math.min(
+                    draftWidth,
+                    math.max(0.0,
+                        availableCrumbWidth - overhead - others - leafMin));
+              }
+              final leafWidth = math.max(0.0,
+                  availableCrumbWidth - overhead - others - editedWidth);
+              for (final slot in frozenPlan) {
+                if (slot.crumb case final index?) {
+                  addBreadcrumb(
+                    index,
+                    index == last
+                        ? leafWidth
+                        : index == editingIndex
+                            ? editedWidth
+                            : naturalWidths[index],
+                  );
+                } else if (slot.omitted case final omitted?) {
+                  addOmission(omitted);
+                } else {
+                  addChevron();
+                }
+              }
+            } else if (pathLength == 0) {
               // No crumbs to display.
             } else if (pathLength == 1) {
               addBreadcrumb(0, availableCrumbWidth);
@@ -614,6 +933,7 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
               ));
             }
 
+            if (frozenPlan == null) _lastPlan = plan;
             return Row(mainAxisSize: MainAxisSize.min, children: widgets);
           },
         ),

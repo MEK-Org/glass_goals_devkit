@@ -8,7 +8,6 @@ import 'package:goals_core/model.dart';
 import 'package:goals_core/sync.dart';
 import 'package:goals_ui_core/core.dart';
 import 'package:goals_widgets/goals_widgets.dart';
-import 'package:goals_widgets/src/goal_name_field.dart';
 
 import 'support/goal_name_field.dart';
 
