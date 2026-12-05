@@ -1,9 +1,10 @@
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/foundation.dart' show ValueChanged, VoidCallback;
 import 'package:flutter/widgets.dart'
-    show BuildContext, InheritedWidget, Widget, WidgetsBinding;
+    show BuildContext, FocusNode, InheritedWidget, Widget, WidgetsBinding;
 import 'package:goals_core/model.dart' show GoalPath;
 import 'package:goals_core/sync.dart' show SyncClient;
+import 'package:rxdart/rxdart.dart' show BehaviorSubject;
 
 import 'services/cloudstore_service.dart' show CloudstoreService;
 import 'services/document_service.dart' show DocumentService;
@@ -162,6 +163,49 @@ class BreadcrumbHoverRequest {
 typedef BreadcrumbHoverBuilder = Widget Function(
     BuildContext context, BreadcrumbHoverRequest request);
 
+/// What an add-goal row hands the app when `#` opens a search for an existing
+/// goal to add (glass_goals#505).
+class AddGoalSearchRequest {
+  const AddGoalSearchRequest({
+    required this.parentPath,
+    required this.query,
+    required this.fieldFocusNode,
+    required this.popupFocusNode,
+    required this.onPicked,
+    required this.onClose,
+    this.pathBefore,
+    this.pathAfter,
+  });
+
+  /// The goal the row adds under.
+  final GoalPath parentPath;
+
+  /// The rows the picked goal goes between.
+  final GoalPath? pathBefore;
+  final GoalPath? pathAfter;
+
+  /// What is typed after the `#`.
+  final BehaviorSubject<String> query;
+
+  /// The row's text field keeps taking typing; the list takes the arrow
+  /// keys, Enter and Escape through [popupFocusNode], parented to it.
+  final FocusNode fieldFocusNode;
+  final FocusNode popupFocusNode;
+
+  /// The app has added the picked goal; the row clears its draft.
+  final VoidCallback onPicked;
+
+  /// Close the list and leave the draft as typed.
+  final VoidCallback onClose;
+}
+
+/// Builds the list an add-goal row shows under its field while its draft
+/// starts with `#`. The app supplies one through
+/// [GoalWidgetsContext.addGoalSearchBuilder]; without one `#` is an ordinary
+/// character.
+typedef AddGoalSearchBuilder = Widget Function(
+    BuildContext context, AddGoalSearchRequest request);
+
 /// App-wide dependency context for the goals widget package.
 ///
 /// Bundles the services that goal-rendering widgets (Breadcrumb, GoalItem,
@@ -187,6 +231,10 @@ class GoalWidgetsContext extends InheritedWidget {
   /// its names to [breadcrumbHoverBuilder].
   final BreadcrumbHoverBuilder? goalNameHoverBuilder;
 
+  /// Builds the existing-goal list an add-goal row opens on `#`; null
+  /// leaves `#` an ordinary character.
+  final AddGoalSearchBuilder? addGoalSearchBuilder;
+
   const GoalWidgetsContext({
     super.key,
     required this.syncClient,
@@ -196,6 +244,7 @@ class GoalWidgetsContext extends InheritedWidget {
     this.pendingGoalRegistry,
     this.breadcrumbHoverBuilder,
     this.goalNameHoverBuilder,
+    this.addGoalSearchBuilder,
     required Widget child,
   }) : super(child: child);
 
@@ -219,6 +268,7 @@ class GoalWidgetsContext extends InheritedWidget {
         pendingOperationService != oldWidget.pendingOperationService ||
         pendingGoalRegistry != oldWidget.pendingGoalRegistry ||
         breadcrumbHoverBuilder != oldWidget.breadcrumbHoverBuilder ||
-        goalNameHoverBuilder != oldWidget.goalNameHoverBuilder;
+        goalNameHoverBuilder != oldWidget.goalNameHoverBuilder ||
+        addGoalSearchBuilder != oldWidget.addGoalSearchBuilder;
   }
 }

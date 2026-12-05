@@ -16,6 +16,7 @@ import 'package:goals_ui_core/core.dart'
         selectedGoalsProvider,
         textFocusProvider;
 import 'package:goals_widgets/src/goal_item.dart';
+import 'package:goals_widgets/src/goal_name_field.dart';
 
 void main() {
   late SyncClient client;
@@ -125,7 +126,7 @@ void main() {
       await tester.sendKeyUpEvent(modifier);
       await tester.pump();
 
-      expect(find.byType(TextField), findsNothing,
+      expect(find.byType(GoalNameField), findsNothing,
           reason: 'A modified click is a selection gesture, not an edit.');
       expect(focused, [path],
           reason: 'The name must route the click like the rest of the row.');
@@ -141,7 +142,7 @@ void main() {
 
     await heldClick(tester, find.text('Goal One'));
 
-    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byType(GoalNameField), findsOneWidget);
     expect(focused, isEmpty);
   });
 
