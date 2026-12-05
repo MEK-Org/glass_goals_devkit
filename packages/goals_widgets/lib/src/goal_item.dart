@@ -369,6 +369,18 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     );
   }
 
+  // A ctrl/cmd-click on the name is a multi-selection gesture: route it
+  // exactly like a click elsewhere on the row instead of editing.
+  void _onNameTap() {
+    if (isCtrlHeld()) {
+      final actions = GoalActionsContext.of(context);
+      actions.onSelected.call(widget.path);
+      actions.onFocused.call(widget.path);
+      return;
+    }
+    _startEditing();
+  }
+
   _startEditing() {
     if (goal == null || _editing) {
       return;
@@ -433,7 +445,10 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     final selectedGoals = _selectedGoals;
     final hasMouse = _hasMouse;
 
-    final isSelected = selectedGoals.contains(widget.path);
+    // Highlight by goal id: the same goal can be rendered under several paths
+    // (other panes, nested occurrences) and multi-goal operations act on ids.
+    final isSelected =
+        selectedGoals.any((selected) => selected.goalId == widget.path.goalId);
     final isNarrow = MediaQuery.of(context).size.width < 600;
     final onExpanded = GoalActionsContext.of(context).onExpanded;
     final onFocused = GoalActionsContext.of(context).onFocused;
@@ -568,7 +583,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                               cursor: SystemMouseCursors.text,
                                               child: GestureDetector(
                                                 onTap: hasMouse
-                                                    ? _startEditing
+                                                    ? _onNameTap
                                                     : null,
                                                 onLongPress: !hasMouse
                                                     ? _startEditing
