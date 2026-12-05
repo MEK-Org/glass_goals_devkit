@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_dropzone/flutter_dropzone.dart'
     show DropzoneViewController;
 import 'package:flutter/material.dart'
-    show Colors, IconButton, Icons, TextField, Theme;
+    show Colors, IconButton, Icons, Theme;
 import 'dart:ui' show Color, FontWeight;
 import 'package:flutter/painting.dart'
     show
@@ -37,7 +37,6 @@ import 'package:flutter/widgets.dart'
         FocusScopeNode,
         GestureDetector,
         Icon,
-        IntrinsicWidth,
         MediaQuery,
         MouseRegion,
         Padding,
@@ -47,7 +46,8 @@ import 'package:flutter/widgets.dart'
         StatefulWidget,
         StreamBuilder,
         Text,
-        TextEditingController,
+        GlobalKey,
+        TapUpDetails,
         Widget,
         pointerDragAnchorStrategy;
 import 'package:goals_core/model.dart'
@@ -57,7 +57,12 @@ import 'package:goals_ui_core/core.dart';
 import 'package:fade_shimmer/fade_shimmer.dart' show FadeShimmer, FadeTheme;
 import 'package:rxdart/rxdart.dart' show ThrottleExtensions;
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:super_editor/super_editor.dart'
+    show AttributedText, AttributedTextEditingController;
+
 import 'file_drop_detector.dart';
+import 'goal_name_field.dart';
 import 'goal_breadcrumb.dart';
 import 'goal_row_layout.dart';
 import 'hover_actions_builder.dart';
@@ -119,7 +124,33 @@ class GoalItemWidget extends StatefulWidget {
 class _GoalItemWidgetState extends State<GoalItemWidget> {
   static const _hoverActionsTrailingPadding = 16.0;
 
-  final TextEditingController _textController = TextEditingController();
+  final AttributedTextEditingController _textController =
+      AttributedTextEditingController();
+
+  /// The draft as last seen, so a caret move is not counted as an edit.
+  String _draftText = '';
+
+  /// The read-only name, asked where in the text a click landed.
+  final GlobalKey _nameTextKey = GlobalKey();
+
+  String get _draft => _textController.text.toPlainText();
+
+  void _setDraft(String text, {int? caretOffset}) {
+    _draftText = text;
+    _textController.updateTextAndSelection(
+      text: AttributedText(text),
+      selection: TextSelection.collapsed(
+        offset: (caretOffset ?? text.length).clamp(0, text.length),
+      ),
+    );
+  }
+
+  void _draftListener() {
+    final text = _draft;
+    if (text == _draftText) return;
+    _draftText = text;
+    _editRevision++;
+  }
   final FocusNode _focusNode = FocusNode();
 
   // TODO: maybe this should be a state machine?
@@ -155,6 +186,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
   void initState() {
     super.initState();
     this._focusNode.addListener(this._focusListener);
+    _textController.addListener(_draftListener);
     subscriptions.add(
       textFocusProvider.stream.listen((path) {
         if (!pathsMatch(path, widget.path)) _focusRevision++;
@@ -252,7 +284,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
       textFocusProvider.add(null);
     }
     if (goal != null) {
-      _textController.text = goal!.text;
+      _setDraft(goal!.text);
     }
     setState(() {
       this._editing = false;
@@ -269,7 +301,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
       _editRevision++;
       _focusRevision++;
       _editing = false;
-      _textController.clear();
+      _setDraft('');
       _watch?.setIds(widget.path);
     }
     final shouldHover = pathsMatch(hoverEventStream.value, widget.path);
@@ -298,14 +330,14 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     // An older pending edit can still replace the live value, so submitting a
     // reversion to that value must remain an awaited mutation in that case.
     final shouldSave =
-        _pendingEdits.isNotEmpty || _textController.text != goal?.text;
+        _pendingEdits.isNotEmpty || _draft != goal?.text;
     _pendingEdits.add(revision);
     try {
       // Preserve the editor until the async contract guarantees the updated
       // model. build reads the live state, even inside the watch throttle window.
       if (shouldSave) {
         await GoalWidgetsContext.of(context).syncClient.modifyGoal(
-          GoalDelta(id: path.goalId, text: _textController.text),
+          GoalDelta(id: path.goalId, text: _draft),
         );
       }
       if (!mounted ||
@@ -369,16 +401,21 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     );
   }
 
-  _startEditing() {
+  /// Starts editing with the caret where the click landed in the name, or at
+  /// the end of it when there was no click.
+  _startEditing([TapUpDetails? tap]) {
     if (goal == null || _editing) {
       return;
     }
     _editRevision++;
-    this._textController.text = goal!.text;
-    this._textController.selection = TextSelection(
-      baseOffset: 0,
-      extentOffset: _textController.text.length,
-    );
+    int? caretOffset;
+    final nameBox = _nameTextKey.currentContext?.findRenderObject();
+    if (tap != null && nameBox is RenderParagraph) {
+      caretOffset = nameBox
+          .getPositionForOffset(nameBox.globalToLocal(tap.globalPosition))
+          .offset;
+    }
+    _setDraft(goal!.text, caretOffset: caretOffset);
     textFocusProvider.add(this.widget.path);
     this._focusNode.unfocus();
     setState(() {
@@ -526,23 +563,19 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                               )
                             : _editing
                                 ? Flexible(
-                                    child: IntrinsicWidth(
-                                      child: TextField(
-                                        autocorrect: false,
-                                        controller: _textController,
-                                        decoration: null,
-
-                                        // NOTE: this is a workaround so that the text field doesn't
-                                        // auto-highlight when switching between windows.
-                                        maxLines: hasMouse ? null : 1,
-                                        style: mainTextStyle,
-                                        onChanged: (_) => _editRevision++,
-                                        onEditingComplete: _updateGoal,
-                                        onTapOutside: (_) {
-                                          _updateGoal();
-                                        },
-                                        focusNode: _focusNode,
-                                      ),
+                                    child: GoalNameField(
+                                      controller: _textController,
+                                      focusNode: _focusNode,
+                                      style: isSelected
+                                          ? mainTextStyle
+                                              .merge(focusedFontStyle)
+                                          : mainTextStyle,
+                                      shrinkWrap: true,
+                                      wrap: hasMouse,
+                                      onSubmit: () =>
+                                          _updateGoal(advance: true),
+                                      onCancel: _cancelEditing,
+                                      onTapOutside: _updateGoal,
                                     ),
                                   )
                                 : (widget.renderedPath?.length ?? 1) > 1
@@ -567,13 +600,14 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                             MouseRegion(
                                               cursor: SystemMouseCursors.text,
                                               child: GestureDetector(
-                                                onTap: hasMouse
+                                                onTapUp: hasMouse
                                                     ? _startEditing
                                                     : null,
                                                 onLongPress: !hasMouse
                                                     ? _startEditing
                                                     : null,
                                                 child: Text(
+                                                    key: _nameTextKey,
                                                     goal?.text.length == 0
                                                         ? " "
                                                         : goal?.text ?? " ",
@@ -582,8 +616,6 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                                                 focusedFontStyle)
                                                             : mainTextStyle)
                                                         .copyWith(
-                                                      decoration: TextDecoration
-                                                          .underline,
                                                       overflow:
                                                           TextOverflow.ellipsis,
                                                     )),

@@ -1,8 +1,13 @@
 import 'dart:async' show StreamSubscription;
 
-import 'package:flutter/material.dart' show Colors, Icons, TextField, Theme;
-import 'package:flutter/painting.dart' show EdgeInsets, EdgeInsetsGeometry;
+import 'package:flutter/material.dart' show Colors, Icons, Theme;
+import 'package:flutter/painting.dart'
+    show EdgeInsets, EdgeInsetsGeometry, TextStyle;
 import 'package:flutter/services.dart' show SystemMouseCursors, TextSelection;
+import 'package:super_editor/super_editor.dart'
+    show AttributedText, AttributedTextEditingController;
+
+import 'goal_name_field.dart';
 import 'package:flutter/widgets.dart'
     show
         Actions,
@@ -22,7 +27,6 @@ import 'package:flutter/widgets.dart'
         KeyedSubtree,
         SizedBox,
         Text,
-        TextEditingController,
         Widget,
         WidgetsBinding,
         ValueKey,
@@ -52,7 +56,28 @@ class AddSubgoalItemWidget extends StatefulWidget {
 }
 
 class _AddSubgoalItemWidgetState extends State<AddSubgoalItemWidget> {
-  late TextEditingController _textController = TextEditingController(text: '');
+  final AttributedTextEditingController _textController =
+      AttributedTextEditingController();
+
+  /// The draft as last seen, so a caret move is not counted as an edit.
+  String _draftText = '';
+
+  String get _draft => _textController.text.toPlainText();
+
+  void _setDraft(String text) {
+    _draftText = text;
+    _textController.updateTextAndSelection(
+      text: AttributedText(text),
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  void _draftListener() {
+    final text = _draft;
+    if (text == _draftText) return;
+    _draftText = text;
+    _draftRevision++;
+  }
   bool _editing = false;
   int _draftRevision = 0;
   int _focusRevision = 0;
@@ -67,6 +92,7 @@ class _AddSubgoalItemWidgetState extends State<AddSubgoalItemWidget> {
   void initState() {
     super.initState();
     this._focusNode.addListener(this._focusListener);
+    _textController.addListener(_draftListener);
     _subscriptions.add(
       hasMouseProvider.stream.listen((hasMouse) {
         if (!mounted || hasMouse == _hasMouse) {
@@ -196,10 +222,8 @@ class _AddSubgoalItemWidgetState extends State<AddSubgoalItemWidget> {
           focusRevision != _focusRevision)
         return;
       _focusNode.requestFocus();
-      _textController.selection = TextSelection(
-        baseOffset: 0,
-        extentOffset: _textController.text.length,
-      );
+      _textController.selection =
+          TextSelection.collapsed(offset: _textController.text.length);
     });
   }
 
@@ -230,32 +254,32 @@ class _AddSubgoalItemWidgetState extends State<AddSubgoalItemWidget> {
 
   _cancelEditing() {
     _draftRevision++;
-    this._textController.text = '';
+    _setDraft('');
     textFocusProvider.add(null);
   }
 
   Future<void> _addGoal() async {
     // A repeated Enter/click-away must not submit the consumed buffer again.
-    if (_pendingSubmissions > 0 && _textController.text.isEmpty) return;
+    if (_pendingSubmissions > 0 && _draft.isEmpty) return;
     final path = widget.path;
-    final draft = _textController.value;
+    final draft = _draft;
     final revision = ++_draftRevision;
     final focusRevision = _focusRevision;
     final submission = GoalActionsContext.of(context).onAddGoal(
       path.parentPath,
-      draft.text,
+      draft,
       pathBefore: widget.prevSiblingPath,
       pathAfter: widget.nextSiblingPath,
     );
     _pendingSubmissions++;
     // A stream echo may insert the new goal before the callback completes.
     // This reusable row now owns the NEXT draft, not the submitted one.
-    _textController.clear();
+    _setDraft('');
     if (_pendingGoalRegistry != null) {
       _pendingGoalRegistry!.register(submission.goalId);
       setState(() {
         _pendingGoals[submission.goalId] =
-            _PendingGoal(id: submission.goalId, text: draft.text);
+            _PendingGoal(id: submission.goalId, text: draft);
       });
     }
     try {
@@ -284,8 +308,8 @@ class _AddSubgoalItemWidgetState extends State<AddSubgoalItemWidget> {
       if (mounted &&
           pathsMatch(widget.path, path) &&
           _draftRevision == revision &&
-          _textController.text.isEmpty) {
-        _textController.value = draft;
+          _draft.isEmpty) {
+        _setDraft(draft);
       }
       rethrow;
     } finally {
@@ -351,23 +375,21 @@ class _AddSubgoalItemWidgetState extends State<AddSubgoalItemWidget> {
               ),
               _editing
                   ? Expanded(
-                      child: TextField(
-                        autocorrect: false,
+                      child: GoalNameField(
                         controller: _textController,
-                        decoration: null,
-                        style:
-                            theme.textTheme.bodyLarge ??
-                            theme.textTheme.bodyMedium,
-                        maxLines: _hasMouse ? null : 1,
-                        onChanged: (_) => _draftRevision++,
-                        onEditingComplete: _addGoal,
-                        onTapOutside: (_) {
-                          if (_textController.text.isNotEmpty) {
+                        focusNode: _focusNode,
+                        style: theme.textTheme.bodyLarge ??
+                            theme.textTheme.bodyMedium ??
+                            const TextStyle(),
+                        wrap: _hasMouse,
+                        onSubmit: _addGoal,
+                        onCancel: _cancelEditing,
+                        onTapOutside: () {
+                          if (_draft.isNotEmpty) {
                             _addGoal();
                           }
                           textFocusProvider.add(null);
                         },
-                        focusNode: _focusNode,
                       ),
                     )
                   : GestureDetector(
