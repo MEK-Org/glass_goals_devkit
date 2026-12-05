@@ -1358,6 +1358,41 @@ void main() {
       expect(addEntry.parentId, equals('p2'));
     });
 
+    // glass_goals#508: a selection selects goals. Dragging any row of a
+    // selected goal carries the whole selection, from the dragged row.
+    test('drag from another row of a selected goal moves every selected goal',
+        () {
+      final now = DateTime.now();
+      final p1 = Goal(id: 'p1', text: 'Parent 1', creationTime: now);
+      final p2 = Goal(id: 'p2', text: 'Parent 2', creationTime: now);
+      final c1 = Goal(id: 'c1', text: 'Child 1', creationTime: now);
+      final c2 = Goal(id: 'c2', text: 'Child 2', creationTime: now);
+      for (final child in [c1, c2]) {
+        child.addSuperGoal('p1');
+        p1.addSubGoal(child.id);
+      }
+      final goalMap = {'p1': p1, 'p2': p2, 'c1': c1, 'c2': c2};
+
+      final deltas = computeDropGoalEffects(
+        goalMap,
+        GoalPath(const ['ui:stack-0', 'p1', 'c1']),
+        selectedGoals: {
+          GoalPath(const ['ui:stack-1', 'p1', 'c1']),
+          GoalPath(const ['ui:stack-1', 'p1', 'c2']),
+        },
+        dropPath: GoalPath(const ['ui:stack-0', 'p2']),
+      );
+
+      final moved = {
+        for (final delta in deltas)
+          if (delta.logEntry is AddParentLogEntry) delta.id,
+      };
+      expect(moved, {'c1', 'c2'});
+      expect(
+          deltas.where((d) => d.logEntry is AddParentLogEntry).length, 2,
+          reason: 'each goal once');
+    });
+
     test('additive drop on goal preserves source parent and adds destination edge', () {
       final now = DateTime.now();
       final p1 = Goal(id: 'p1', text: 'Parent 1', creationTime: now);

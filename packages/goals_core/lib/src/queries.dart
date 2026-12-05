@@ -18,7 +18,8 @@ import '../model.dart'
         Goal,
         GoalInstance,
         GoalPath,
-        WorldContext;
+        WorldContext,
+        goalsActedOn;
 
 Map<String, Goal> getTransitiveSubGoals(
     Map<String, Goal> goalMap, String rootGoalId,
@@ -2574,10 +2575,9 @@ List<GoalDelta> computeDropGoalEffects(
   GoalPath? nextDropPath,
   bool isAdditive = false,
 }) {
-  final Set<GoalPath> goalsToUpdate =
-      (selectedGoals != null && selectedGoals.contains(path))
-          ? {...selectedGoals}
-          : {path};
+  final Set<GoalPath> goalsToUpdate = {
+    ...goalsActedOn(selectedGoals ?? const <GoalPath>[], path)
+  };
 
   if (!((dropPath != null) ^
       (prevDropPath != null && nextDropPath != null))) {
