@@ -1,5 +1,5 @@
 import 'package:flutter/services.dart'
-    show HardwareKeyboard, KeyDownEvent, KeyEvent, LogicalKeyboardKey;
+    show KeyDownEvent, KeyEvent, LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 import 'package:super_editor/super_editor.dart'
     show
@@ -73,16 +73,6 @@ class GoalNameField extends StatelessWidget {
         return TextFieldKeyboardHandlerResult.handled;
       case LogicalKeyboardKey.escape:
         onCancel();
-        return TextFieldKeyboardHandlerResult.handled;
-      case LogicalKeyboardKey.keyI
-          when HardwareKeyboard.instance.isMetaPressed ||
-              HardwareKeyboard.instance.isControlPressed:
-        // Italics for the selection, or for what is typed next.
-        if (controller.selection.isCollapsed) {
-          controller.toggleComposingAttributions({italicsAttribution});
-        } else {
-          controller.toggleSelectionAttributions([italicsAttribution]);
-        }
         return TextFieldKeyboardHandlerResult.handled;
     }
     return TextFieldKeyboardHandlerResult.notHandled;
