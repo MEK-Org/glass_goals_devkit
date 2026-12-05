@@ -37,19 +37,19 @@ dependencies:
   super_editor:
     git:
       url: https://github.com/MEK-Org/super_editor
-      ref: rusa/b599fbc6/sync-upstream-2026-12-05
+      ref: glass-goals-bump
       path: super_editor
 
 dependency_overrides:
   super_text_layout:
     git:
       url: https://github.com/MEK-Org/super_editor
-      ref: rusa/b599fbc6/sync-upstream-2026-12-05
+      ref: glass-goals-bump
       path: super_text_layout
   attributed_text:
     git:
       url: https://github.com/MEK-Org/super_editor
-      ref: rusa/b599fbc6/sync-upstream-2026-12-05
+      ref: glass-goals-bump
       path: attributed_text
   flutter_dropzone_platform_interface:
     git:
