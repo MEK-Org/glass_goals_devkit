@@ -1,5 +1,12 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart'
-    show KeyDownEvent, KeyEvent, LogicalKeyboardKey;
+    show
+        HardwareKeyboard,
+        KeyDownEvent,
+        KeyEvent,
+        KeyRepeatEvent,
+        LogicalKeyboardKey;
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/widgets.dart';
 import 'package:super_editor/super_editor.dart'
@@ -8,11 +15,11 @@ import 'package:super_editor/super_editor.dart'
         Attribution,
         ComputeTextSpan,
         HintBehavior,
+        MovementModifier,
         SuperTextField,
         SuperTextFieldContext,
         TextFieldKeyboardHandlerResult,
-        defaultTextFieldKeyboardHandlers,
-        italicsAttribution;
+        defaultTextFieldKeyboardHandlers;
 
 /// The text field goal rows edit a name in: the row that renames a goal and
 /// the row that adds one.
@@ -23,10 +30,14 @@ import 'package:super_editor/super_editor.dart'
 /// focus node parented to [focusNode] takes the arrow keys and Enter while
 /// typing still reaches this field.
 ///
+/// The field drops its selection when it loses focus. This widget puts it
+/// back when focus returns, so leaving the browser tab and coming back keeps
+/// the caret where it was.
+///
 /// Enter submits, Escape cancels, and a press outside the field's tap region
 /// reports [onTapOutside]. A pop-up that belongs to the field joins
 /// [tapRegionGroupId] so a press on it is not outside.
-class GoalNameField extends StatelessWidget {
+class GoalNameField extends StatefulWidget {
   const GoalNameField({
     super.key,
     required this.controller,
@@ -56,17 +67,103 @@ class GoalNameField extends StatelessWidget {
 
   final Object? tapRegionGroupId;
 
+  @override
+  State<GoalNameField> createState() => _GoalNameFieldState();
+}
+
+class _GoalNameFieldState extends State<GoalNameField> {
   static const double _caretRoom = 2;
 
-  TextStyle _styleFor(Set<Attribution> attributions) =>
-      attributions.contains(italicsAttribution)
-          ? style.copyWith(fontStyle: FontStyle.italic)
-          : style;
+  TextStyle get style => widget.style;
+  VoidCallback get onSubmit => widget.onSubmit;
+  VoidCallback get onCancel => widget.onCancel;
+
+  /// The selection while the field has focus.
+  TextSelection? _focusedSelection;
+
+  /// The selection the field had when it lost focus.
+  TextSelection? _selectionToRestore;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_rememberSelection);
+    widget.focusNode.addListener(_onFocusChange);
+    _rememberSelection();
+  }
+
+  @override
+  void didUpdateWidget(GoalNameField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_rememberSelection);
+      widget.controller.addListener(_rememberSelection);
+      _focusedSelection = null;
+      _selectionToRestore = null;
+    }
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_onFocusChange);
+      widget.focusNode.addListener(_onFocusChange);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_rememberSelection);
+    widget.focusNode.removeListener(_onFocusChange);
+    super.dispose();
+  }
+
+  void _rememberSelection() {
+    final selection = widget.controller.selection;
+    if (widget.focusNode.hasFocus && selection.isValid) {
+      _focusedSelection = selection;
+    }
+  }
+
+  void _onFocusChange() {
+    if (!widget.focusNode.hasFocus) {
+      _selectionToRestore = _focusedSelection;
+      _focusedSelection = null;
+      return;
+    }
+    final selection = _selectionToRestore;
+    _selectionToRestore = null;
+    if (selection != null && selection.end <= widget.controller.text.length) {
+      widget.controller.selection = selection;
+    }
+    _rememberSelection();
+  }
+
+  /// Names are plain text, so every run is drawn in the one style.
+  TextStyle _styleFor(Set<Attribution> attributions) => style;
+
+  /// Home and End go to the ends of the line everywhere but on Apple
+  /// platforms, where they scroll and Cmd+Left and Cmd+Right move the caret.
+  static bool get _homeAndEndMoveTheCaret =>
+      defaultTargetPlatform != TargetPlatform.macOS &&
+      defaultTargetPlatform != TargetPlatform.iOS;
 
   TextFieldKeyboardHandlerResult _handleKey({
     required SuperTextFieldContext textFieldContext,
     required KeyEvent keyEvent,
   }) {
+    if (keyEvent is KeyRepeatEvent || keyEvent is KeyDownEvent) {
+      final key = keyEvent.logicalKey;
+      if ((key == LogicalKeyboardKey.home || key == LogicalKeyboardKey.end) &&
+          _homeAndEndMoveTheCaret &&
+          !HardwareKeyboard.instance.isControlPressed) {
+        // In a browser the field's own handlers scroll the page on Home and
+        // End before the caret can move.
+        textFieldContext.controller.moveCaretHorizontally(
+          textLayout: textFieldContext.getTextLayout(),
+          expandSelection: HardwareKeyboard.instance.isShiftPressed,
+          moveLeft: key == LogicalKeyboardKey.home,
+          movementModifier: MovementModifier.line,
+        );
+        return TextFieldKeyboardHandlerResult.handled;
+      }
+    }
     if (keyEvent is! KeyDownEvent) {
       return TextFieldKeyboardHandlerResult.notHandled;
     }
@@ -84,24 +181,25 @@ class GoalNameField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final field = TapRegion(
-      groupId: tapRegionGroupId,
-      onTapOutside: (_) => onTapOutside(),
+      groupId: widget.tapRegionGroupId,
+      onTapOutside: (_) => widget.onTapOutside(),
       child: SuperTextField(
-        focusNode: focusNode,
-        textController: controller,
-        maxLines: wrap ? null : 1,
+        focusNode: widget.focusNode,
+        textController: widget.controller,
+        maxLines: widget.wrap ? null : 1,
         padding: EdgeInsets.zero,
         keyboardHandlers: [_handleKey, ...defaultTextFieldKeyboardHandlers],
         textStyleBuilder: _styleFor,
         hintBehavior: HintBehavior.noHint,
       ),
     );
-    if (!shrinkWrap) return field;
+    if (!widget.shrinkWrap) return field;
     return ListenableBuilder(
-      listenable: controller,
+      listenable: widget.controller,
       builder: (context, child) {
         final painter = TextPainter(
-          text: controller.text.computeInlineSpan(context, _styleFor, const []),
+          text: widget.controller.text
+              .computeInlineSpan(context, _styleFor, const []),
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
         )..layout();
