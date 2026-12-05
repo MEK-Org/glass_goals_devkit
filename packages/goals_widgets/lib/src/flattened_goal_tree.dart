@@ -10,6 +10,7 @@ import 'package:goals_core/model.dart'
         TraversalDecision,
         getPriorityComparator,
         TraversalOrder,
+        isGoalSelected,
         traverseAll,
         traverseParallelLoad;
 import 'package:goals_core/sync.dart';
@@ -1018,7 +1019,7 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
                           i++) {
                         final goalPath = _flattenedGoalItems[i].path;
                         if (parseChildIndexPathPart(goalPath.goalId) == null &&
-                            !newSelectedGoals.contains(goalPath)) {
+                            !isGoalSelected(newSelectedGoals, goalPath)) {
                           newSelectedGoals.add(goalPath);
                         }
                       }
