@@ -1,9 +1,14 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath;
 import 'package:goals_ui_core/core.dart'
     show GoalActionsContext, hasMouseProvider, textFocusProvider;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:goals_widgets/src/add_subgoal_item.dart';
+import 'package:goals_widgets/src/goal_name_field.dart';
+
+import 'support/goal_name_field.dart';
 
 class _TestHost extends StatefulWidget {
   final GoalPath path;
@@ -36,23 +41,7 @@ class _TestHostState extends State<_TestHost> {
   }
 }
 
-/// Simulates entering a character into the currently focused text input.
-/// The typed character replaces the current selection range, mirroring
-/// platform IME / keyboard behavior.
-void _typeCharacter(WidgetTester tester, String char) {
-  final state = tester.state<EditableTextState>(find.byType(EditableText));
-  final currentVal = state.textEditingValue;
-  final start = currentVal.selection.start;
-  final end = currentVal.selection.end;
-  final newText = currentVal.text.replaceRange(start, end, char);
-  final newOffset = start + char.length;
-  tester.testTextInput.updateEditingValue(
-    TextEditingValue(
-      text: newText,
-      selection: TextSelection.collapsed(offset: newOffset),
-    ),
-  );
-}
+final _field = find.byType(GoalNameField);
 
 void main() {
   setUp(() {
@@ -73,28 +62,22 @@ void main() {
       await tester.pumpWidget(_TestHost(path: path));
       await tester.pump();
 
-      // Initially inactive: not editing and no TextField.
-      expect(find.byType(TextField), findsNothing);
+      // Initially inactive: not editing and no field.
+      expect(_field, findsNothing);
 
       // Activate the widget by setting textFocusProvider.
       textFocusProvider.add(path);
       await tester.pump();
       await tester.pump();
 
-      // Verify TextField is mounted and focused.
-      final editableFinder = find.byType(EditableText);
-      expect(editableFinder, findsOneWidget);
-
-      final editableState = tester.state<EditableTextState>(editableFinder);
-      expect(editableState.textEditingValue.text, '');
+      // The field is mounted, empty and focused.
+      expect(_field, findsOneWidget);
+      expect(tester.nameText(_field), '');
       expect(
-        editableState.textEditingValue.selection,
+        tester.nameSelection(_field),
         const TextSelection.collapsed(offset: 0),
       );
-      expect(
-        FocusScope.of(tester.element(editableFinder)).focusedChild,
-        isNotNull,
-      );
+      expect(tester.nameFocusNode(_field).hasFocus, isTrue);
     });
 
     testWidgets(
@@ -110,20 +93,14 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      final textFieldFinder = find.byType(TextField);
-      expect(textFieldFinder, findsOneWidget);
-
-      final editableFinder = find.byType(EditableText);
-      expect(editableFinder, findsOneWidget);
+      expect(_field, findsOneWidget);
 
       // 2. Enter a multi-character draft and leave the caret collapsed at its end.
-      await tester.enterText(textFieldFinder, 'my draft');
-      await tester.pump();
+      await tester.enterName(_field, 'my draft');
 
-      final editableState = tester.state<EditableTextState>(editableFinder);
-      expect(editableState.textEditingValue.text, 'my draft');
+      expect(tester.nameText(_field), 'my draft');
       expect(
-        editableState.textEditingValue.selection,
+        tester.nameSelection(_field),
         const TextSelection.collapsed(offset: 8),
       );
 
@@ -134,12 +111,12 @@ void main() {
 
       // 4. Assert the draft is unchanged and selection is still collapsed at the same offset.
       expect(
-        editableState.textEditingValue.text,
+        tester.nameText(_field),
         'my draft',
         reason: 'Draft text must be preserved across same-path rebuilds',
       );
       expect(
-        editableState.textEditingValue.selection,
+        tester.nameSelection(_field),
         const TextSelection.collapsed(offset: 8),
         reason:
             'Selection must remain collapsed at offset 8 instead of selecting [0, 8]',
@@ -149,6 +126,10 @@ void main() {
     testWidgets(
         'typing next character after same-logical-path rebuild appends to draft instead of replacing it',
         (tester) async {
+      // The field takes keys itself only on a desktop platform. The override
+      // has to be gone before the test's own checks run.
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final path = GoalPath(const ['root', 'childIndex:0']);
 
       await tester.pumpWidget(_TestHost(path: path));
@@ -159,9 +140,7 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      final textFieldFinder = find.byType(TextField);
-      await tester.enterText(textFieldFinder, 'my draft');
-      await tester.pump();
+      await tester.enterName(_field, 'my draft');
 
       // 2. Rebuild parent with same logical path.
       tester.state<_TestHostState>(find.byType(_TestHost)).triggerRebuild();
@@ -169,19 +148,18 @@ void main() {
       await tester.pump();
 
       // 3. Type next character and assert it appends instead of overwriting.
-      _typeCharacter(tester, '!');
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1, character: '!');
       await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
 
-      final editableFinder = find.byType(EditableText);
-      final editableState = tester.state<EditableTextState>(editableFinder);
       expect(
-        editableState.textEditingValue.text,
+        tester.nameText(_field),
         'my draft!',
         reason:
             'Next character must append to draft instead of replacing full selection',
       );
       expect(
-        editableState.textEditingValue.selection,
+        tester.nameSelection(_field),
         const TextSelection.collapsed(offset: 9),
       );
     });
@@ -199,22 +177,15 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      final textFieldFinder = find.byType(TextField);
-      expect(textFieldFinder, findsOneWidget);
-
-      final editableFinder = find.byType(EditableText);
-      final editableState = tester.state<EditableTextState>(editableFinder);
+      expect(_field, findsOneWidget);
 
       // 2. Type draft text and set a specific selection range.
-      await tester.enterText(textFieldFinder, 'my new goal draft');
-      await tester.pump();
-      editableState.updateEditingValue(const TextEditingValue(
-        text: 'my new goal draft',
-        selection: TextSelection(baseOffset: 3, extentOffset: 11),
-      ));
+      await tester.enterName(_field, 'my new goal draft');
+      tester.nameController(_field).selection =
+          const TextSelection(baseOffset: 3, extentOffset: 11);
       await tester.pump();
 
-      expect(editableState.widget.focusNode.hasFocus, isTrue);
+      expect(tester.nameFocusNode(_field).hasFocus, isTrue);
 
       // 3. Simulate browser tab/window losing focus (unfocus active node while logical text focus is still on this path).
       FocusManager.instance.primaryFocus?.unfocus();
@@ -227,18 +198,18 @@ void main() {
 
       // 4. Assert focus is restored and draft/selection are preserved.
       expect(
-        editableState.widget.focusNode.hasFocus,
+        tester.nameFocusNode(_field).hasFocus,
         isTrue,
         reason:
             'Active add-goal field must re-request focus after tab/window focus round trip',
       );
       expect(
-        editableState.textEditingValue.text,
+        tester.nameText(_field),
         'my new goal draft',
         reason: 'Draft text must be preserved across focus round trip',
       );
       expect(
-        editableState.textEditingValue.selection,
+        tester.nameSelection(_field),
         const TextSelection(baseOffset: 3, extentOffset: 11),
         reason: 'Selection must be preserved across focus round trip',
       );
@@ -252,14 +223,14 @@ void main() {
       await tester.pumpWidget(_TestHost(path: path));
       await tester.pump();
 
-      expect(find.byType(TextField), findsNothing);
+      expect(_field, findsNothing);
 
       // Simulate window blur / unfocus
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pump(Duration.zero);
       await tester.pump();
 
-      expect(find.byType(TextField), findsNothing);
+      expect(_field, findsNothing);
     });
   });
 }

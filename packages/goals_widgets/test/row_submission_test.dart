@@ -8,6 +8,9 @@ import 'package:goals_core/model.dart';
 import 'package:goals_core/sync.dart';
 import 'package:goals_ui_core/core.dart';
 import 'package:goals_widgets/goals_widgets.dart';
+import 'package:goals_widgets/src/goal_name_field.dart';
+
+import 'support/goal_name_field.dart';
 
 class _Remote extends MemoryPersistenceService {
   bool hold = false;
@@ -39,11 +42,11 @@ class _Remote extends MemoryPersistenceService {
 
 final _add = find.descendant(
   of: find.byType(AddSubgoalItemWidget),
-  matching: find.byType(TextField),
+  matching: find.byType(GoalNameField),
 );
 final _inline = find.descendant(
   of: find.byType(GoalItemWidget),
-  matching: find.byType(TextField),
+  matching: find.byType(GoalNameField),
 );
 const _outside = ValueKey('outside');
 
@@ -203,8 +206,7 @@ class _Harness {
       );
       await tester.pumpAndSettle();
     }
-    await tester.enterText(field, text);
-    await tester.pump();
+    await tester.enterName(field, text);
   }
 
   Future<void> submit({bool outside = false}) async {
@@ -222,7 +224,7 @@ class _Harness {
   }
 
   String get inlineText => _inline.evaluate().isNotEmpty
-      ? tester.widget<TextField>(_inline).controller!.text
+      ? tester.nameText(_inline)
       : tester
             .widget<Text>(
               find
@@ -274,12 +276,12 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 16));
         if (mode == 'unrelated')
-          expect(tester.widget<TextField>(_add).controller!.text, 'New goal');
+          expect(tester.nameText(_add), 'New goal');
         else if (find
             .text('New goal', findRichText: true)
             .evaluate()
             .isNotEmpty) {
-          expect(tester.widget<TextField>(_add).controller!.text, '');
+          expect(tester.nameText(_add), '');
         }
       }
       await h.finish();
@@ -380,7 +382,7 @@ void main() {
       h.remote.hold = true;
       await h.submit();
       expect(textFocusProvider.value, original);
-      expect(tester.widget<TextField>(_add).controller!.text, '');
+      expect(tester.nameText(_add), '');
       await h.finish();
       expect(
         textFocusProvider.value,
@@ -397,13 +399,13 @@ void main() {
       h.remote.hold = true;
       await h.submit();
       await h.edit(adding: true, text: 'Second goal');
-      final controller = tester.widget<TextField>(_add).controller!;
+      final controller = tester.nameController(_add);
       controller.selection = const TextSelection(
         baseOffset: 2,
         extentOffset: 5,
       );
       await h.finish();
-      expect(controller.text, 'Second goal');
+      expect(controller.text.toPlainText(), 'Second goal');
       expect(
         controller.selection,
         const TextSelection(baseOffset: 2, extentOffset: 5),
@@ -440,9 +442,9 @@ void main() {
       await h.edit(adding: true, text: 'Third draft');
       h.remote.calls[newestFirst ? 1 : 0].gate.complete();
       await tester.pumpAndSettle();
-      expect(tester.widget<TextField>(_add).controller!.text, 'Third draft');
+      expect(tester.nameText(_add), 'Third draft');
       await h.finish();
-      expect(tester.widget<TextField>(_add).controller!.text, 'Third draft');
+      expect(tester.nameText(_add), 'Third draft');
       await h.reload('created-1', 'New goal');
       await h.reload('created-2', 'Second goal');
     });
@@ -481,8 +483,7 @@ void main() {
         await h.start();
         await h.edit(adding: true);
         h.callbackGate = Completer<void>();
-        final callback = tester.widget<TextField>(_add).onEditingComplete!;
-        final pending = Function.apply(callback, []) as Future<void>;
+        final pending = tester.submitName(_add) as Future<void>;
         final failure = expectLater(pending, throwsStateError);
         if (newer) await h.edit(adding: true, text: 'Second goal');
         h.callbackGate!.completeError(
@@ -491,7 +492,7 @@ void main() {
         await failure;
         await tester.pump();
         expect(
-          tester.widget<TextField>(_add).controller!.text,
+          tester.nameText(_add),
           newer ? 'Second goal' : 'New goal',
         );
         expect(find.byKey(const ValueKey('pending-goal-created-1')), findsNothing);
