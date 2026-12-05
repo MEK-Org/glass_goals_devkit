@@ -15,6 +15,7 @@ import 'package:goals_ui_core/core.dart'
         textFocusProvider;
 import 'package:goals_widgets/src/goal_item.dart';
 import 'package:goals_widgets/src/goal_name_field.dart';
+import 'package:goals_widgets/src/status_chip.dart' show CurrentStatusChip;
 import 'package:super_editor/super_editor.dart'
     show AttributedTextEditingController, SuperTextField;
 // ignore: depend_on_referenced_packages
@@ -63,6 +64,7 @@ void main() {
     final name = find.text('Original Goal Text');
     final before = tester.getRect(name);
     final paragraph = tester.renderObject<RenderParagraph>(name);
+    final chipBefore = tester.getRect(find.byType(CurrentStatusChip));
     // A click between "Original" and " Goal".
     final clickAt = paragraph
         .localToGlobal(paragraph
@@ -79,6 +81,12 @@ void main() {
     debugPrint('PROBE name rect before=$before after=$after');
     expect(after.topLeft, before.topLeft, reason: 'the text must not move');
     expect(after.height, before.height);
+    // What follows the name must not move either: the field takes exactly
+    // the width the read-only name did.
+    final fieldWidth = tester.getSize(find.byType(GoalNameField)).width;
+    debugPrint('PROBE width before=${before.width} editing=$fieldWidth');
+    expect(fieldWidth, before.width);
+    expect(tester.getRect(find.byType(CurrentStatusChip)).left, chipBefore.left);
 
     final field = tester.widget<GoalNameField>(find.byType(GoalNameField));
     debugPrint('PROBE selection=${field.controller.selection}');

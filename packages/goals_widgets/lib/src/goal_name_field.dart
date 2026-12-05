@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart'
     show KeyDownEvent, KeyEvent, LogicalKeyboardKey;
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/widgets.dart';
 import 'package:super_editor/super_editor.dart'
     show
@@ -55,6 +56,8 @@ class GoalNameField extends StatelessWidget {
 
   final Object? tapRegionGroupId;
 
+  static const double _caretRoom = 2;
+
   TextStyle _styleFor(Set<Attribution> attributions) =>
       attributions.contains(italicsAttribution)
           ? style.copyWith(fontStyle: FontStyle.italic)
@@ -102,11 +105,29 @@ class GoalNameField extends StatelessWidget {
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
         )..layout();
-        final width = painter.width.ceilToDouble() + 2;
+        // The same width the read-only name lays out at, so what follows the
+        // name stays where it is when the row goes into editing.
+        final width = painter.width;
         painter.dispose();
         return ConstrainedBox(
           constraints: BoxConstraints(maxWidth: width),
-          child: child,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // A name too long for the row wraps in the width it has.
+              if (constraints.maxWidth < width) return child!;
+              // The field needs a little more than the text's width, or the
+              // last word wraps and the caret after it is cut off. It gets
+              // that room by painting past its box, not by taking space.
+              final fieldWidth = width.ceilToDouble() + _caretRoom;
+              return OverflowBox(
+                alignment: AlignmentDirectional.centerStart,
+                fit: OverflowBoxFit.deferToChild,
+                minWidth: fieldWidth,
+                maxWidth: fieldWidth,
+                child: child,
+              );
+            },
+          ),
         );
       },
       child: field,
