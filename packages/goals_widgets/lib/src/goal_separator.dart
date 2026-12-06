@@ -213,17 +213,15 @@ class _GoalSeparatorState extends State<GoalSeparator> {
     // pointer.
     return Stack(
         children: [
+          // The line's top sits on a whole pixel, uiUnit(1) into the slot.
+          // Centred, it would start at 3.5 and blur across two rows at DPR 1.
           if (showRestingLine)
-            Positioned.fill(
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: uiUnit(4) * (1 + this.widget.separatorDepth),
-                  right: uiUnit(4),
-                ),
-                child: Center(
-                  child: Container(color: itemSeparatorColor, height: 1),
-                ),
-              ),
+            Positioned(
+              top: uiUnit(1),
+              left: uiUnit(4) * (1 + this.widget.separatorDepth),
+              right: uiUnit(4),
+              height: 1,
+              child: Container(color: itemSeparatorColor),
             ),
           Padding(
             padding: EdgeInsets.only(
