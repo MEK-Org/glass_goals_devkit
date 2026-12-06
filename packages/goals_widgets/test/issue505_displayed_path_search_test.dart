@@ -32,6 +32,7 @@ import 'package:goals_ui_core/core.dart'
         worldContextProvider;
 import 'package:goals_widgets/goals_widgets.dart'
     show GoalItemWidget, GoalNameField;
+import 'package:super_editor/super_editor.dart' show SuperTextField;
 
 import 'support/goal_name_field.dart';
 
@@ -142,6 +143,7 @@ void main() {
     GoalPath path = rowPath,
     GoalPath? rendered,
     bool withSearch = true,
+    Widget? below,
   }) async {
     tester.view.physicalSize = const Size(900, 500);
     tester.view.devicePixelRatio = 1;
@@ -174,6 +176,7 @@ void main() {
                     const SizedBox(height: 150),
                     const SizedBox(
                         key: ValueKey('elsewhere'), width: 300, height: 100),
+                    if (below != null) below,
                   ],
                 ),
               ),
@@ -415,6 +418,76 @@ void main() {
     expect(list(), findsNothing);
     expect(tester.nameText(field()), '>Focused Goal');
     expect(request, isNull);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets(
+      'clicking straight from > mode into another text field leaves that '
+      'field focused and saves no name', (tester) async {
+    for (final rendered in [null, renderedPath]) {
+      final otherFocus = FocusNode(debugLabel: 'other field');
+      addTearDown(otherFocus.dispose);
+      await pumpRow(
+        tester,
+        rendered: rendered,
+        below: SizedBox(
+          key: const ValueKey('other field'),
+          width: 300,
+          height: 40,
+          child: SuperTextField(focusNode: otherFocus),
+        ),
+      );
+      await editName(tester, 'Focused Goal');
+      await typeAtStart(tester, '>');
+      await type(tester, 'ab');
+      expect(list(), findsOneWidget);
+
+      // The other field takes focus on pointer down, in the same dispatch
+      // as the row's click-away.
+      await heldClick(
+          tester, tester.getCenter(find.byKey(const ValueKey('other field'))));
+      await tester.pumpAndSettle();
+      final where = rendered == null ? 'plain row' : 'path row';
+      expect(list(), findsNothing, reason: '$where: the list closes');
+      expect(field(), findsNothing, reason: '$where: the edit ends');
+      expect(otherFocus.hasPrimaryFocus, isTrue,
+          reason: '$where: the clicked field keeps the focus it took, not '
+              '${FocusManager.instance.primaryFocus}');
+      expect(leafName(), 'Focused Goal');
+      expect(client.renames, isEmpty);
+
+      // Reset for the next row kind.
+      otherFocus.unfocus();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    }
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets(
+      'a path row\'s last crumb leaves > mode and puts the name back when '
+      'the row it searched for changes', (tester) async {
+    await pumpRow(tester, rendered: renderedPath);
+    await editName(tester, 'Focused Goal');
+    await typeAtStart(tester, '>');
+    await type(tester, 'ab');
+    expect(request!.rowPath, rowPath);
+
+    // Sync moves the row under another parent; the crumb stays.
+    await pumpRow(tester,
+        path: const GoalPath(['other', 'leaf']), rendered: renderedPath);
+    expect(list(), findsNothing,
+        reason: 'no stale list for a row that is gone');
+    if (field().evaluate().isNotEmpty) {
+      expect(tester.nameText(field()), 'Focused Goal',
+          reason: 'no `>…` draft is left behind');
+    }
+
+    await tester.tap(find.byKey(const ValueKey('elsewhere')),
+        warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(leafName(), 'Focused Goal');
+    expect(client.renames, isEmpty);
     debugDefaultTargetPlatformOverride = null;
   });
 }
