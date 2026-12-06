@@ -1553,4 +1553,250 @@ void main() {
       expect(pEntry.path, isNull, reason: 'Root priority entry must have null path');
     });
   });
+
+
+  // glass_goals#520: drops on the separator after the last child of an
+  // expanded parent.
+  group('computeDropGoalEffects after an expanded parent (#520)', () {
+    final t0 = DateTime(2026, 1, 1, 10, 0);
+
+    Goal goal(String id, double? priority, {String? parent}) {
+      final g = Goal(id: id, text: id, creationTime: t0);
+      if (priority != null) {
+        g.prependEntry(PriorityLogEntry(
+            id: 'p-$id',
+            creationTime: t0,
+            priority: priority,
+            path: parent == null ? null : GoalPath([parent])));
+      }
+      return g;
+    }
+
+    void link(Map<String, Goal> map, String parent, String child) {
+      map[child]!.addSuperGoal(parent);
+      map[parent]!.addSubGoal(child);
+    }
+
+    // r1 (10) expanded: c1 (100), c2 (200); r2 (20) with d (5); r3 (30).
+    Map<String, Goal> tree() {
+      final map = {
+        'r1': goal('r1', 10),
+        'c1': goal('c1', 100, parent: 'r1'),
+        'c2': goal('c2', 200, parent: 'r1'),
+        'r2': goal('r2', 20),
+        'd': goal('d', 5, parent: 'r2'),
+        'e': goal('e', 6, parent: 'r2'),
+        'r3': goal('r3', 30),
+      };
+      link(map, 'r1', 'c1');
+      link(map, 'r1', 'c2');
+      link(map, 'r2', 'd');
+      link(map, 'r2', 'e');
+      return map;
+    }
+
+    PriorityLogEntry priorityOf(List<GoalDelta> deltas, String id) =>
+        deltas.firstWhere((d) => d.id == id && d.logEntry is PriorityLogEntry)
+            .logEntry as PriorityLogEntry;
+
+    Set<String> addedParents(List<GoalDelta> deltas, String id) => {
+          for (final d in deltas)
+            if (d.id == id && d.logEntry is AddParentLogEntry)
+              (d.logEntry as AddParentLogEntry).parentId,
+        };
+
+    Set<String> removedParents(List<GoalDelta> deltas, String id) => {
+          for (final d in deltas)
+            if (d.id == id && d.logEntry is RemoveParentLogEntry)
+              (d.logEntry as RemoveParentLogEntry).parentId,
+        };
+
+    test('upper drop after the last child moves the goal to the end of that parent', () {
+      final map = tree();
+      final deltas = computeDropGoalEffects(
+        map,
+        GoalPath(const ['r2', 'd']),
+        prevDropPath: GoalPath(const ['r1', 'c2']),
+      );
+
+      expect(removedParents(deltas, 'd'), {'r2'});
+      expect(addedParents(deltas, 'd'), {'r1'});
+      final p = priorityOf(deltas, 'd');
+      expect(p.priority, greaterThan(200.0),
+          reason: 'd must sort after c2, the previous last child of r1');
+    });
+
+    test('upper drop after the last child with Alt adds the parent and keeps the old one', () {
+      final map = tree();
+      final deltas = computeDropGoalEffects(
+        map,
+        GoalPath(const ['r2', 'd']),
+        prevDropPath: GoalPath(const ['r1', 'c2']),
+        isAdditive: true,
+      );
+
+      expect(removedParents(deltas, 'd'), isEmpty);
+      expect(addedParents(deltas, 'd'), {'r1'});
+      expect(priorityOf(deltas, 'd').priority, greaterThan(200.0));
+    });
+
+    test('upper drop after the last child keeps the duplicate and cycle checks', () {
+      final map = tree();
+      expect(
+          computeDropGoalEffects(
+            map,
+            GoalPath(const ['r1', 'c1']),
+            prevDropPath: GoalPath(const ['r1', 'c2']),
+            isAdditive: true,
+          ),
+          isEmpty,
+          reason: 'c1 already has parent r1');
+      expect(
+          computeDropGoalEffects(
+            map,
+            GoalPath(const ['r1']),
+            prevDropPath: GoalPath(const ['r1', 'c2']),
+          ),
+          isEmpty,
+          reason: 'r1 cannot become its own child');
+    });
+
+    test('upper drop after the last child moves every selected goal', () {
+      final map = tree();
+      final deltas = computeDropGoalEffects(
+        map,
+        GoalPath(const ['r2', 'd']),
+        selectedGoals: {
+          GoalPath(const ['r2', 'd']),
+          GoalPath(const ['r2', 'e']),
+        },
+        prevDropPath: GoalPath(const ['r1', 'c2']),
+      );
+
+      expect(addedParents(deltas, 'd'), {'r1'});
+      expect(addedParents(deltas, 'e'), {'r1'});
+      expect(priorityOf(deltas, 'd').priority, greaterThan(200.0));
+      expect(priorityOf(deltas, 'e').priority, greaterThan(200.0));
+    });
+
+    test('upper drop after a deeply nested last child appends under its own parent', () {
+      final map = tree();
+      map['a'] = goal('a', 300, parent: 'r1');
+      map['b'] = goal('b', 400, parent: 'a');
+      link(map, 'r1', 'a');
+      link(map, 'a', 'b');
+
+      final deltas = computeDropGoalEffects(
+        map,
+        GoalPath(const ['ui:stack-0', 'r3']),
+        prevDropPath: GoalPath(const ['ui:stack-0', 'r1', 'a', 'b']),
+      );
+
+      expect(addedParents(deltas, 'r3'), {'a'});
+      final p = priorityOf(deltas, 'r3');
+      expect(p.priority, greaterThan(400.0));
+    });
+
+    test('upper drop after a last child whose priority is at or after now still sorts after it', () {
+      final map = tree();
+      final future =
+          DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch;
+      map['c2']!.prependEntry(PriorityLogEntry(
+          id: 'p-c2-bumped',
+          creationTime: t0.add(const Duration(minutes: 1)),
+          priority: future.toDouble(),
+          path: GoalPath(const ['r1'])));
+
+      final deltas = computeDropGoalEffects(
+        map,
+        GoalPath(const ['r2', 'd']),
+        prevDropPath: GoalPath(const ['r1', 'c2']),
+      );
+
+      expect(priorityOf(deltas, 'd').priority, greaterThan(future.toDouble()));
+    });
+
+    test('getGoalPriorityBetween with nothing after sorts strictly after a priority at or past now', () {
+      final aheadOfNow = DateTime.now().add(const Duration(hours: 1));
+      final map = {
+        // No explicit priority: priority is the creation time, which is
+        // in the future, as it is for a goal created this millisecond.
+        'x': Goal(id: 'x', text: 'x', creationTime: aheadOfNow),
+        'y': goal('y', aheadOfNow.millisecondsSinceEpoch + 5000.0),
+        'z': goal('z', -10),
+        'w': goal('w', 0),
+      };
+      for (final id in map.keys) {
+        final before = getGoalPriority(map, GoalPath([id]))!;
+        final between =
+            getGoalPriorityBetween(map, pathBefore: GoalPath([id]));
+        expect(between, greaterThan(before), reason: 'after $id');
+      }
+    });
+
+    test('lower drop after an expanded parent sorts between that parent and its next sibling', () {
+      final map = tree();
+      // The last child of r1 sorts after r2 in r1's own list, 300 > 20.
+      map['c2']!.prependEntry(PriorityLogEntry(
+          id: 'p-c2-late',
+          creationTime: t0.add(const Duration(minutes: 1)),
+          priority: 300,
+          path: GoalPath(const ['r1'])));
+
+      final deltas = computeDropGoalEffects(
+        map,
+        GoalPath(const ['r2', 'd']),
+        prevDropPath: GoalPath(const ['r1', 'c2']),
+        nextDropPath: GoalPath(const ['r2']),
+      );
+
+      expect(removedParents(deltas, 'd'), {'r2'});
+      expect(addedParents(deltas, 'd'), isEmpty);
+      final p = priorityOf(deltas, 'd');
+      expect(p.priority, greaterThan(10.0), reason: 'after r1');
+      expect(p.priority, lessThan(20.0), reason: 'before r2');
+      expect(p.path, isNull);
+    });
+
+    test('lower drop after a deeply nested expanded parent sorts after the root ancestor', () {
+      final map = tree();
+      map['a'] = goal('a', 300, parent: 'c2');
+      link(map, 'c2', 'a');
+
+      final deltas = computeDropGoalEffects(
+        map,
+        GoalPath(const ['r2', 'd']),
+        prevDropPath: GoalPath(const ['r1', 'c2', 'a']),
+        nextDropPath: GoalPath(const ['r2']),
+      );
+
+      final p = priorityOf(deltas, 'd');
+      expect(p.priority, greaterThan(10.0));
+      expect(p.priority, lessThan(20.0));
+    });
+
+    test('lower drop before the trailing add row sorts after the expanded last parent', () {
+      final map = tree();
+      // r1 is last at the root; its child sorts before it in r1's list.
+      map['c2']!.prependEntry(PriorityLogEntry(
+          id: 'p-c2-early',
+          creationTime: t0.add(const Duration(minutes: 1)),
+          priority: 1,
+          path: GoalPath(const ['r1'])));
+      map['r1']!.prependEntry(PriorityLogEntry(
+          id: 'p-r1-last',
+          creationTime: t0.add(const Duration(minutes: 1)),
+          priority: 50));
+
+      final deltas = computeDropGoalEffects(
+        map,
+        GoalPath(const ['r2', 'd']),
+        prevDropPath: GoalPath(const ['r1', 'c2']),
+        nextDropPath: GoalPath(const ['childIndex:-1']),
+      );
+
+      expect(priorityOf(deltas, 'd').priority, greaterThan(50.0),
+          reason: 'd must sort after r1, the last root goal');
+    });
+  });
 }

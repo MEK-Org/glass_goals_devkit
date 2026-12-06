@@ -1237,8 +1237,10 @@ void main() {
       final newC1Priority =
           getGoalPriority(goalMapAfter, GoalPath(const ['c1']));
       expect(newC1Priority, isNotNull);
-      expect(newC1Priority!, equals(150.0),
-          reason: 'Child 1 must be assigned root priority between Child 1 and Root 2');
+      // glass_goals#520: the drop lands between Root 1 (10) and Root 2
+      // (200), not between Child 1 (100, a child of Root 1) and Root 2.
+      expect(newC1Priority!, equals(105.0),
+          reason: 'Child 1 must be assigned root priority between Root 1 and Root 2');
     });
 
     test('direct unit test: computeDropGoalEffects distinguishes move from add and rejects invalid operations', () {

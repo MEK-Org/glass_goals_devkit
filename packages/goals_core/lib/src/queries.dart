@@ -1493,9 +1493,13 @@ double? getGoalPriorityBetween(
     return priorityAfter / 2;
   }
 
-  // the largest priority value (mapping to the lowest priority) is always the current time in millis
-  return min(
+  // the largest priority value (mapping to the lowest priority) is normally
+  // the current time in millis. A goal created this millisecond, or one whose
+  // priority was bumped, can already be at or past now, so the result must
+  // still land strictly after priorityBefore.
+  final after = min(
       priorityBefore! * 2, DateTime.now().millisecondsSinceEpoch.toDouble());
+  return after > priorityBefore ? after : priorityBefore + 1;
 }
 
 Future<Iterable<Op>> computeCompressedHistory(
@@ -2429,27 +2433,40 @@ List<GoalDelta> computeDropOnGoalEffects(
 }
 
 /// Computes the GoalDeltas needed when dropping a set of goals onto a separator between goals.
+///
+/// A null [nextGoalPath] drops the goals after [prevGoalPath] as the last
+/// children of its parent.
 List<GoalDelta> computeDropOnSeparatorEffects(
   Map<String, Goal> goalMap,
   Set<GoalPath> draggedGoalDetails,
   GoalPath prevGoalPath,
-  GoalPath nextGoalPath, {
+  GoalPath? nextGoalPath, {
   bool isAdditive = false,
 }) {
   GoalPath? newParentPath;
-  double? newPriority = getGoalPriorityBetween(goalMap,
-      pathBefore: prevGoalPath, pathAfter: nextGoalPath);
+  // The sibling the dropped goals land after.
+  GoalPath priorityPathBefore = prevGoalPath;
 
-  if (prevGoalPath.length == nextGoalPath.length) {
+  if (nextGoalPath == null) {
+    // dropped after the last child of prevGoalPath's parent
+    newParentPath = prevGoalPath.parentPath.trailingGoalPath;
+  } else if (prevGoalPath.length == nextGoalPath.length) {
     // dropped between siblings
     newParentPath = prevGoalPath.parentPath.trailingGoalPath;
   } else if (prevGoalPath.length == nextGoalPath.length - 1) {
     // dropped between parent and child
     newParentPath = prevGoalPath.trailingGoalPath;
   } else if (prevGoalPath.length > nextGoalPath.length) {
-    // dropped after last child and before add goal entry
+    // dropped after the last child of an expanded parent, as a sibling of
+    // nextGoalPath. prevGoalPath is that parent's (or a deeper) descendant,
+    // so order against its ancestor at nextGoalPath's depth: the sibling
+    // just before nextGoalPath.
     newParentPath = nextGoalPath.parentPath.trailingGoalPath;
+    priorityPathBefore = GoalPath(prevGoalPath.sublist(0, nextGoalPath.length));
   }
+
+  final newPriority = getGoalPriorityBetween(goalMap,
+      pathBefore: priorityPathBefore, pathAfter: nextGoalPath);
 
   // Cycle check: If newParentPath is non-empty, check if any dragged goal is a supergoal of newParentPath or equal to newParentPath.
   if (newParentPath != null && newParentPath.isNotEmpty) {
@@ -2579,15 +2596,17 @@ List<GoalDelta> computeDropGoalEffects(
     ...goalsActedOn(selectedGoals ?? const <GoalPath>[], path)
   };
 
-  if (!((dropPath != null) ^
-      (prevDropPath != null && nextDropPath != null))) {
-    print(
-        'Exactly one of dropPath or prevDropPath and nextDropPath must be non-null');
-    throw Exception(
-        'Exactly one of dropPath or prevDropPath and nextDropPath must be non-null');
+  // A separator drop names prevDropPath and, unless it is after the last
+  // child of prevDropPath's parent, nextDropPath.
+  if (!((dropPath != null) ^ (prevDropPath != null)) ||
+      (nextDropPath != null && prevDropPath == null)) {
+    print('Exactly one of dropPath or prevDropPath must be non-null, '
+        'and nextDropPath requires prevDropPath');
+    throw Exception('Exactly one of dropPath or prevDropPath must be non-null, '
+        'and nextDropPath requires prevDropPath');
   }
 
-  if (prevDropPath != null && nextDropPath != null) {
+  if (prevDropPath != null) {
     return computeDropOnSeparatorEffects(
       goalMap,
       goalsToUpdate,

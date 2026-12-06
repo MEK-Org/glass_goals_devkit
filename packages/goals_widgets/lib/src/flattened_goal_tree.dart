@@ -871,16 +871,31 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
             ));
     }
     if (!this.widget.showAddGoal && this._flattenedGoalItems.isNotEmpty) {
+      final lastPath = this._flattenedGoalItems.last.path;
       goalItems.add(
         GoalSeparator(
           key: const ValueKey("separator:last"),
           goalMap: goalMap,
           isFirst: false,
-          prevGoalPath: this._flattenedGoalItems.last.path,
+          prevGoalPath: lastPath,
           // TODO: this is a hack to make the last separator work
           nextGoalPath:
               GoalPath([...this.widget.path, getChildIndexPathPart(0)]),
+          path: this.widget.path,
           onFileDropBetweenGoals: widget.onFileDropBetweenGoals,
+          onDropGoal: (goalDragDetails, topDrop) {
+            onDropGoal(
+              goalDragDetails.path,
+              // The upper half drops after the last row, inside its parent.
+              // The lower half drops after the last row's top-level
+              // ancestor, at the end of this list.
+              prevDropPath: topDrop
+                  ? lastPath
+                  : GoalPath(
+                      lastPath.sublist(0, this.widget.path.length + 1)),
+              isAdditive: isAltHeld(),
+            );
+          },
         ),
       );
     }

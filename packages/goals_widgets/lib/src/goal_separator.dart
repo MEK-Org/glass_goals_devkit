@@ -98,6 +98,43 @@ class _GoalSeparatorState extends State<GoalSeparator> {
     super.dispose();
   }
 
+  /// Shows the drop indicator for the upper ([isTop]) or lower half. Moving
+  /// straight from one half to the other switches it.
+  void _dragHover(bool isTop) {
+    if (!_dragHovered || _topHovered != isTop) {
+      setState(() {
+        _dragHovered = true;
+        _topHovered = isTop;
+      });
+    }
+  }
+
+  /// Hides the indicator when the pointer leaves the half that shows it.
+  void _dragLeave(bool isTop) {
+    if (_dragHovered && _topHovered == isTop) {
+      setState(() {
+        _dragHovered = false;
+        _topHovered = false;
+      });
+    }
+  }
+
+  /// Delivers a drop. The indicator clears even if [onDropGoal] throws.
+  void _acceptDrop(GoalDragDetails data, bool isTop) {
+    try {
+      if (dragEventProvider.value == DragEventType.start) {
+        this.widget.onDropGoal?.call(data, isTop);
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _dragHovered = false;
+          _topHovered = false;
+        });
+      }
+    }
+  }
+
   Widget _wrapWithFileDrop({
     required Widget child,
     required bool isTop,
@@ -150,33 +187,37 @@ class _GoalSeparatorState extends State<GoalSeparator> {
     final darkElementColor = goalsTheme?.primaryColor ?? theme.colorScheme.onSurface;
     final emphasizedLightBackground = theme.hoverColor;
 
-    return Padding(
-      padding: EdgeInsets.only(
-          left: this._dragHovered
-              ? uiUnit(4) *
-                  ((_topHovered &&
-                                  widget.prevGoalPath.length >
-                                      widget.nextGoalPath.length
-                              ? widget.prevGoalPath
-                              : widget.nextGoalPath)
-                          .length -
-                      (this.widget.path.length))
-              : 0),
-      child: Stack(
+    // Only the indicator line indents to the drop's depth. The drop regions
+    // stay full width so the indent never moves them out from under the
+    // pointer.
+    return Stack(
         children: [
-          SizedBox(
-            height: uiUnit(2),
-            child: Center(
-              child: Container(
-                color: (this.widget.shiftSelectStartPath == null &&
-                            (this._adjacentHover || this._dragHovered)) ||
-                        (pathsMatch(this.widget.shiftSelectStartPath,
-                                this.widget.nextGoalPath) ||
-                            pathsMatch(this.widget.shiftSelectEndPath,
-                                this.widget.prevGoalPath))
-                    ? darkElementColor
-                    : Colors.transparent,
-                height: 2,
+          Padding(
+            padding: EdgeInsets.only(
+                left: this._dragHovered
+                    ? uiUnit(4) *
+                        ((_topHovered &&
+                                        widget.prevGoalPath.length >
+                                            widget.nextGoalPath.length
+                                    ? widget.prevGoalPath
+                                    : widget.nextGoalPath)
+                                .length -
+                            (this.widget.path.length))
+                    : 0),
+            child: SizedBox(
+              height: uiUnit(2),
+              child: Center(
+                child: Container(
+                  color: (this.widget.shiftSelectStartPath == null &&
+                              (this._adjacentHover || this._dragHovered)) ||
+                          (pathsMatch(this.widget.shiftSelectStartPath,
+                                  this.widget.nextGoalPath) ||
+                              pathsMatch(this.widget.shiftSelectEndPath,
+                                  this.widget.prevGoalPath))
+                      ? darkElementColor
+                      : Colors.transparent,
+                  height: 2,
+                ),
               ),
             ),
           ),
@@ -189,35 +230,16 @@ class _GoalSeparatorState extends State<GoalSeparator> {
               child: _wrapWithFileDrop(
                 isTop: true,
                 child: DragTarget<GoalDragDetails>(
-                  onAcceptWithDetails: (details) {
-                    if (dragEventProvider.value == DragEventType.start) {
-                      this.widget.onDropGoal?.call(details.data, true);
-                    }
-                    setState(() {
-                      _dragHovered = false;
-                      _topHovered = false;
-                    });
-                  },
+                  onAcceptWithDetails: (details) =>
+                      _acceptDrop(details.data, true),
                   onMove: (details) {
-                    if (!_dragHovered) {
-                      setState(() {
-                        _dragHovered = true;
-                        _topHovered = true;
-                      });
-                    }
+                    _dragHover(true);
 
                     if (hoverEventStream.value != null) {
                       hoverEventStream.add(null);
                     }
                   },
-                  onLeave: (data) {
-                    if (_dragHovered) {
-                      setState(() {
-                        _dragHovered = false;
-                        _topHovered = true;
-                      });
-                    }
-                  },
+                  onLeave: (data) => _dragLeave(true),
                   builder: (_, __, ___) => MouseRegion(
                       onHover: (event) {
                         if (!pathsMatch(hoverEventStream.value,
@@ -249,35 +271,16 @@ class _GoalSeparatorState extends State<GoalSeparator> {
             child: _wrapWithFileDrop(
               isTop: false,
               child: DragTarget<GoalDragDetails>(
-                  onAcceptWithDetails: (details) {
-                    if (dragEventProvider.value == DragEventType.start) {
-                      this.widget.onDropGoal?.call(details.data, false);
-                    }
-                    setState(() {
-                      _dragHovered = false;
-                      _topHovered = false;
-                    });
-                  },
+                  onAcceptWithDetails: (details) =>
+                      _acceptDrop(details.data, false),
                   onMove: (details) {
-                    if (!_dragHovered) {
-                      setState(() {
-                        _dragHovered = true;
-                        _topHovered = false;
-                      });
-                    }
+                    _dragHover(false);
 
                     if (hoverEventStream.value != null) {
                       hoverEventStream.add(null);
                     }
                   },
-                  onLeave: (data) {
-                    if (_dragHovered) {
-                      setState(() {
-                        _dragHovered = false;
-                        _topHovered = false;
-                      });
-                    }
-                  },
+                  onLeave: (data) => _dragLeave(false),
                   builder: (_, __, ___) => MouseRegion(
                         onHover: (event) {
                           if (!pathsMatch(hoverEventStream.value,
@@ -302,7 +305,6 @@ class _GoalSeparatorState extends State<GoalSeparator> {
             ),
           ),
         ],
-      ),
     );
   }
 }
