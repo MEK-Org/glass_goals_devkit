@@ -30,8 +30,7 @@ import 'package:goals_widgets/goals_widgets.dart'
         CrumbAbbreviationStrategy,
         CurrentStatusChip,
         FlattenedGoalTree,
-        PathBreadcrumb,
-        PathOmissionStrategy;
+        PathBreadcrumb;
 
 void main() {
   late SyncClient client;
@@ -133,7 +132,6 @@ void main() {
                         const GoalPath(['root', 'part', 'sub', 'leaf']),
                     contextPath: const GoalPath(['folder', 'leaf']),
                     maxWidth: 560.0,
-                    omissionStrategy: PathOmissionStrategy.start,
                     abbreviationStrategy: CrumbAbbreviationStrategy.show_last,
                   ),
                 ),
@@ -208,7 +206,7 @@ void main() {
       await capture(beforeKey, 'before.png');
     });
 
-    // 2. Capture AFTER layout (production FlattenedGoalTree with uncapped full width and middle omission)
+    // 2. Capture AFTER layout (production FlattenedGoalTree with uncapped full width and start omission)
     await tester.pumpWidget(MaterialApp(
       theme: appTheme,
       home: Scaffold(
@@ -248,7 +246,7 @@ void main() {
                       ),
                       const SizedBox(height: 24),
                       const Text(
-                        'AFTER: Displayed path in FlattenedGoalTree (Constrained 520px row — middle omission preserves root and leaf)',
+                        'AFTER: Displayed path in FlattenedGoalTree (Constrained 520px row — start omission keeps the crumbs nearest the goal)',
                         style: TextStyle(
                             fontWeight: FontWeight.bold, fontSize: 13),
                       ),

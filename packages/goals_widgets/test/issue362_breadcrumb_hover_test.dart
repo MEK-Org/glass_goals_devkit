@@ -25,8 +25,7 @@ import 'package:goals_widgets/goals_widgets.dart'
         Breadcrumb,
         CrumbAbbreviationStrategy,
         GoalItemWidget,
-        PathBreadcrumb,
-        PathOmissionStrategy;
+        PathBreadcrumb;
 
 void main() {
   late SyncClient client;
@@ -135,7 +134,7 @@ void main() {
   }
 
   testWidgets(
-      'PathBreadcrumb middle omission shows clickable vertical popover on … and navigates on tap',
+      'PathBreadcrumb under a context path shows clickable vertical popover on … and navigates on tap',
       (tester) async {
     tester.view.physicalSize = const Size(800, 300);
     tester.view.devicePixelRatio = 1;
@@ -150,7 +149,6 @@ void main() {
         child: PathBreadcrumb(
           contextPath: GoalPath(['ctx']),
           renderedPath: GoalPath(['g0', 'g1', 'g2', 'g3']),
-          omissionStrategy: PathOmissionStrategy.middle,
           maxWidth: null,
         ),
       ),
@@ -158,7 +156,8 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    expect(find.text('Root'), findsOneWidget);
+    // Contracts from the start (glass_goals#530): `… > Leaf Goal`.
+    expect(find.text('Root'), findsNothing);
     expect(find.text('…'), findsOneWidget);
     expect(find.text('Leaf Goal'), findsOneWidget);
     expect(find.text('Part One'), findsNothing);
@@ -167,9 +166,10 @@ void main() {
     final gesture = await hoverFinder(tester, find.text('…'));
 
     expect(find.byType(Tooltip), findsNothing);
+    expect(find.text('Root'), findsOneWidget);
     expect(find.text('Part One'), findsOneWidget);
     expect(find.text('Part Two'), findsOneWidget);
-    expectVerticalPopoverCrumbs(tester, ['Part One', 'Part Two']);
+    expectVerticalPopoverCrumbs(tester, ['Root', 'Part One', 'Part Two']);
 
     // Moving the mouse from … into the popover keeps it open past the grace timer.
     await gesture.moveTo(tester.getCenter(find.text('Part Two')));
@@ -182,6 +182,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(focused, [const GoalPath(['ctx', 'g0', 'g1', 'g2'])]);
+    expect(find.text('Root'), findsNothing);
     expect(find.text('Part One'), findsNothing);
     expect(find.text('Part Two'), findsNothing);
   });
@@ -201,7 +202,6 @@ void main() {
         width: 280,
         child: PathBreadcrumb(
           renderedPath: GoalPath(['g0', 'g1', 'g2', 'g3']),
-          omissionStrategy: PathOmissionStrategy.start,
           maxWidth: 280,
         ),
       ),
@@ -254,7 +254,6 @@ void main() {
         width: 160,
         child: PathBreadcrumb(
           renderedPath: GoalPath(['long_ancestor', 'short_leaf']),
-          omissionStrategy: PathOmissionStrategy.middle,
           maxWidth: null,
         ),
       ),
@@ -292,7 +291,6 @@ void main() {
         width: 160,
         child: PathBreadcrumb(
           renderedPath: GoalPath(['long_ancestor', 'mid', 'short_leaf']),
-          omissionStrategy: PathOmissionStrategy.middle,
           maxWidth: null,
         ),
       ),
@@ -339,7 +337,6 @@ void main() {
         width: 240,
         child: PathBreadcrumb(
           renderedPath: GoalPath(['g0', 'abbr_mid', 'g3']),
-          omissionStrategy: PathOmissionStrategy.middle,
           abbreviationStrategy: CrumbAbbreviationStrategy.show_last,
           maxWidth: null,
         ),
@@ -379,7 +376,6 @@ void main() {
             width: width,
             child: const PathBreadcrumb(
               renderedPath: GoalPath(['g0', 'g1', 'g2', 'g3']),
-              omissionStrategy: PathOmissionStrategy.middle,
               allowTappingCrumbs: false,
               maxWidth: null,
             ),
@@ -448,8 +444,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Root'), findsOneWidget);
-    expect(find.text('Mid'), findsOneWidget);
+    // Contracts from the start (glass_goals#530): `… > Leaf`.
+    expect(find.text('Root'), findsNothing);
+    expect(find.text('Mid'), findsNothing);
+    expect(find.text('Hidden Section'), findsNothing);
+    expect(find.text('Very Long Suffix'), findsNothing);
     expect(find.text('…'), findsOneWidget);
     expect(find.text('Leaf'), findsOneWidget);
     expect(find.byKey(const ValueKey('wide-hover-toolbar')), findsNothing);
@@ -462,7 +461,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('wide-hover-toolbar')), findsOneWidget);
-    expect(find.text('Mid'), findsOneWidget);
+    expect(find.text('Leaf'), findsOneWidget);
     expect(
       tester.getSize(find.byType(PathBreadcrumb)),
       equals(breadcrumbSizeBefore),
@@ -473,11 +472,13 @@ void main() {
       equals(ellipsisPosBefore),
       reason: 'Hovering GoalItemWidget must not shift the … marker.',
     );
+    expect(find.text('Root'), findsOneWidget);
+    expect(find.text('Mid'), findsOneWidget);
     expect(find.text('Hidden Section'), findsOneWidget);
     expect(find.text('Very Long Suffix'), findsOneWidget);
     expectVerticalPopoverCrumbs(
       tester,
-      ['Hidden Section', 'Very Long Suffix'],
+      ['Root', 'Mid', 'Hidden Section', 'Very Long Suffix'],
     );
 
     // Tapping the overlaid hover toolbar button must still succeed.
