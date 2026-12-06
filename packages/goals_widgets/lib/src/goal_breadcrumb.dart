@@ -394,6 +394,9 @@ class _BreadcrumbState extends State<Breadcrumb> {
         cursor: SystemMouseCursors.text,
         child: GestureDetector(
           onTapUp: hasMouse ? _onTapUp : null,
+          // With no pointer to hover, no card can open the crumb's goal, so
+          // a tap opens it, as before #512, and a long press edits it.
+          onTap: hasMouse ? null : _openGoal,
           onLongPress: hasMouse ? null : _startEditing,
           child: Text(
             key: _textKey,

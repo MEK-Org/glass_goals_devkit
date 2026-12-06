@@ -408,6 +408,26 @@ void main() {
     await mouse.removePointer();
   }, variant: _desktop);
 
+  testWidgets(
+      'on touch, where no hover card can open a crumb\'s goal, a tap on a '
+      'crumb opens it and a long press edits it', (tester) async {
+    hasMouseProvider.add(false);
+    await pumpRow(tester);
+
+    await tester.tap(crumbText('Root Goal'));
+    await tester.pumpAndSettle();
+    expect(field(), findsNothing, reason: 'a tap does not edit on touch');
+    expect(focusCalls, [GoalPath([...rowPath, 'root'])],
+        reason: 'a tap opens the crumb\'s goal, not the row\'s');
+
+    focusCalls.clear();
+    await tester.longPress(crumbText('Root Goal'));
+    await tester.pump();
+    await tester.pump();
+    expect(field(), findsOneWidget, reason: 'a long press edits the crumb');
+    expect(focusCalls, isEmpty);
+  });
+
   testWidgets('PathBreadcrumb outside a goal row keeps tap-to-open links',
       (tester) async {
     tester.view.physicalSize = const Size(900, 300);
