@@ -144,8 +144,9 @@ void main() {
     GoalPath? rendered,
     bool withSearch = true,
     Widget? below,
+    double rowWidth = 700,
   }) async {
-    tester.view.physicalSize = const Size(900, 500);
+    tester.view.physicalSize = Size(rowWidth + 200, 500);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -164,7 +165,7 @@ void main() {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     SizedBox(
-                      width: 700,
+                      width: rowWidth,
                       child: GoalItemWidget(
                         key: const ValueKey('row'),
                         path: path,
@@ -379,14 +380,81 @@ void main() {
   });
 
   testWidgets(
-      '> stays an ordinary character on an ancestor crumb, on a top-level '
-      'row, later in a name, and without a builder', (tester) async {
-    // An ancestor crumb of a path row.
+      'on a path row, > at the start of the first crumb also searches the '
+      'row\'s goal; Enter picks and leaves that crumb\'s name as it was',
+      (tester) async {
     await pumpRow(tester, rendered: renderedPath);
     await editName(tester, 'Root Goal');
+
+    await typeAtStart(tester, '>');
+    expect(find.text('chains for ""'), findsOneWidget,
+        reason: 'a goal already drawn as a path can be given another path '
+            'from where the path starts');
+    expect(request!.rowPath, rowPath,
+        reason: 'the relationship is the row\'s, not the crumb\'s');
+    expect(request!.popupFocusNode.hasPrimaryFocus, isTrue);
+    expect(tester.nameText(field()), '>');
+
+    await type(tester, 'ab');
+    expect(find.text('chains for "ab"'), findsOneWidget);
+    await key(tester, LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(picks, [(rowPath, 'ab')]);
+    expect(list(), findsNothing);
+    expect(field(), findsNothing, reason: 'a pick ends the edit');
+    expect(inRow(find.text('Root Goal')), findsOneWidget);
+    expect(client.stateSubject.value['root']!.text, 'Root Goal');
+    expect(leafName(), 'Focused Goal');
+    expect(client.renames, isEmpty, reason: 'no `>…` rename is ever saved');
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets(
+      'on a path row\'s first crumb, Escape and deleting the > put that '
+      'crumb\'s name back; clicking away saves no name', (tester) async {
+    await pumpRow(tester, rendered: renderedPath);
+    await editName(tester, 'Root Goal');
+
+    await typeAtStart(tester, '>');
+    await type(tester, 'ab');
+    expect(list(), findsOneWidget);
+    await key(tester, LogicalKeyboardKey.escape);
+    expect(list(), findsNothing);
+    expect(field(), findsOneWidget, reason: 'Escape leaves `>` mode only');
+    expect(tester.nameText(field()), 'Root Goal');
+
+    await typeAtStart(tester, '>');
+    expect(list(), findsOneWidget);
+    await key(tester, LogicalKeyboardKey.backspace);
+    expect(list(), findsNothing);
+    expect(tester.nameText(field()), 'Root Goal');
+
+    await typeAtStart(tester, '>');
+    await type(tester, 'ab');
+    expect(list(), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('elsewhere')),
+        warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(list(), findsNothing);
+    expect(field(), findsNothing);
+    expect(client.stateSubject.value['root']!.text, 'Root Goal');
+    expect(client.renames, isEmpty);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets(
+      '> stays an ordinary character on an intermediate crumb, on a '
+      'top-level row, later in a name, and without a builder',
+      (tester) async {
+    // A crumb between the first and the last of a path row, on a row wide
+    // enough to draw it rather than `…`.
+    await pumpRow(tester, rendered: renderedPath, rowWidth: 1400);
+    expect(inRow(find.text('…')), findsNothing,
+        reason: 'precondition: every crumb is drawn');
+    await editName(tester, 'Middle Goal');
     await typeAtStart(tester, '>');
     expect(list(), findsNothing);
-    expect(tester.nameText(field()), '>Root Goal');
+    expect(tester.nameText(field()), '>Middle Goal');
     await key(tester, LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
