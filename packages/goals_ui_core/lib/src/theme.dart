@@ -16,6 +16,12 @@ class GoalsTheme extends ThemeExtension<GoalsTheme> {
   final Color toDoGoalBg;
   final Color toDoGoalFg;
 
+  /// The resting hairline between goal rows in a goal list.
+  final Color itemSeparatorColor;
+
+  /// Whisper, a warm hairline tuned for the #FEFBF1 paper background.
+  static const defaultItemSeparatorColor = Color(0xFFECE7DA);
+
   GoalsTheme({
     required this.uiUnit,
     required this.primaryColor,
@@ -30,6 +36,7 @@ class GoalsTheme extends ThemeExtension<GoalsTheme> {
     required this.pendingGoalFg,
     required this.toDoGoalBg,
     required this.toDoGoalFg,
+    this.itemSeparatorColor = defaultItemSeparatorColor,
   });
 
   @override
@@ -47,6 +54,7 @@ class GoalsTheme extends ThemeExtension<GoalsTheme> {
     Color? pendingGoalFg,
     Color? toDoGoalBg,
     Color? toDoGoalFg,
+    Color? itemSeparatorColor,
   }) {
     return GoalsTheme(
       uiUnit: uiUnit ?? this.uiUnit,
@@ -62,6 +70,7 @@ class GoalsTheme extends ThemeExtension<GoalsTheme> {
       pendingGoalFg: pendingGoalFg ?? this.pendingGoalFg,
       toDoGoalBg: toDoGoalBg ?? this.toDoGoalBg,
       toDoGoalFg: toDoGoalFg ?? this.toDoGoalFg,
+      itemSeparatorColor: itemSeparatorColor ?? this.itemSeparatorColor,
     );
   }
 
@@ -86,6 +95,8 @@ class GoalsTheme extends ThemeExtension<GoalsTheme> {
       pendingGoalFg: Color.lerp(pendingGoalFg, other.pendingGoalFg, t)!,
       toDoGoalBg: Color.lerp(toDoGoalBg, other.toDoGoalBg, t)!,
       toDoGoalFg: Color.lerp(toDoGoalFg, other.toDoGoalFg, t)!,
+      itemSeparatorColor:
+          Color.lerp(itemSeparatorColor, other.itemSeparatorColor, t)!,
     );
   }
 }

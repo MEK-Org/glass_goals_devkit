@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max, min;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -757,6 +758,11 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
       goalItems.add(GoalSeparator(
           key: ValueKey("separator:${flattenedGoal.path}"),
           isFirst: i == 0,
+          // Top-level rows reset to the outer inset; nested rows step in no
+          // deeper than the row above, and at least one level.
+          separatorDepth: flattenedGoal.depth == 0 || prevGoal == null
+              ? 0
+              : min(flattenedGoal.depth, max(prevGoal.depth, 1)),
           prevGoalPath: prevGoal?.path ?? [...this.widget.path],
           nextGoalPath: flattenedGoal.path,
           path: this.widget.path,
@@ -877,6 +883,7 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
           key: const ValueKey("separator:last"),
           goalMap: goalMap,
           isFirst: false,
+          isLast: true,
           prevGoalPath: lastPath,
           // TODO: this is a hack to make the last separator work
           nextGoalPath:
