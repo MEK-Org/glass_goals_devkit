@@ -222,6 +222,35 @@ class _BreadcrumbState extends State<Breadcrumb> {
     if (oldWidget.path.goalId != widget.path.goalId) {
       _watch?.setIds([widget.path.goalId]);
     }
+    if (_pathSearch.active &&
+        (oldWidget.path.goalId != widget.path.goalId ||
+            !_samePath(
+                oldWidget.displayedPathRowPath, widget.displayedPathRowPath))) {
+      // The row the `>` search was for is gone, as when sync moves the row
+      // or the crumb stops being its last. Leave `>` mode after this frame
+      // (it notifies the row, which may rebuild) so no stale list or `>…`
+      // draft is left behind.
+      final revision = _editRevision;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || revision != _editRevision || !_pathSearch.active) {
+          return;
+        }
+        if (_goal?.text == null) {
+          _endEditing();
+        } else {
+          _pathSearch.cancel();
+        }
+      });
+    }
+  }
+
+  static bool _samePath(GoalPath? a, GoalPath? b) {
+    if (a == null || b == null) return a == b;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   @override

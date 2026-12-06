@@ -98,20 +98,28 @@ class DisplayedPathSearch {
     });
   }
 
-  /// Leaves `>` mode and puts the goal's name back in the field.
+  /// Leaves `>` mode and puts the goal's name back in the field, which
+  /// keeps the focus: the edit goes on.
   void cancel() {
     if (!_active) return;
-    close();
+    close(restoreFocus: true);
     final name = goalName();
     if (name != null) setDraft(name);
   }
 
   /// Leaves `>` mode without touching the field, as when the edit ends.
-  void close() {
+  ///
+  /// Only [restoreFocus] when the edit goes on. On a click away, the clicked
+  /// widget may already have asked for focus in the same pointer down (focus
+  /// changes land a microtask later, so the list still looks focused here);
+  /// asking for the field's focus then would take it back from that widget.
+  void close({bool restoreFocus = false}) {
     if (!_active) return;
     _active = false;
     if (_overlay.isShowing) _overlay.hide();
-    if (_popupFocusNode.hasFocus) fieldFocusNode.requestFocus();
+    if (restoreFocus && _popupFocusNode.hasFocus) {
+      fieldFocusNode.requestFocus();
+    }
   }
 
   void _onPicked() {
