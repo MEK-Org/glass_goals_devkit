@@ -215,7 +215,7 @@ void main() {
       final char = String.fromCharCode(rune);
       await tester.sendKeyEvent(
           switch (char) {
-            '>' => LogicalKeyboardKey.greater,
+            '>' => LogicalKeyboardKey.period, // Shift+. on a US layout
             ' ' => LogicalKeyboardKey.space,
             _ => LogicalKeyboardKey.keyA,
           },
