@@ -666,8 +666,6 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                             onSelected.call(widget.path);
                                             onFocused.call(widget.path);
                                           },
-                                          omissionStrategy:
-                                              PathOmissionStrategy.middle,
                                           abbreviationStrategy:
                                               CrumbAbbreviationStrategy
                                                   .show_last,

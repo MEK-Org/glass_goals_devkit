@@ -262,7 +262,9 @@ void main() {
       'clicking into a crumb edits its goal inline with the caret where '
       'clicked, without moving the row; Enter saves and nothing navigates',
       (tester) async {
-    await pumpRow(tester);
+    // Wide enough that the longer saved name still fits; a path that
+    // overflows folds its first crumb into `…` (glass_goals#530).
+    await pumpRow(tester, width: 860);
 
     final rootText = crumbText('Root Goal');
     final restTopLeft = tester.getTopLeft(rootText);

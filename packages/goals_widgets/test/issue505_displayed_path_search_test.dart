@@ -383,7 +383,11 @@ void main() {
       'on a path row, > at the start of the first crumb also searches the '
       'row\'s goal; Enter picks and leaves that crumb\'s name as it was',
       (tester) async {
-    await pumpRow(tester, rendered: renderedPath);
+    // Wide enough to draw the first crumb rather than fold it into `…`
+    // (glass_goals#530).
+    await pumpRow(tester, rendered: renderedPath, rowWidth: 1400);
+    expect(inRow(find.text('…')), findsNothing,
+        reason: 'precondition: every crumb is drawn');
     await editName(tester, 'Root Goal');
 
     await typeAtStart(tester, '>');
@@ -412,7 +416,11 @@ void main() {
   testWidgets(
       'on a path row\'s first crumb, Escape and deleting the > put that '
       'crumb\'s name back; clicking away saves no name', (tester) async {
-    await pumpRow(tester, rendered: renderedPath);
+    // Wide enough to draw the first crumb rather than fold it into `…`
+    // (glass_goals#530).
+    await pumpRow(tester, rendered: renderedPath, rowWidth: 1400);
+    expect(inRow(find.text('…')), findsNothing,
+        reason: 'precondition: every crumb is drawn');
     await editName(tester, 'Root Goal');
 
     await typeAtStart(tester, '>');

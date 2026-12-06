@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath, WorldContext;
@@ -21,7 +22,7 @@ import 'package:goals_ui_core/core.dart'
         textFocusProvider,
         worldContextProvider;
 import 'package:goals_widgets/goals_widgets.dart'
-    show FlattenedGoalTree, ParentBreadcrumb, PathBreadcrumb, PathOmissionStrategy;
+    show FlattenedGoalTree, ParentBreadcrumb, PathBreadcrumb;
 
 void main() {
   late SyncClient client;
@@ -183,7 +184,7 @@ void main() {
   });
 
   testWidgets(
-      '(c) when constrained, displayed paths in FlattenedGoalTree place … in the middle without overflow',
+      '(c) when constrained, displayed paths in FlattenedGoalTree omit from the start without overflow',
       (tester) async {
     tester.view.physicalSize = const Size(600, 400);
     tester.view.devicePixelRatio = 1;
@@ -214,20 +215,19 @@ void main() {
 
     expect(tester.takeException(), isNull);
 
-    expect(find.text('Root'), findsOneWidget);
+    // glass_goals#530: `… > Focused Goal`, the root folds into `…`.
+    expect(find.text('Root'), findsNothing);
     expect(find.text('…'), findsOneWidget);
     expect(find.text('Focused Goal'), findsOneWidget);
     expect(find.text('Sub Milestone'), findsNothing);
 
-    final rootX = tester.getTopLeft(find.text('Root')).dx;
     final dotsX = tester.getTopLeft(find.text('…')).dx;
     final leafX = tester.getTopLeft(find.text('Focused Goal')).dx;
-    expect(rootX, lessThan(dotsX));
     expect(dotsX, lessThan(leafX));
   });
 
   testWidgets(
-      '(d) tapping visible crumbs before and after … emits the full prefix GoalPath',
+      '(d) tapping the visible crumb and an omitted crumb under … emits the full prefix GoalPath',
       (tester) async {
     tester.view.physicalSize = const Size(600, 400);
     tester.view.devicePixelRatio = 1;
@@ -249,7 +249,6 @@ void main() {
                   width: 320,
                   child: PathBreadcrumb(
                     renderedPath: const GoalPath(['root', 'mid', 'leaf']),
-                    omissionStrategy: PathOmissionStrategy.middle,
                     maxWidth: null,
                   ),
                 ),
@@ -261,16 +260,25 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Root'));
-    expect(focused, isNotEmpty);
-    expect(focused.last, equals(const GoalPath(['root'])));
-
+    expect(find.text('Root'), findsNothing);
     await tester.tap(find.text('Focused Goal'));
+    expect(focused, isNotEmpty);
     expect(focused.last, equals(const GoalPath(['root', 'mid', 'leaf'])));
+
+    // Root sits behind `…` (glass_goals#530); it opens from the popover.
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    await tester.pump();
+    await gesture.moveTo(tester.getCenter(find.text('…')));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Root'));
+    expect(focused.last, equals(const GoalPath(['root'])));
   });
 
   testWidgets(
-      '(e) 2-crumb path with middle omission truncates leaf without spurious …',
+      '(e) overflowing 2-crumb path folds the root into … and truncates the leaf',
       (tester) async {
     tester.view.physicalSize = const Size(600, 400);
     tester.view.devicePixelRatio = 1;
@@ -286,7 +294,6 @@ void main() {
               width: 240,
               child: PathBreadcrumb(
                 renderedPath: const GoalPath(['root', 'parent_a']),
-                omissionStrategy: PathOmissionStrategy.middle,
                 maxWidth: null,
               ),
             ),
@@ -297,11 +304,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Root'), findsOneWidget);
+    // glass_goals#530: the root folds into `…` and the leaf truncates.
+    expect(find.text('Root'), findsNothing);
     expect(
       find.text('Ancestor Goal With Very Long Title Over Two Hundred Pixels'),
       findsOneWidget,
     );
-    expect(find.text('…'), findsNothing);
+    expect(find.text('…'), findsOneWidget);
   });
 }

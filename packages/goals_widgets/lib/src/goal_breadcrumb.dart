@@ -95,14 +95,6 @@ enum CrumbAbbreviationStrategy {
   all,
 }
 
-enum PathOmissionStrategy {
-  /// Truncate from the start (e.g. `… > crumb1 > crumb2`).
-  start,
-
-  /// Truncate from the middle (e.g. `crumb0 > … > crumbN`).
-  middle,
-}
-
 String? _doAbbreviation(String? goalName) {
   if (goalName == null) {
     return null;
@@ -567,7 +559,6 @@ class PathBreadcrumb extends StatefulWidget {
   final bool allowTappingCrumbs;
   final CrumbAbbreviationStrategy abbreviationStrategy;
   final double? maxWidth;
-  final PathOmissionStrategy omissionStrategy;
 
   /// Whether the crumbs drawn on the path edit their goal's name in place
   /// (glass_goals#512). Crumbs listed in the `…` popup still open their goal.
@@ -581,7 +572,9 @@ class PathBreadcrumb extends StatefulWidget {
 
   /// The row this path draws, so `>` at the start of its first or last crumb
   /// sets the path the row shows (glass_goals#505); see
-  /// [Breadcrumb.displayedPathRowPath].
+  /// [Breadcrumb.displayedPathRowPath]. "First" is the path's first crumb:
+  /// while it sits behind the `…`, the first crumb drawn is a plain edit and
+  /// only the last crumb takes `>`.
   final GoalPath? displayedPathRowPath;
 
   const PathBreadcrumb({
@@ -593,7 +586,6 @@ class PathBreadcrumb extends StatefulWidget {
     this.allowTappingCrumbs = true,
     this.abbreviationStrategy = CrumbAbbreviationStrategy.none,
     this.maxWidth = defaultMaxWidth,
-    this.omissionStrategy = PathOmissionStrategy.start,
     this.editableCrumbs = false,
     this.onCrumbEditingChanged,
     this.onCrumbModifierTap,
@@ -860,120 +852,10 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
                   addChevron();
                 }
               }
-            } else if (widget.omissionStrategy == PathOmissionStrategy.middle) {
-              if (pathLength == 2) {
-                // Two-crumb path: no inner crumbs exist between index 0 and 1.
-                final prefixOverhead = naturalWidths[0] + _chevronWidth;
-                if (availableCrumbWidth > prefixOverhead) {
-                  addBreadcrumb(0, naturalWidths[0]);
-                  addChevron();
-                  addBreadcrumb(1, availableCrumbWidth - prefixOverhead);
-                } else {
-                  final startOverhead = _omissionWidth + _chevronWidth;
-                  if (availableCrumbWidth > startOverhead) {
-                    addOmission(const [0]);
-                    addChevron();
-                    addBreadcrumb(1, availableCrumbWidth - startOverhead);
-                  } else {
-                    addBreadcrumb(1, availableCrumbWidth);
-                  }
-                }
-              } else {
-                // Middle omission: keep index 0 and index pathLength - 1, place `…` in middle.
-                final middleOverhead =
-                    naturalWidths[0] + 2 * _chevronWidth + _omissionWidth;
-                if (availableCrumbWidth > middleOverhead) {
-                  var prefixEnd = 0;
-                  var suffixStart = pathLength - 1;
-                  var visibleWidth = naturalWidths[0] +
-                      naturalWidths.last +
-                      2 * _chevronWidth +
-                      _omissionWidth;
-
-                  while (prefixEnd < suffixStart - 1) {
-                    final suffixCandidate = suffixStart - 1;
-                    final suffixCandidateWidth = visibleWidth +
-                        _chevronWidth +
-                        naturalWidths[suffixCandidate];
-                    if (suffixCandidateWidth <= availableCrumbWidth) {
-                      suffixStart = suffixCandidate;
-                      visibleWidth = suffixCandidateWidth;
-                      if (prefixEnd < suffixStart - 1) {
-                        final prefixCandidate = prefixEnd + 1;
-                        final prefixCandidateWidth = visibleWidth +
-                            _chevronWidth +
-                            naturalWidths[prefixCandidate];
-                        if (prefixCandidateWidth <= availableCrumbWidth) {
-                          prefixEnd = prefixCandidate;
-                          visibleWidth = prefixCandidateWidth;
-                          continue;
-                        }
-                      }
-                    } else {
-                      final prefixCandidate = prefixEnd + 1;
-                      final prefixCandidateWidth = visibleWidth +
-                          _chevronWidth +
-                          naturalWidths[prefixCandidate];
-                      if (prefixCandidateWidth <= availableCrumbWidth) {
-                        prefixEnd = prefixCandidate;
-                        visibleWidth = prefixCandidateWidth;
-                        continue;
-                      }
-                      break;
-                    }
-                  }
-
-                  final separatorCount =
-                      (prefixEnd + 1) + (pathLength - suffixStart);
-                  final displayedCrumbWidth = (availableCrumbWidth -
-                          (separatorCount * _chevronWidth) -
-                          _omissionWidth)
-                      .clamp(0.0, availableCrumbWidth);
-
-                  final earlierVisibleWidths = naturalWidths
-                          .sublist(0, prefixEnd + 1)
-                          .fold<double>(0.0, (s, w) => s + w) +
-                      naturalWidths
-                          .sublist(suffixStart, pathLength - 1)
-                          .fold<double>(0.0, (s, w) => s + w);
-
-                  final leafWidth = (displayedCrumbWidth - earlierVisibleWidths)
-                      .clamp(0.0, displayedCrumbWidth);
-
-                  for (var i = 0; i <= prefixEnd; i++) {
-                    addBreadcrumb(i, naturalWidths[i]);
-                    addChevron();
-                  }
-
-                  addOmission([
-                    for (var i = prefixEnd + 1; i < suffixStart; i++) i,
-                  ]);
-                  addChevron();
-
-                  for (var i = suffixStart; i < pathLength; i++) {
-                    final isLast = i == pathLength - 1;
-                    addBreadcrumb(i, isLast ? leafWidth : naturalWidths[i]);
-                    if (!isLast) {
-                      addChevron();
-                    }
-                  }
-                } else {
-                  // Ultra-narrow fallback where index 0 + chevrons + omission leaves no room for leaf.
-                  final startOverhead = _omissionWidth + _chevronWidth;
-                  if (availableCrumbWidth > startOverhead) {
-                    addOmission([
-                      for (var i = 0; i < pathLength - 1; i++) i,
-                    ]);
-                    addChevron();
-                    addBreadcrumb(
-                        pathLength - 1, availableCrumbWidth - startOverhead);
-                  } else {
-                    addBreadcrumb(pathLength - 1, availableCrumbWidth);
-                  }
-                }
-              }
             } else {
-              // Start omission (PathOmissionStrategy.start)
+              // Omit from the start (`… > crumb1 > crumb2`), so the crumbs
+              // nearest the goal stay (glass_goals#530). Too narrow for
+              // `… >`, the last crumb shows alone.
               var firstVisible = pathLength - 1;
               var visibleWidth =
                   _omissionWidth + _chevronWidth + naturalWidths.last;
