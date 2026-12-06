@@ -7,7 +7,7 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath, WorldContext;
 import 'package:goals_core/sync.dart'
@@ -202,6 +202,7 @@ void main() {
     // The field takes focus a frame after it mounts.
     await tester.pump();
     await tester.pump();
+    await tester.pump(Duration.zero);
   }
 
   Future<void> editName(WidgetTester tester, String shown) async {
@@ -392,6 +393,9 @@ void main() {
     // Later in the name.
     await pumpRow(tester);
     await editName(tester, 'Focused Goal');
+    tester.nameController(field()).selection =
+        const TextSelection.collapsed(offset: 'Focused Goal'.length);
+    await tester.pump();
     await type(tester, ' > x');
     expect(list(), findsNothing);
     expect(tester.nameText(field()), 'Focused Goal > x');
