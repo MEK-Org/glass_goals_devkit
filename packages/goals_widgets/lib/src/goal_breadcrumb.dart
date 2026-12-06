@@ -81,6 +81,7 @@ import 'package:rxdart/rxdart.dart' show ThrottleExtensions;
 import 'package:super_editor/super_editor.dart'
     show AttributedText, AttributedTextEditingController;
 
+import 'displayed_path_search.dart';
 import 'goal_name_field.dart';
 
 enum CrumbAbbreviationStrategy {
@@ -160,6 +161,12 @@ class Breadcrumb extends StatefulWidget {
   /// What a Ctrl/Cmd-click on an [editable] crumb does instead of editing.
   final VoidCallback? onModifierTap;
 
+  /// The path of the row whose own goal this [editable] crumb names (the
+  /// last crumb of a goal row drawn as a path). `>` typed at the start of
+  /// the name then searches for the path to show the goal under, as on a
+  /// plain row (glass_goals#505). Null on every other crumb.
+  final GoalPath? displayedPathRowPath;
+
   const Breadcrumb({
     super.key,
     this.style,
@@ -172,6 +179,7 @@ class Breadcrumb extends StatefulWidget {
     this.editable = false,
     this.onEditingChanged,
     this.onModifierTap,
+    this.displayedPathRowPath,
   });
 
   @override
@@ -214,6 +222,35 @@ class _BreadcrumbState extends State<Breadcrumb> {
     if (oldWidget.path.goalId != widget.path.goalId) {
       _watch?.setIds([widget.path.goalId]);
     }
+    if (_pathSearch.active &&
+        (oldWidget.path.goalId != widget.path.goalId ||
+            !_samePath(
+                oldWidget.displayedPathRowPath, widget.displayedPathRowPath))) {
+      // The row the `>` search was for is gone, as when sync moves the row
+      // or the crumb stops being its last. Leave `>` mode after this frame
+      // (it notifies the row, which may rebuild) so no stale list or `>…`
+      // draft is left behind.
+      final revision = _editRevision;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || revision != _editRevision || !_pathSearch.active) {
+          return;
+        }
+        if (_goal?.text == null) {
+          _endEditing();
+        } else {
+          _pathSearch.cancel();
+        }
+      });
+    }
+  }
+
+  static bool _samePath(GoalPath? a, GoalPath? b) {
+    if (a == null || b == null) return a == b;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   @override
@@ -227,6 +264,7 @@ class _BreadcrumbState extends State<Breadcrumb> {
   void dispose() {
     _watchSub?.cancel();
     _watch?.dispose();
+    _pathSearch.dispose();
     if (_editing) {
       final focusPath = _focusPath;
       // Not while the tree is being torn down: listeners may rebuild.
@@ -273,8 +311,47 @@ class _BreadcrumbState extends State<Breadcrumb> {
     if (!_editing) return;
     final text = _draft;
     if (text == _draftText) return;
+    final previous = _draftText;
     _draftText = text;
     widget.onEditingChanged?.call(text);
+    _pathSearch.onDraftChanged(previous, text);
+  }
+
+  /// Replaces the draft, with the caret at its end.
+  void _setDraft(String text) {
+    _draftText = text;
+    _controller.updateTextAndSelection(
+      text: AttributedText(text),
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    widget.onEditingChanged?.call(text);
+  }
+
+  /// `>` mode of the row's own goal (glass_goals#505).
+  late final DisplayedPathSearch _pathSearch = DisplayedPathSearch(
+    fieldFocusNode: _focusNode,
+    setDraft: _setDraft,
+    goalName: () => _goal?.text,
+    onPicked: _endEditing,
+    isMounted: () => mounted,
+  );
+
+  /// Escape: out of `>` mode back to the name, otherwise out of the edit.
+  void _onEscape() {
+    if (_pathSearch.active) {
+      _pathSearch.cancel();
+    } else {
+      _endEditing();
+    }
+  }
+
+  /// A click away saves the name, but never a `>` search.
+  void _onTapOutsideField() {
+    if (_pathSearch.active) {
+      _endEditing();
+    } else {
+      _save();
+    }
   }
 
   void _focusListener() {
@@ -340,7 +417,7 @@ class _BreadcrumbState extends State<Breadcrumb> {
   }
 
   Future<void> _save() async {
-    if (!_editing || _saving) return;
+    if (!_editing || _saving || _pathSearch.active) return;
     final revision = _editRevision;
     final draft = _draft;
     if (draft != _goal?.text) {
@@ -358,6 +435,7 @@ class _BreadcrumbState extends State<Breadcrumb> {
   }
 
   void _endEditing() {
+    _pathSearch.close();
     if (!_editing) return;
     _editRevision++;
     setState(() => _editing = false);
@@ -378,15 +456,23 @@ class _BreadcrumbState extends State<Breadcrumb> {
 
     Widget child;
     if (crumbText != null && _editing) {
-      child = GoalNameField(
-        controller: _controller,
-        focusNode: _focusNode,
-        style: DefaultTextStyle.of(context).style.merge(widget.style),
-        shrinkWrap: true,
-        wrap: hasMouseProvider.value,
-        onSubmit: _save,
-        onCancel: _endEditing,
-        onTapOutside: _save,
+      _pathSearch.configure(
+        builder: GoalWidgetsContext.of(context).displayedPathSearchBuilder,
+        rowPath: widget.displayedPathRowPath,
+      );
+      child = _pathSearch.wrap(
+        GoalNameField(
+          tapRegionGroupId: this,
+          controller: _controller,
+          focusNode: _focusNode,
+          style: DefaultTextStyle.of(context).style.merge(widget.style),
+          shrinkWrap: true,
+          wrap: hasMouseProvider.value,
+          onSubmit: _save,
+          onCancel: _onEscape,
+          onTapOutside: _onTapOutsideField,
+        ),
+        tapRegionGroupId: this,
       );
     } else if (crumbText != null && _isEditable) {
       final hasMouse = hasMouseProvider.value;
@@ -491,6 +577,10 @@ class PathBreadcrumb extends StatefulWidget {
   /// What a Ctrl/Cmd-click on an [editableCrumbs] crumb does.
   final VoidCallback? onCrumbModifierTap;
 
+  /// The row whose own goal the last crumb names, so `>` there sets the path
+  /// the row shows (glass_goals#505); see [Breadcrumb.displayedPathRowPath].
+  final GoalPath? displayedPathRowPath;
+
   const PathBreadcrumb({
     super.key,
     required this.renderedPath,
@@ -504,6 +594,7 @@ class PathBreadcrumb extends StatefulWidget {
     this.editableCrumbs = false,
     this.onCrumbEditingChanged,
     this.onCrumbModifierTap,
+    this.displayedPathRowPath,
   });
 
   @override
@@ -667,6 +758,10 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
                     ? (draft) => _onCrumbEditingChanged(index, draft)
                     : null,
                 onModifierTap: widget.onCrumbModifierTap,
+                displayedPathRowPath:
+                    widget.editableCrumbs && index == pathLength - 1
+                        ? widget.displayedPathRowPath
+                        : null,
               ));
             }
 

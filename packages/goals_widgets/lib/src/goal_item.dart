@@ -67,6 +67,7 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:super_editor/super_editor.dart'
     show AttributedText, AttributedTextEditingController;
 
+import 'displayed_path_search.dart';
 import 'file_drop_detector.dart';
 import 'goal_name_field.dart';
 import 'goal_breadcrumb.dart';
@@ -154,10 +155,40 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
   void _draftListener() {
     final text = _draft;
     if (text == _draftText) return;
+    final previous = _draftText;
     _draftText = text;
     _editRevision++;
+    if (_editing) _pathSearch.onDraftChanged(previous, text);
   }
   final FocusNode _focusNode = FocusNode();
+
+  /// `>` at the start of the name searches for the path to show the goal
+  /// under (glass_goals#505).
+  late final DisplayedPathSearch _pathSearch = DisplayedPathSearch(
+    fieldFocusNode: _focusNode,
+    setDraft: _setDraft,
+    goalName: () => goal?.text,
+    onPicked: _cancelEditing,
+    isMounted: () => mounted,
+  );
+
+  /// Escape: out of `>` mode back to the name, otherwise out of the edit.
+  void _onEscape() {
+    if (_pathSearch.active) {
+      _pathSearch.cancel();
+    } else {
+      _cancelEditing();
+    }
+  }
+
+  /// A click away saves the name, but never a `>` search.
+  void _onTapOutsideField() {
+    if (_pathSearch.active) {
+      _cancelEditing();
+    } else {
+      _updateGoal();
+    }
+  }
 
   // TODO: maybe this should be a state machine?
   bool _editing = false;
@@ -281,6 +312,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
       subscription.cancel();
     }
     _watch?.dispose();
+    _pathSearch.dispose();
     _focusNode.dispose();
     _textController.dispose();
 
@@ -288,6 +320,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
   }
 
   _cancelEditing() {
+    _pathSearch.close();
     _editRevision++;
     hoverEventStream.add(null);
     if (pathsMatch(textFocusProvider.value, widget.path)) {
@@ -310,6 +343,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     if (!_pathEquals(oldWidget.path, widget.path)) {
       _editRevision++;
       _focusRevision++;
+      _pathSearch.close();
       _editing = false;
       _setDraft('');
       _watch?.setIds(widget.path);
@@ -331,7 +365,9 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
   }
 
   Future<void> _updateGoal({bool advance = false}) async {
-    if (!_editing || _pendingEdits.contains(_editRevision)) return;
+    if (!_editing ||
+        _pathSearch.active ||
+        _pendingEdits.contains(_editRevision)) return;
     final path = widget.path;
     final revision = _editRevision;
     final focusRevision = _focusRevision;
@@ -497,6 +533,10 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     // panes, nested occurrences), and operations act on goals.
     final isSelected = isGoalSelected(selectedGoals, widget.path);
     final isNarrow = MediaQuery.of(context).size.width < 600;
+    _pathSearch.configure(
+      builder: GoalWidgetsContext.maybeOf(context)?.displayedPathSearchBuilder,
+      rowPath: widget.path,
+    );
     final onExpanded = GoalActionsContext.of(context).onExpanded;
     final onFocused = GoalActionsContext.of(context).onFocused;
     final onSelected = GoalActionsContext.of(context).onSelected;
@@ -588,19 +628,23 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                               )
                             : _editing
                                 ? Flexible(
-                                    child: GoalNameField(
-                                      controller: _textController,
-                                      focusNode: _focusNode,
-                                      style: isSelected
-                                          ? mainTextStyle
-                                              .merge(focusedFontStyle)
-                                          : mainTextStyle,
-                                      shrinkWrap: true,
-                                      wrap: hasMouse,
-                                      onSubmit: () =>
-                                          _updateGoal(advance: true),
-                                      onCancel: _cancelEditing,
-                                      onTapOutside: _updateGoal,
+                                    child: _pathSearch.wrap(
+                                      GoalNameField(
+                                        tapRegionGroupId: this,
+                                        controller: _textController,
+                                        focusNode: _focusNode,
+                                        style: isSelected
+                                            ? mainTextStyle
+                                                .merge(focusedFontStyle)
+                                            : mainTextStyle,
+                                        shrinkWrap: true,
+                                        wrap: hasMouse,
+                                        onSubmit: () =>
+                                            _updateGoal(advance: true),
+                                        onCancel: _onEscape,
+                                        onTapOutside: _onTapOutsideField,
+                                      ),
+                                      tapRegionGroupId: this,
                                     ),
                                   )
                                 : (widget.renderedPath?.length ?? 1) > 1
@@ -611,6 +655,9 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                           contextPath: widget.path,
                                           maxWidth: null,
                                           editableCrumbs: true,
+                                          // `>` on the row's own goal sets
+                                          // the path shown (#505).
+                                          displayedPathRowPath: widget.path,
                                           onCrumbEditingChanged: (editing) =>
                                               setState(() =>
                                                   _crumbEditing = editing),
@@ -713,7 +760,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
         if (this._editing)
           CancelIntent: CallbackAction<CancelIntent>(
             onInvoke: (_) {
-              this._cancelEditing();
+              _onEscape();
             },
           ),
         if (this._dragging)
