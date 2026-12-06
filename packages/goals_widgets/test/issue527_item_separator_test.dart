@@ -156,8 +156,9 @@ void main() {
           .colorScheme
           .onSurface;
 
-  /// The separator shows exactly one resting hairline: 1px, Whisper, centered
-  /// in the 8px slot, inset 16 on the right and 16 + 16 * [depth] on the left.
+  /// The separator shows exactly one resting hairline: 1px, Whisper, its top
+  /// on the whole pixel 4 into the 8px slot, inset 16 on the right and
+  /// 16 + 16 * [depth] on the left.
   void expectResting(WidgetTester tester, Finder sep, int depth,
       {String? reason}) {
     final slot = tester.getRect(sep);
@@ -168,7 +169,10 @@ void main() {
             'one resting Whisper hairline');
     final line = lines.single;
     expect(line.height, 1.0, reason: 'hairline is 1px tall');
-    expect(line.center.dy, slot.center.dy, reason: 'hairline is centered');
+    // Centred, the line's top would sit at 3.5 and blur across two device
+    // rows at DPR 1. Anchored at a whole pixel it paints one crisp row.
+    expect(line.top - slot.top, unit,
+        reason: 'hairline top sits on the whole pixel 4 into the slot');
     expect(line.left - slot.left, step * (1 + depth),
         reason: '${reason ?? ''} left inset for sepDepth $depth');
     expect(slot.right - line.right, step, reason: 'right inset is 16');
