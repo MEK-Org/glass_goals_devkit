@@ -101,7 +101,8 @@ void main() {
 
   final drops = <DropCall>[];
 
-  Future<void> pumpTree(WidgetTester tester, {bool showAddGoal = true}) async {
+  Future<void> pumpTree(WidgetTester tester,
+      {bool showAddGoal = true, bool settle = true}) async {
     drops.clear();
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
@@ -132,7 +133,15 @@ void main() {
         ),
       ),
     ));
-    await tester.pumpAndSettle();
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      // A focused add-goal row blinks its caret, so the tree never settles;
+      // pump fixed frames instead.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
   }
 
   Finder separator(List<String> nextPath) =>
@@ -270,6 +279,68 @@ void main() {
       expectResting(tester, separator(const ['b']), 0);
       expectResting(tester, separator(const ['c']), 0);
       expectResting(tester, addGoalSeparator, 0);
+    });
+  });
+
+  // An open add-goal row's hairline follows the row's own indent, whether it
+  // is an inline sibling (Enter on a goal) or a parent's final child.
+  group('open add-goal rows', () {
+    Future<void> pumpWithAddRow(WidgetTester tester, List<String> focus,
+        {List<List<String>> expanded = const []}) async {
+      expandedGoalsProvider.add([for (final p in expanded) GoalPath(p)]);
+      textFocusProvider.add(GoalPath(focus));
+      await pumpTree(tester, settle: false);
+      expect(find.byKey(ValueKey(GoalPath(focus))), findsOneWidget,
+          reason: 'the add-goal row at $focus is in the tree');
+    }
+
+    Future<void> unmount(WidgetTester tester) async {
+      textFocusProvider.add(null);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    }
+
+    testWidgets('inline sibling after a top-level goal uses the outer inset',
+        (tester) async {
+      await seedTree();
+      // Rows: R1 0, [add] 0, R2 0, [Add goal] 0.
+      await pumpWithAddRow(tester, const ['childIndex:1']);
+      expectResting(tester, separator(const ['childIndex:1']), 0,
+          reason: 'R1 -> inline [add] sibling is top level');
+      expectResting(tester, separator(const ['r2']), 0,
+          reason: 'inline [add] -> R2 stays top level');
+      await unmount(tester);
+    });
+
+    testWidgets(
+        'inline sibling after an expanded depth-1 goal stays at depth 1',
+        (tester) async {
+      await seedTree();
+      // Rows: R1 0, C1 1, G1 2, G2 2, [add] 1, C2 1, R2 0, [Add goal] 0.
+      await pumpWithAddRow(tester, const ['r1', 'childIndex:1'], expanded: [
+        const ['r1'],
+        const ['r1', 'c1'],
+      ]);
+      expectResting(tester, separator(const ['r1', 'childIndex:1']), 1,
+          reason: 'G2 -> inline [add] sibling of C1 is at depth 1');
+      expectResting(tester, separator(const ['r1', 'c2']), 1,
+          reason: 'inline [add] -> C2 stays at depth 1');
+      await unmount(tester);
+    });
+
+    testWidgets('final child of an expanded top-level goal is at depth 1',
+        (tester) async {
+      await seedTree();
+      // Rows: R1 0, C1 1, G1 2, G2 2, C2 1, [add] 1, R2 0, [Add goal] 0.
+      await pumpWithAddRow(tester, const ['r1', 'childIndex:-1'], expanded: [
+        const ['r1'],
+        const ['r1', 'c1'],
+      ]);
+      expectResting(tester, separator(const ['r1', 'childIndex:-1']), 1,
+          reason: 'C2 -> final-child [add] is at depth 1');
+      expectResting(tester, separator(const ['r2']), 0,
+          reason: 'final-child [add] -> R2 returns to the outer inset');
+      await unmount(tester);
     });
   });
 

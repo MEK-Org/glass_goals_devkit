@@ -478,7 +478,10 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
             path: textFocus,
             hasRenderableChildren: false,
             renderedPath: null,
-            depth: path.length,
+            // The row's own indent, as AddSubgoalItemWidget pads it: one
+            // level under the departed goal for a final child, the departed
+            // goal's level for an inline sibling.
+            depth: textFocus.length - (1 + this.widget.path.length),
             childIndex: 0,
           ));
         }
