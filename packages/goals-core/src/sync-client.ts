@@ -89,6 +89,18 @@ export class SyncClient {
 
   private baseState = new Map<string, Goal>();
   private baseStateCursor: string | null = null;
+  /**
+   * Bumped whenever a pull installs ops into the base. A goal load that read
+   * its ops from the store before the bump reads them again.
+   */
+  private baseEpoch = 0;
+  /**
+   * Storage of ops a pull installed straight into the base. Until the store
+   * has indexed them, a goal read from it comes back without them, and
+   * installing that read would drop them: they are in neither the working
+   * ops nor the unsynced ops. Goal loads wait for these first (#70).
+   */
+  private readonly pendingBaseStores = new Set<Promise<void>>();
   private lastEmittedStateOpCount: number | null = null;
   private readonly loadedSinceEmit = new Set<string>();
   private readonly emittedBaseStateOpIds = new Set<string>();
@@ -252,7 +264,7 @@ export class SyncClient {
         this.baseState.has(goalId);
       if (!resident()) continue;
 
-      const goalOps = await this.localStore.loadOpsForGoal(goalId);
+      const goalOps = await this.loadOpsForGoalAtCurrentBase(goalId);
       if (!resident()) continue;
 
       const baseStateCursor = this.baseStateCursor;
@@ -1085,6 +1097,8 @@ export class SyncClient {
     );
     if (asBase) {
       this.baseState = state;
+      // A goal read from the store before this install lacks these ops.
+      this.baseEpoch++;
       for (const op of newSyncedOps) {
         if (!this.emittedWorkingStateOpIds.has(op.id)) {
           this.emittedBaseStateOpIds.add(op.id);
@@ -1132,8 +1146,35 @@ export class SyncClient {
     }
 
     this.acknowledgeReceivedOps(newSyncedOps);
-    this.localStore.storeSyncedOps(newSyncedOps).catch(this.onError);
+    const stored = this.localStore.storeSyncedOps(newSyncedOps);
+    stored.catch(this.onError);
+    if (asBase) {
+      const indexed: Promise<void> = stored
+        .then(
+          () => {},
+          () => {},
+        )
+        .finally(() => this.pendingBaseStores.delete(indexed));
+      this.pendingBaseStores.add(indexed);
+    }
     this.maybeEvict();
+  }
+
+  /**
+   * Reads a goal's ops from the store, again if a pull installed ops into
+   * the base while the read was pending. Waits first for the store to index
+   * any ops a pull installed into the base. The caller must use the result
+   * without yielding.
+   */
+  private async loadOpsForGoalAtCurrentBase(goalId: string): Promise<AnyOp[]> {
+    for (;;) {
+      while (this.pendingBaseStores.size > 0) {
+        await Promise.all([...this.pendingBaseStores]);
+      }
+      const epoch = this.baseEpoch;
+      const ops = await this.localStore.loadOpsForGoal(goalId);
+      if (epoch === this.baseEpoch) return ops;
+    }
   }
 
   private removeGoalName(goalId: string): void {
@@ -1177,7 +1218,7 @@ export class SyncClient {
     goalId: string,
     unprotect: () => void,
   ): Promise<Goal | null> {
-    const opsToApply = await this.localStore.loadOpsForGoal(goalId);
+    const opsToApply = await this.loadOpsForGoalAtCurrentBase(goalId);
     const baseStateCursor = this.baseStateCursor;
     if (opsToApply.length === 0) {
       this.goalLoadState.set(goalId, GoalLoadState.fullyLoaded);
