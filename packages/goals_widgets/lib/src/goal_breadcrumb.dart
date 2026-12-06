@@ -161,10 +161,12 @@ class Breadcrumb extends StatefulWidget {
   /// What a Ctrl/Cmd-click on an [editable] crumb does instead of editing.
   final VoidCallback? onModifierTap;
 
-  /// The path of the row whose own goal this [editable] crumb names (the
-  /// last crumb of a goal row drawn as a path). `>` typed at the start of
-  /// the name then searches for the path to show the goal under, as on a
-  /// plain row (glass_goals#505). Null on every other crumb.
+  /// The path of the row this [editable] crumb starts or ends, when the row
+  /// is drawn as a path: its first crumb and the last one, which names the
+  /// row's own goal. `>` typed at the start of the crumb's name then
+  /// searches for the path to show the row's goal under, as on a plain row
+  /// (glass_goals#505); the crumb's own name is left as it was. Null on the
+  /// crumbs in between.
   final GoalPath? displayedPathRowPath;
 
   const Breadcrumb({
@@ -227,9 +229,9 @@ class _BreadcrumbState extends State<Breadcrumb> {
             !_samePath(
                 oldWidget.displayedPathRowPath, widget.displayedPathRowPath))) {
       // The row the `>` search was for is gone, as when sync moves the row
-      // or the crumb stops being its last. Leave `>` mode after this frame
-      // (it notifies the row, which may rebuild) so no stale list or `>…`
-      // draft is left behind.
+      // or the crumb stops being its first or last. Leave `>` mode after
+      // this frame (it notifies the row, which may rebuild) so no stale list
+      // or `>…` draft is left behind.
       final revision = _editRevision;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || revision != _editRevision || !_pathSearch.active) {
@@ -327,7 +329,7 @@ class _BreadcrumbState extends State<Breadcrumb> {
     widget.onEditingChanged?.call(text);
   }
 
-  /// `>` mode of the row's own goal (glass_goals#505).
+  /// `>` mode for the row's goal (glass_goals#505).
   late final DisplayedPathSearch _pathSearch = DisplayedPathSearch(
     fieldFocusNode: _focusNode,
     setDraft: _setDraft,
@@ -577,8 +579,9 @@ class PathBreadcrumb extends StatefulWidget {
   /// What a Ctrl/Cmd-click on an [editableCrumbs] crumb does.
   final VoidCallback? onCrumbModifierTap;
 
-  /// The row whose own goal the last crumb names, so `>` there sets the path
-  /// the row shows (glass_goals#505); see [Breadcrumb.displayedPathRowPath].
+  /// The row this path draws, so `>` at the start of its first or last crumb
+  /// sets the path the row shows (glass_goals#505); see
+  /// [Breadcrumb.displayedPathRowPath].
   final GoalPath? displayedPathRowPath;
 
   const PathBreadcrumb({
@@ -758,10 +761,10 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
                     ? (draft) => _onCrumbEditingChanged(index, draft)
                     : null,
                 onModifierTap: widget.onCrumbModifierTap,
-                displayedPathRowPath:
-                    widget.editableCrumbs && index == pathLength - 1
-                        ? widget.displayedPathRowPath
-                        : null,
+                displayedPathRowPath: widget.editableCrumbs &&
+                        (index == 0 || index == pathLength - 1)
+                    ? widget.displayedPathRowPath
+                    : null,
               ));
             }
 
