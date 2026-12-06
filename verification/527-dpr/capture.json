@@ -1,0 +1,170 @@
+[
+{
+"op": "semon"
+},
+{
+"op": "clicklabelin",
+"label": "TRY AS GUEST",
+"ymax": 100,
+"after": 12000
+},
+{
+"op": "move",
+"x": 900,
+"y": 700
+},
+{
+"op": "click",
+"x": 286,
+"y": 160,
+"after": 800
+},
+{
+"op": "type",
+"text": "Xray"
+},
+{
+"op": "key",
+"key": "Enter",
+"after": 2500
+},
+{
+"op": "type",
+"text": "Parent"
+},
+{
+"op": "key",
+"key": "Enter",
+"after": 2500
+},
+{
+"op": "type",
+"text": "Child one"
+},
+{
+"op": "key",
+"key": "Enter",
+"after": 2500
+},
+{
+"op": "type",
+"text": "Child two"
+},
+{
+"op": "key",
+"key": "Enter",
+"after": 2500
+},
+{
+"op": "type",
+"text": "Quebec"
+},
+{
+"op": "key",
+"key": "Enter",
+"after": 2500
+},
+{
+"op": "key",
+"key": "Escape",
+"after": 800
+},
+{
+"op": "move",
+"x": 900,
+"y": 700
+},
+{
+"op": "wait",
+"ms": 800
+},
+{
+"op": "move",
+"x": 900,
+"y": 700
+},
+{
+"op": "wait",
+"ms": 500
+},
+{
+"op": "drag",
+"x1": 236,
+"y1": 240,
+"x2": 600,
+"y2": 200,
+"hold": 300,
+"hover": 900,
+"shot": "e3-a-drag-c1-onto-parent"
+},
+{
+"op": "move",
+"x": 900,
+"y": 700
+},
+{
+"op": "move",
+"x": 900,
+"y": 700
+},
+{
+"op": "wait",
+"ms": 1200
+},
+{
+"op": "drag",
+"x1": 228,
+"y1": 240,
+"x2": 600,
+"y2": 200,
+"hold": 300,
+"hover": 900
+},
+{
+"op": "move",
+"x": 900,
+"y": 700
+},
+{
+"op": "wait",
+"ms": 1200
+},
+{
+"op": "click",
+"x": 360,
+"y": 200,
+"after": 1500
+},
+{
+"op": "move",
+"x": 900,
+"y": 700
+},
+{
+"op": "wait",
+"ms": 800
+},
+{
+"op": "click",
+"x": 800,
+"y": 600,
+"after": 800
+},
+{
+"op": "move",
+"x": 900,
+"y": 800
+},
+{
+"op": "wait",
+"ms": 1200
+},
+{
+"op": "shot",
+"name": "tree"
+},
+{
+"op": "sem",
+"name": "sem-tree"
+}
+]
