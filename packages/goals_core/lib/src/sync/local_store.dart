@@ -106,6 +106,17 @@ class CachingLocalStore implements LocalStore {
 
   final _opCache = <String, Op>{};
 
+  /// Ops written to syncedOps whose goal-index entries a batch failed to
+  /// write. Each later batch retries them, and the cursor stays put until they
+  /// are indexed, so a restart pulls them again instead of starting past them
+  /// (#496).
+  final _unindexedOps = <String, Op>{};
+
+  /// Ops from batches whose string or op write failed. Each later batch writes
+  /// them again with its own, and the cursor stays put until they are stored
+  /// and indexed (#496).
+  final _unstoredOps = <String, Op>{};
+
   final _opStorageQueue = Queue();
 
   final _opReadQueue = Queue();
@@ -599,8 +610,11 @@ class CachingLocalStore implements LocalStore {
   }
 
   Future<void> _doOpStorage(Iterable<Op> ops) async {
-    final sortedOps = ops.toList()
+    final sortedOps = {
+      for (final op in [..._unstoredOps.values, ...ops]) op.id: op,
+    }.values.toList()
       ..sort((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp));
+    _unstoredOps.clear();
     final stringsToWrite = <String, String>{};
     final addedOpIds = <String, Set<String>>{};
     final opsToWrite = <Op>[];
@@ -639,121 +653,160 @@ class CachingLocalStore implements LocalStore {
       }
     }
 
-    await repo.storeStrings(stringsToWrite);
-    await repo.storeSyncedOps(opsToWrite);
+    try {
+      await repo.storeStrings(stringsToWrite);
+      await repo.storeSyncedOps(opsToWrite);
+    } catch (_) {
+      // Keep the whole batch for the next one and hold the cursor, so a later
+      // batch cannot move it past ops that were never stored (#496).
+      for (final op in sortedOps) {
+        _unstoredOps[op.id] = op;
+      }
+      rethrow;
+    }
 
-    // Index the ops for their goals
-    for (final op in sortedOps) {
+    // Index the ops for their goals, with any an earlier batch could not
+    // index. One op failing to index must not cost the others theirs (#496).
+    final opsToIndex = [..._unindexedOps.values, ...sortedOps]
+      ..sort((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp));
+    _unindexedOps.clear();
+    for (final op in opsToIndex) {
+      maxHlc = maxHlc == null || op.hlcTimestamp.comesAfter(maxHlc)
+          ? op.hlcTimestamp
+          : maxHlc;
       final opLogger = Logger(op.id);
       opLogger.fine("indexing op for goal");
-      switch (op) {
-        case DeltaOp op:
-          if (op.delta.logEntry is SetParentLogEntry) {
-            final goalsWithSetParents =
-                repo.getIndexGoalIds('goalsWithSetParents');
-            if (!goalsWithSetParents.contains(op.delta.id)) {
-              goalsWithSetParents.add(op.delta.id);
-              await repo.setIndexGoalIds(
-                  'goalsWithSetParents', goalsWithSetParents);
+      try {
+        switch (op) {
+          case DeltaOp op:
+            if (op.delta.logEntry is SetParentLogEntry) {
+              final goalsWithSetParents =
+                  repo.getIndexGoalIds('goalsWithSetParents');
+              if (!goalsWithSetParents.contains(op.delta.id)) {
+                goalsWithSetParents.add(op.delta.id);
+                await repo.setIndexGoalIds(
+                    'goalsWithSetParents', goalsWithSetParents);
+              }
             }
-          }
 
-          final affectedGoalIds = op.delta.logEntry is SetParentLogEntry
-              ? await _indexGoalIdsForSetParent(op)
-              : getAffectedGoalIdsFromDeltaOp(op);
-          for (final goalId in affectedGoalIds) {
-            opLogger.fine("goalId: $goalId");
-            final newEntry = await _computeNewGoalIndexEntry(goalId, op);
+            final affectedGoalIds = op.delta.logEntry is SetParentLogEntry
+                ? await _indexGoalIdsForSetParent(op)
+                : getAffectedGoalIdsFromDeltaOp(op);
+            for (final goalId in affectedGoalIds) {
+              opLogger.fine("goalId: $goalId");
+              final newEntry = await _computeNewGoalIndexEntry(goalId, op);
 
-            if (newEntry != null) {
-              _goalOpsIndexCache[goalId] = newEntry;
-              (addedOpIds[goalId] ??= <String>{}).add(op.id);
+              if (newEntry != null) {
+                _goalOpsIndexCache[goalId] = newEntry;
+                (addedOpIds[goalId] ??= <String>{}).add(op.id);
+              }
             }
-          }
 
-          final logEntry = op.delta.logEntry;
-          final introducedParentId = switch (logEntry) {
-            AddParentLogEntry(parentId: final parentId) => parentId,
-            SetParentLogEntry(parentId: final parentId) => parentId,
-            _ => null,
-          };
-          if (introducedParentId != null &&
-              repo
-                  .getIndexGoalIds('goalsWithSetParents')
-                  .contains(op.delta.id)) {
-            await _indexLaterSetParentsForParent(
-              parentId: introducedParentId,
-              childId: op.delta.id,
-              afterHlc: op.hlcTimestamp,
-              addedOpIds: addedOpIds,
-            );
-          }
-        case EnableOp(opId: final opId) || DisableOp(opId: final opId):
-          final affectedOp = await _getOp(opId);
-          if (affectedOp == null) {
-            print(
-                "Warning: Enable/Disable Op $opId not found in cache, skipping indexing");
-          }
-          if (affectedOp is! DeltaOp) {
-            print(
-                "Warning: Expected Enable/Disable Op to be a DeltaOp, but got: $affectedOp");
-            throw Exception(
-                "Expected Enable/Disable Op to be a DeltaOp, but got: $affectedOp");
-          }
-          final affectedGoalIds = affectedOp.delta.logEntry is SetParentLogEntry
-              ? await _indexGoalIdsForSetParent(affectedOp)
-              : getAffectedGoalIdsFromDeltaOp(affectedOp);
-          for (final goalId in affectedGoalIds) {
-            opLogger.fine("goalId: $goalId");
-            final newEntry = await _computeNewGoalIndexEntry(goalId, op);
-
-            if (newEntry != null) {
-              _goalOpsIndexCache[goalId] = newEntry;
-              (addedOpIds[goalId] ??= <String>{}).add(op.id);
+            final logEntry = op.delta.logEntry;
+            final introducedParentId = switch (logEntry) {
+              AddParentLogEntry(parentId: final parentId) => parentId,
+              SetParentLogEntry(parentId: final parentId) => parentId,
+              _ => null,
+            };
+            if (introducedParentId != null &&
+                repo
+                    .getIndexGoalIds('goalsWithSetParents')
+                    .contains(op.delta.id)) {
+              await _indexLaterSetParentsForParent(
+                parentId: introducedParentId,
+                childId: op.delta.id,
+                afterHlc: op.hlcTimestamp,
+                addedOpIds: addedOpIds,
+              );
             }
-          }
-          opLogger.fine("op is Enable/Disable Op, indexing");
+          case EnableOp(opId: final opId) || DisableOp(opId: final opId):
+            final affectedOp = await _getOp(opId);
+            if (affectedOp == null) {
+              print(
+                  "Warning: Enable/Disable Op $opId not found in cache, skipping indexing");
+              break;
+            }
+            if (affectedOp is! DeltaOp) {
+              print(
+                  "Warning: Expected Enable/Disable Op to be a DeltaOp, but got: $affectedOp");
+              // No goal's index needs it, and retrying would hold the cursor
+              // for good (#496).
+              break;
+            }
+            final affectedGoalIds = affectedOp.delta.logEntry is SetParentLogEntry
+                ? await _indexGoalIdsForSetParent(affectedOp)
+                : getAffectedGoalIdsFromDeltaOp(affectedOp);
+            for (final goalId in affectedGoalIds) {
+              opLogger.fine("goalId: $goalId");
+              final newEntry = await _computeNewGoalIndexEntry(goalId, op);
 
-          break;
+              if (newEntry != null) {
+                _goalOpsIndexCache[goalId] = newEntry;
+                (addedOpIds[goalId] ??= <String>{}).add(op.id);
+              }
+            }
+            opLogger.fine("op is Enable/Disable Op, indexing");
+
+            break;
+        }
+      } catch (e) {
+        print("Warning: could not index op ${op.id}, will retry: $e");
+        _unindexedOps[op.id] = op;
       }
     }
 
     if (addedOpIds.isNotEmpty) {
-      // Merge into the durable entries under the index-write lock: the
-      // computed entries were read before any awaited repository call, and a
-      // concurrent loadOpsForGoal prune may have repaired the stored entry
-      // since. Re-reading the durable entry and adding only this batch's op
-      // ids keeps the repair intact instead of overwriting it with a stale
-      // snapshot (#375).
-      await _synchronizedGoalIndexWrite(() async {
-        final entriesToWrite = <String, Map<String, dynamic>>{};
-        for (final addedEntry in addedOpIds.entries) {
-          final goalId = addedEntry.key;
-          final durableEntry = await repo.loadGoalIndexEntry(goalId);
-          final durableOpIds =
-              (durableEntry?["opIds"] as List<dynamic>?)?.cast<String>() ?? [];
-          final mergedOpIds = [...durableOpIds];
-          for (final opId in addedEntry.value) {
-            if (!mergedOpIds.contains(opId)) {
-              mergedOpIds.add(opId);
+      try {
+        // Merge into the durable entries under the index-write lock: the
+        // computed entries were read before any awaited repository call, and a
+        // concurrent loadOpsForGoal prune may have repaired the stored entry
+        // since. Re-reading the durable entry and adding only this batch's op
+        // ids keeps the repair intact instead of overwriting it with a stale
+        // snapshot (#375).
+        await _synchronizedGoalIndexWrite(() async {
+          final entriesToWrite = <String, Map<String, dynamic>>{};
+          for (final addedEntry in addedOpIds.entries) {
+            final goalId = addedEntry.key;
+            final durableEntry = await repo.loadGoalIndexEntry(goalId);
+            final durableOpIds =
+                (durableEntry?["opIds"] as List<dynamic>?)?.cast<String>() ?? [];
+            final mergedOpIds = [...durableOpIds];
+            for (final opId in addedEntry.value) {
+              if (!mergedOpIds.contains(opId)) {
+                mergedOpIds.add(opId);
+              }
+            }
+            final mergedEntry = {...?durableEntry, "opIds": mergedOpIds};
+            _goalOpsIndexCache[goalId] = mergedEntry;
+            if (mergedOpIds.length != durableOpIds.length) {
+              entriesToWrite[goalId] = mergedEntry;
             }
           }
-          final mergedEntry = {...?durableEntry, "opIds": mergedOpIds};
-          _goalOpsIndexCache[goalId] = mergedEntry;
-          if (mergedOpIds.length != durableOpIds.length) {
-            entriesToWrite[goalId] = mergedEntry;
+          if (entriesToWrite.isNotEmpty) {
+            await repo.storeGoalIndexEntries(entriesToWrite);
           }
+        });
+      } catch (_) {
+        // Nothing this batch indexed is durable: forget the cached entries
+        // and retry every op with the next batch, holding the cursor.
+        for (final goalId in addedOpIds.keys) {
+          _goalOpsIndexCache.remove(goalId);
         }
-        if (entriesToWrite.isNotEmpty) {
-          await repo.storeGoalIndexEntries(entriesToWrite);
+        for (final op in opsToIndex) {
+          _unindexedOps[op.id] = op;
         }
-      });
+        rethrow;
+      }
     }
 
     // Only now that the ops are stored and indexed does the cursor cover
     // them; a stop before this point pulls them again on restart (#42).
     // Keep the cursor monotonic so a late older-HLC batch never rewinds it.
-    if (maxHlc != null &&
+    // While any op is unstored or unindexed, the cursor must not pass it
+    // (#496).
+    if (_unindexedOps.isEmpty &&
+        _unstoredOps.isEmpty &&
+        maxHlc != null &&
         (repo.cursor == null || maxHlc.comesAfter(repo.cursor!))) {
       repo.cursor = maxHlc;
     }
@@ -766,6 +819,9 @@ class CachingLocalStore implements LocalStore {
     }
     await repo.clear();
     clearCaches();
+    // Ops held for retry belong to the store just cleared.
+    _unindexedOps.clear();
+    _unstoredOps.clear();
   }
 
   @override
