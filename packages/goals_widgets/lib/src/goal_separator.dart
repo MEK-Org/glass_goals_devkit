@@ -24,6 +24,14 @@ class GoalSeparator extends StatefulWidget {
   final List<String> prevGoalPath;
   final List<String> nextGoalPath;
   final bool isFirst;
+
+  /// Whether this separator follows the last row, with nothing below it.
+  final bool isLast;
+
+  /// The tree depth the resting hairline indents to. The hairline is inset
+  /// `uiUnit(4) * (1 + separatorDepth)` on the left and `uiUnit(4)` on the
+  /// right.
+  final int separatorDepth;
   final Function(GoalDragDetails, bool)? onDropGoal;
   final List<String> path;
   final bool pendingShiftSelect;
@@ -37,6 +45,8 @@ class GoalSeparator extends StatefulWidget {
     required this.nextGoalPath,
     this.onDropGoal,
     required this.isFirst,
+    this.isLast = false,
+    this.separatorDepth = 0,
     this.path = const [],
     this.pendingShiftSelect = false,
     this.shiftSelectStartPath,
@@ -186,12 +196,35 @@ class _GoalSeparatorState extends State<GoalSeparator> {
     double uiUnit([double numUnits = 1]) => (goalsTheme?.uiUnit ?? 4.0) * numUnits;
     final darkElementColor = goalsTheme?.primaryColor ?? theme.colorScheme.onSurface;
     final emphasizedLightBackground = theme.hoverColor;
+    final itemSeparatorColor = goalsTheme?.itemSeparatorColor ??
+        GoalsTheme.defaultItemSeparatorColor;
+
+    final isActive = (this.widget.shiftSelectStartPath == null &&
+            (this._adjacentHover || this._dragHovered)) ||
+        pathsMatch(this.widget.shiftSelectStartPath, this.widget.nextGoalPath) ||
+        pathsMatch(this.widget.shiftSelectEndPath, this.widget.prevGoalPath);
+    // The resting hairline sits between rows only, and gives way to the
+    // active indicator.
+    final showRestingLine =
+        !isActive && !this.widget.isFirst && !this.widget.isLast;
 
     // Only the indicator line indents to the drop's depth. The drop regions
     // stay full width so the indent never moves them out from under the
     // pointer.
     return Stack(
         children: [
+          if (showRestingLine)
+            Positioned.fill(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: uiUnit(4) * (1 + this.widget.separatorDepth),
+                  right: uiUnit(4),
+                ),
+                child: Center(
+                  child: Container(color: itemSeparatorColor, height: 1),
+                ),
+              ),
+            ),
           Padding(
             padding: EdgeInsets.only(
                 left: this._dragHovered
@@ -208,14 +241,7 @@ class _GoalSeparatorState extends State<GoalSeparator> {
               height: uiUnit(2),
               child: Center(
                 child: Container(
-                  color: (this.widget.shiftSelectStartPath == null &&
-                              (this._adjacentHover || this._dragHovered)) ||
-                          (pathsMatch(this.widget.shiftSelectStartPath,
-                                  this.widget.nextGoalPath) ||
-                              pathsMatch(this.widget.shiftSelectEndPath,
-                                  this.widget.prevGoalPath))
-                      ? darkElementColor
-                      : Colors.transparent,
+                  color: isActive ? darkElementColor : Colors.transparent,
                   height: 2,
                 ),
               ),
