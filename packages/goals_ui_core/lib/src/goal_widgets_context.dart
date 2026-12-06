@@ -206,6 +206,44 @@ class AddGoalSearchRequest {
 typedef AddGoalSearchBuilder = Widget Function(
     BuildContext context, AddGoalSearchRequest request);
 
+/// What a goal row hands the app when `>` at the start of its name opens a
+/// search for the ancestors to show the goal under (glass_goals#505).
+class DisplayedPathSearchRequest {
+  const DisplayedPathSearchRequest({
+    required this.rowPath,
+    required this.query,
+    required this.fieldFocusNode,
+    required this.popupFocusNode,
+    required this.onPicked,
+    required this.onClose,
+  });
+
+  /// The row's path. The pick sets the displayed path of its goal under the
+  /// goal it is listed under, [GoalPath.parentId], which is never null here.
+  final GoalPath rowPath;
+
+  /// What is typed after the `>`.
+  final BehaviorSubject<String> query;
+
+  /// The row's text field keeps taking typing; the list takes the arrow
+  /// keys, Enter and Escape through [popupFocusNode], parented to it.
+  final FocusNode fieldFocusNode;
+  final FocusNode popupFocusNode;
+
+  /// The app has written the picked path; the row stops editing and leaves
+  /// the goal's name as it was.
+  final VoidCallback onPicked;
+
+  /// Leave `>` mode: the row puts the goal's name back and keeps editing.
+  final VoidCallback onClose;
+}
+
+/// Builds the list a goal row shows under its name while it is in `>` mode.
+/// The app supplies one through [GoalWidgetsContext.displayedPathSearchBuilder];
+/// without one `>` is an ordinary character.
+typedef DisplayedPathSearchBuilder = Widget Function(
+    BuildContext context, DisplayedPathSearchRequest request);
+
 /// App-wide dependency context for the goals widget package.
 ///
 /// Bundles the services that goal-rendering widgets (Breadcrumb, GoalItem,
@@ -235,6 +273,11 @@ class GoalWidgetsContext extends InheritedWidget {
   /// leaves `#` an ordinary character.
   final AddGoalSearchBuilder? addGoalSearchBuilder;
 
+  /// Builds the ancestor list a goal row opens on `>` at the start of its
+  /// name, on a row listed under a parent; null leaves `>` an ordinary
+  /// character.
+  final DisplayedPathSearchBuilder? displayedPathSearchBuilder;
+
   const GoalWidgetsContext({
     super.key,
     required this.syncClient,
@@ -245,6 +288,7 @@ class GoalWidgetsContext extends InheritedWidget {
     this.breadcrumbHoverBuilder,
     this.goalNameHoverBuilder,
     this.addGoalSearchBuilder,
+    this.displayedPathSearchBuilder,
     required Widget child,
   }) : super(child: child);
 
@@ -269,6 +313,7 @@ class GoalWidgetsContext extends InheritedWidget {
         pendingGoalRegistry != oldWidget.pendingGoalRegistry ||
         breadcrumbHoverBuilder != oldWidget.breadcrumbHoverBuilder ||
         goalNameHoverBuilder != oldWidget.goalNameHoverBuilder ||
-        addGoalSearchBuilder != oldWidget.addGoalSearchBuilder;
+        addGoalSearchBuilder != oldWidget.addGoalSearchBuilder ||
+        displayedPathSearchBuilder != oldWidget.displayedPathSearchBuilder;
   }
 }
