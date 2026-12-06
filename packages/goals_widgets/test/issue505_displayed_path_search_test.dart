@@ -268,6 +268,7 @@ void main() {
     expect(leafName(), 'Focused Goal');
     expect(client.renames, isEmpty, reason: 'no `>…` rename is ever saved');
     expect(textFocusProvider.value, isNull);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('> typed into a cleared name also opens the search',
@@ -279,6 +280,7 @@ void main() {
     expect(find.text('chains for ""'), findsOneWidget);
     expect(tester.nameText(field()), '>');
     expect(client.renames, isEmpty);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets(
@@ -308,6 +310,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(leafName(), 'Focused Goal 2');
     expect(client.renames, ['leaf=Focused Goal 2']);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets(
@@ -331,6 +334,7 @@ void main() {
     expect(field(), findsNothing);
     expect(leafName(), 'Focused Goal');
     expect(client.renames, isEmpty);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets(
@@ -351,6 +355,7 @@ void main() {
     expect(field(), findsNothing);
     expect(inRow(find.text('Focused Goal')), findsOneWidget);
     expect(client.renames, isEmpty);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('on a path row\'s last crumb, Escape puts the name back',
@@ -367,6 +372,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(leafName(), 'Focused Goal');
     expect(client.renames, isEmpty);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets(
@@ -409,5 +415,6 @@ void main() {
     expect(list(), findsNothing);
     expect(tester.nameText(field()), '>Focused Goal');
     expect(request, isNull);
+    debugDefaultTargetPlatformOverride = null;
   });
 }
