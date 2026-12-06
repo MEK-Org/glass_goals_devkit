@@ -37,19 +37,19 @@ dependencies:
   super_editor:
     git:
       url: https://github.com/MEK-Org/super_editor
-      ref: glass-goals-bump
+      ref: 43d2bf5a86e7bbb6849cc9139db53b50c71e4af2
       path: super_editor
 
 dependency_overrides:
   super_text_layout:
     git:
       url: https://github.com/MEK-Org/super_editor
-      ref: glass-goals-bump
+      ref: 43d2bf5a86e7bbb6849cc9139db53b50c71e4af2
       path: super_text_layout
   attributed_text:
     git:
       url: https://github.com/MEK-Org/super_editor
-      ref: glass-goals-bump
+      ref: 43d2bf5a86e7bbb6849cc9139db53b50c71e4af2
       path: attributed_text
   flutter_dropzone_platform_interface:
     git:
