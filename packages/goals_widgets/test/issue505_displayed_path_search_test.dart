@@ -144,8 +144,9 @@ void main() {
     GoalPath? rendered,
     bool withSearch = true,
     Widget? below,
+    double rowWidth = 700,
   }) async {
-    tester.view.physicalSize = const Size(900, 500);
+    tester.view.physicalSize = Size(rowWidth + 200, 500);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -164,7 +165,7 @@ void main() {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     SizedBox(
-                      width: 700,
+                      width: rowWidth,
                       child: GoalItemWidget(
                         key: const ValueKey('row'),
                         path: path,
@@ -445,8 +446,11 @@ void main() {
       '> stays an ordinary character on an intermediate crumb, on a '
       'top-level row, later in a name, and without a builder',
       (tester) async {
-    // A crumb between the first and the last of a path row.
-    await pumpRow(tester, rendered: renderedPath);
+    // A crumb between the first and the last of a path row, on a row wide
+    // enough to draw it rather than `…`.
+    await pumpRow(tester, rendered: renderedPath, rowWidth: 1400);
+    expect(inRow(find.text('…')), findsNothing,
+        reason: 'precondition: every crumb is drawn');
     await editName(tester, 'Middle Goal');
     await typeAtStart(tester, '>');
     expect(list(), findsNothing);
