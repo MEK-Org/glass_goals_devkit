@@ -532,6 +532,9 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
   String? _editingDraft;
 
   void _onCrumbEditingChanged(int index, String? draft) {
+    // A crumb whose save finished after another crumb started editing must
+    // not end the other crumb's edit.
+    if (draft == null && _editingIndex != index) return;
     final wasEditing = _editingIndex != null;
     setState(() {
       _editingIndex = draft == null ? null : index;

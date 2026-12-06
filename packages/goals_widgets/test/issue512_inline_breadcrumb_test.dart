@@ -67,8 +67,26 @@ class _Desktop extends TestVariant<(TargetPlatform, bool)> {
 
 final _desktop = _Desktop();
 
+/// A client whose saves can be made slow, as a save to a real store can
+/// outlast a click.
+class _SlowSaveClient extends SyncClient {
+  _SlowSaveClient()
+      : super(
+          localStore: MemoryLocalStore(),
+          persistenceService: MemoryPersistenceService(),
+        );
+
+  Duration saveDelay = Duration.zero;
+
+  @override
+  Future<void> modifyGoal(GoalDelta delta) async {
+    if (saveDelay > Duration.zero) await Future<void>.delayed(saveDelay);
+    return super.modifyGoal(delta);
+  }
+}
+
 void main() {
-  late SyncClient client;
+  late _SlowSaveClient client;
   late List<GoalPath> selectCalls;
   late List<GoalPath> focusCalls;
   late List<GoalPath> hoverRequests;
@@ -92,10 +110,7 @@ void main() {
     focusCalls = [];
     hoverRequests = [];
 
-    client = SyncClient(
-      localStore: MemoryLocalStore(),
-      persistenceService: MemoryPersistenceService(),
-    );
+    client = _SlowSaveClient();
     await client.init();
     for (final (id, text) in [
       ('container', 'Container'),
@@ -313,6 +328,41 @@ void main() {
     expect(field(), findsNothing);
     expect(focusCalls, isEmpty);
     expect(selectCalls, isEmpty);
+  }, variant: _desktop);
+
+  testWidgets(
+      'clicking into another crumb while the first one is still saving keeps '
+      'the row in editing: a click on the row saves and does not open it',
+      (tester) async {
+    await pumpRow(tester);
+    client.saveDelay = const Duration(milliseconds: 400);
+
+    await heldClick(tester, tester.getCenter(crumbText('Root Goal')));
+    await tester.enterName(field(), 'Root Goal Changed');
+
+    // The press saves the first crumb (slowly); the release edits the second.
+    await heldClick(tester, tester.getCenter(crumbText('Focused Goal')));
+    // The first crumb's save finishes while the second is being edited.
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+
+    expect(client.stateSubject.value['root']!.text, 'Root Goal Changed');
+    expect(field(), findsOneWidget);
+    expect(tester.nameText(field()), 'Focused Goal');
+    expect(tester.nameFocusNode(field()).hasFocus, isTrue);
+
+    // The row's empty space to the right of the path.
+    final row = tester.getRect(find.byKey(const ValueKey('row')));
+    await heldClick(tester, Offset(row.right - 40, row.center.dy));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+
+    expect(field(), findsNothing,
+        reason: 'the click on the row ends the second crumb\'s edit');
+    expect(focusCalls, isEmpty,
+        reason: 'the row must not open while a crumb is edited');
+    expect(selectCalls, isEmpty);
+    expect(textFocusProvider.value, isNull);
   }, variant: _desktop);
 
   testWidgets('Ctrl/Cmd-click on a crumb selects the row instead of editing',
