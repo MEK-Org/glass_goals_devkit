@@ -24,7 +24,7 @@ import 'package:goals_ui_core/core.dart'
         textFocusProvider,
         worldContextProvider;
 import 'package:goals_widgets/goals_widgets.dart'
-    show Breadcrumb, CurrentStatusChip, GoalItemWidget, PathBreadcrumb;
+    show CurrentStatusChip, GoalItemWidget, PathBreadcrumb;
 import 'package:goals_widgets/src/goal_row_layout.dart'
     show GoalRowLayout, RenderGoalRowLayout;
 
@@ -188,6 +188,22 @@ void main() {
         matching: find.byType(IconButton),
       );
 
+  /// The right edge of what [of] draws: its laid-out text (icons included),
+  /// leaving out the breadcrumb's trailing padding and any crumb the row
+  /// collapsed to no width.
+  double inkRight(Finder of) {
+    var right = double.negativeInfinity;
+    for (final element in find
+        .descendant(of: of, matching: find.byType(RichText))
+        .evaluate()) {
+      final box = element.renderObject! as RenderBox;
+      if (!box.hasSize || box.size.width <= 0.5) continue;
+      final rect = box.localToGlobal(Offset.zero) & box.size;
+      if (rect.right > right) right = rect.right;
+    }
+    return right;
+  }
+
   /// Master's order (glass_goals#487 review 6142015212): the name, its
   /// status chip, then the arrow right after the chip. When the row has no
   /// room for the chip beside the name it hides the chip, and the arrow sits
@@ -213,7 +229,8 @@ void main() {
           reason: 'The status chip follows the name.');
     }
     if (beforeArrow) {
-      expect(last.right, lessThanOrEqualTo(barRect.left + 0.01),
+      expect(statusShown ? last.right : inkRight(lead),
+          lessThanOrEqualTo(barRect.left + 0.01),
           reason: 'The name and chip end before the actions, which sit '
               'before the arrow.');
       return;
@@ -335,7 +352,6 @@ void main() {
       (tester) async {
     setViewport(tester, const Size(1000, 300));
     const path = GoalPath(['leaf']);
-    var ellipsisKept = 0;
     for (final paneWidth in const [360.0, 420.0, 480.0]) {
       expandCalls.clear();
       actionTaps.clear();
@@ -353,28 +369,65 @@ void main() {
       final gesture =
           await toggleFromHoveredArrow(tester, path, expectActions: true);
       // The path contracts from its start to make room for the actions, so
-      // its start and the leading `…` stay put. When the actions sit before
-      // a resting arrow that leaves too little room for `… >`, the existing
-      // fallback shows the row's own crumb alone.
+      // its start and the leading `…` stay put, in every pane (#80 review
+      // 6226994344).
       expect(tester.getRect(find.byType(PathBreadcrumb)).left, breadcrumbLeft,
           reason: 'Hover keeps the path start in place at ${paneWidth}px.');
-      if (find.text('…').evaluate().isNotEmpty) {
-        ellipsisKept++;
-        expect(tester.getTopLeft(find.text('…')), ellipsis,
-            reason: 'Hover keeps … in place at ${paneWidth}px.');
-      } else {
-        expect(find.byType(Breadcrumb), findsOneWidget,
-            reason: '… goes only for the crumb-alone fallback at '
-                '${paneWidth}px.');
-      }
+      expect(find.text('…'), findsOneWidget,
+          reason: 'Hover keeps … at ${paneWidth}px.');
+      expect(tester.getTopLeft(find.text('…')), ellipsis,
+          reason: 'Hover keeps … in place at ${paneWidth}px.');
       await clickActions(tester, gesture);
       await gesture.removePointer();
       hoverEventStream.add(null);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }
-    expect(ellipsisKept, greaterThan(0),
-        reason: 'Some pane keeps … on hover, so its x is checked.');
+  });
+
+  testWidgets(
+      'entering a narrow row straight over its … keeps it and opens the '
+      'omitted path', (tester) async {
+    setViewport(tester, const Size(1000, 300));
+    const path = GoalPath(['leaf']);
+    for (final paneWidth in const [360.0, 420.0, 480.0]) {
+      await pumpRow(
+        tester,
+        paneWidth: paneWidth,
+        path: path,
+        renderedPath:
+            const GoalPath(['g0', 'mid', 'hidden', 'long_suffix', 'leaf']),
+      );
+      expect(find.text('…'), findsOneWidget);
+      expect(find.text('Root'), findsNothing);
+      final ellipsis = tester.getRect(find.text('…'));
+      final arrowAtRest = tester.getRect(arrow());
+
+      // From outside the row straight onto the resting `…`, then hold.
+      final gesture = await createMouse(tester);
+      await moveMouse(tester, gesture, ellipsis.center);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.byKey(_toolbarKey), findsOneWidget,
+          reason: 'The actions show at ${paneWidth}px.');
+      expect(find.text('…'), findsOneWidget,
+          reason: 'The … under the pointer stays at ${paneWidth}px.');
+      expect(tester.getRect(find.text('…')), ellipsis,
+          reason: 'The … keeps its place at ${paneWidth}px.');
+      expect(tester.getRect(arrow()), arrowAtRest,
+          reason: 'The arrow keeps its place at ${paneWidth}px.');
+      for (final omitted in ['Root', 'Mid', 'Hidden Section', 'Very Long Suffix']) {
+        expect(find.text(omitted), findsOneWidget,
+            reason: 'Holding over … lists $omitted at ${paneWidth}px.');
+      }
+      final toolbar = tester.getRect(find.byKey(_toolbarKey));
+      expect(toolbar.left, greaterThanOrEqualTo(ellipsis.right),
+          reason: 'The actions stay clear of … at ${paneWidth}px.');
+      await gesture.removePointer();
+      hoverEventStream.add(null);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('narrow viewport with a mouse keeps the arrow clickable',

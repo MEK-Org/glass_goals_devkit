@@ -43,8 +43,12 @@ class GoalRowLayout
     this.holdActionsWidth = false,
     this.leadMinWidth = 0,
     this.nameMinWidth = 0,
+    this.leadKeepWidth = 0,
+    this.leadEndPadding = 0,
   })  : assert(leadMinWidth >= 0),
-        assert(nameMinWidth >= 0);
+        assert(nameMinWidth >= 0),
+        assert(leadKeepWidth >= 0),
+        assert(leadEndPadding >= 0);
 
   final Widget lead;
   final Widget? status;
@@ -60,6 +64,18 @@ class GoalRowLayout
 
   /// Width the name keeps before the [status] is hidden to make room.
   final double nameMinWidth;
+
+  /// How much of the lead's start stays laid out when the actions sit
+  /// before the arrow, at most the lead's width at rest: what it keeps in
+  /// view at its start (a path's `… >`) stays, and the actions cover only
+  /// what follows. 0 lets the lead give up all the actions' width.
+  final double leadKeepWidth;
+
+  /// Blank width at the lead's end (a path's trailing padding). With
+  /// [leadKeepWidth], the actions may cover this much of the kept start but
+  /// nothing it draws: where the room before the actions is narrower still,
+  /// the lead keeps nothing and gives up all their width.
+  final double leadEndPadding;
 
   @override
   Iterable<GoalRowSlot> get slots => GoalRowSlot.values;
@@ -78,6 +94,8 @@ class GoalRowLayout
         holdActionsWidth: holdActionsWidth,
         leadMinWidth: leadMinWidth,
         nameMinWidth: nameMinWidth,
+        leadKeepWidth: leadKeepWidth,
+        leadEndPadding: leadEndPadding,
       );
 
   @override
@@ -86,7 +104,9 @@ class GoalRowLayout
     renderObject
       ..holdActionsWidth = holdActionsWidth
       ..leadMinWidth = leadMinWidth
-      ..nameMinWidth = nameMinWidth;
+      ..nameMinWidth = nameMinWidth
+      ..leadKeepWidth = leadKeepWidth
+      ..leadEndPadding = leadEndPadding;
   }
 }
 
@@ -96,7 +116,11 @@ class RenderGoalRowLayout extends RenderBox
     bool holdActionsWidth = false,
     double leadMinWidth = 0,
     double nameMinWidth = 0,
+    double leadKeepWidth = 0,
+    double leadEndPadding = 0,
   })  : _holdActionsWidth = holdActionsWidth,
+        _leadKeepWidth = leadKeepWidth,
+        _leadEndPadding = leadEndPadding,
         _leadMinWidth = leadMinWidth,
         _nameMinWidth = nameMinWidth;
 
@@ -127,6 +151,26 @@ class RenderGoalRowLayout extends RenderBox
   double? _restingArrowLeft;
   double _restingMaxWidth = double.nan;
 
+  /// The lead's width in the last layout at rest, kept with
+  /// [_restingArrowLeft].
+  double _restingLeadWidth = 0;
+
+  double _leadKeepWidth;
+  double get leadKeepWidth => _leadKeepWidth;
+  set leadKeepWidth(double value) {
+    if (value == _leadKeepWidth) return;
+    _leadKeepWidth = value;
+    markNeedsLayout();
+  }
+
+  double _leadEndPadding;
+  double get leadEndPadding => _leadEndPadding;
+  set leadEndPadding(double value) {
+    if (value == _leadEndPadding) return;
+    _leadEndPadding = value;
+    markNeedsLayout();
+  }
+
   double _leadMinWidth;
   double get leadMinWidth => _leadMinWidth;
   set leadMinWidth(double value) {
@@ -143,9 +187,9 @@ class RenderGoalRowLayout extends RenderBox
     markNeedsLayout();
   }
 
-  /// The width available to the lead and status, and the status's width,
-  /// in the last fit where the status did not fit.
-  (double, double)? _hiddenStatusFit;
+  /// The width available to the lead and status, the status's width and
+  /// the lead's least width, in the last fit where the status did not fit.
+  (double, double, double)? _hiddenStatusFit;
 
   /// Whether the status fit beside the lead in the last layout.
   bool _statusShown = false;
@@ -177,27 +221,29 @@ class RenderGoalRowLayout extends RenderBox
 
   /// Lays out (or dry-lays out) the lead within [available], the width
   /// left for it and the status, and returns its size and whether the
-  /// status fits beside it.
+  /// status fits beside it. The lead is never narrower than [leadMin].
   (Size, bool) _fitLead(
       double available, Size statusSize, BoxConstraints loose,
-      {required bool dry}) {
+      {required bool dry, required double leadMin}) {
     if (!dry &&
         _status != null &&
-        _hiddenStatusFit == (available, statusSize.width)) {
-      // As last time: the status did not fit. Lay the lead out once, at the
-      // width it ended with, rather than first at a narrower one: a lead that
-      // builds from its constraints would rebuild at both widths each frame.
-      return (
-        _sizeOf(_lead,
-            loose.copyWith(maxWidth: math.max(leadMinWidth, available)),
-            dry: false),
-        false,
-      );
+        _hiddenStatusFit == (available, statusSize.width, leadMin)) {
+      // As last time the status did not fit: lay the lead out once, at the
+      // width it ended with, rather than first at a narrower one (a lead
+      // that builds from its constraints would rebuild at both widths each
+      // frame). If the lead has since got short enough for the status, fit
+      // again below.
+      final leadSize = _sizeOf(
+          _lead, loose.copyWith(maxWidth: math.max(leadMin, available)),
+          dry: false);
+      if (leadSize.width + statusSize.width > available + _epsilon) {
+        return (leadSize, false);
+      }
     }
-    var leadMaxWidth = math.max(leadMinWidth, available - statusSize.width);
-    if (leadMaxWidth - leadMinWidth < nameMinWidth) {
+    var leadMaxWidth = math.max(leadMin, available - statusSize.width);
+    if (leadMaxWidth - leadMin < nameMinWidth) {
       leadMaxWidth = math.max(
-          leadMaxWidth, math.min(available, leadMinWidth + nameMinWidth));
+          leadMaxWidth, math.min(available, leadMin + nameMinWidth));
     }
     var leadSize =
         _sizeOf(_lead, loose.copyWith(maxWidth: leadMaxWidth), dry: dry);
@@ -206,12 +252,13 @@ class RenderGoalRowLayout extends RenderBox
     if (_status != null && !statusShown && available > leadMaxWidth) {
       // The hidden status gives its width back to the name.
       leadSize = _sizeOf(
-          _lead, loose.copyWith(maxWidth: math.max(leadMinWidth, available)),
+          _lead, loose.copyWith(maxWidth: math.max(leadMin, available)),
           dry: dry);
     }
     if (!dry) {
-      _hiddenStatusFit =
-          _status != null && !statusShown ? (available, statusSize.width) : null;
+      _hiddenStatusFit = _status != null && !statusShown
+          ? (available, statusSize.width, leadMin)
+          : null;
     }
     return (leadSize, statusShown);
   }
@@ -231,6 +278,7 @@ class RenderGoalRowLayout extends RenderBox
     bool statusShown;
     var actionsBeforeArrow = false;
     double? restingArrowLeft;
+    var restingLeadWidth = 0.0;
     final double width;
     if (constraints.hasBoundedWidth) {
       if (_arrow != null && _actions == null && actionsWidth > 0) {
@@ -238,11 +286,13 @@ class RenderGoalRowLayout extends RenderBox
         actionsBeforeArrow = _heldBeforeArrow;
         restingArrowLeft = math.min(_heldArrowLeft,
             math.max(0.0, constraints.maxWidth - arrowSize.width));
+        restingLeadWidth = _restingLeadWidth;
       } else if (_arrow != null && actionsWidth > 0) {
         // Where the arrow rests with no actions; it stays there.
         if (_restingArrowLeft != null &&
             _restingMaxWidth == constraints.maxWidth) {
           restingArrowLeft = _restingArrowLeft!;
+          restingLeadWidth = _restingLeadWidth;
         } else {
           // Not seen at rest at this width (shown with the actions from the
           // start, or resized meanwhile): lay out the rest once.
@@ -250,27 +300,35 @@ class RenderGoalRowLayout extends RenderBox
               math.max(0.0, constraints.maxWidth - arrowSize.width),
               statusSize,
               loose,
-              dry: dry);
+              dry: dry,
+              leadMin: leadMinWidth);
           restingArrowLeft =
               restLead.width + (restStatusShown ? statusSize.width : 0.0);
+          restingLeadWidth = restLead.width;
           if (!dry) {
             _restingArrowLeft = restingArrowLeft;
             _restingMaxWidth = constraints.maxWidth;
+            _restingLeadWidth = restingLeadWidth;
           }
         }
         actionsBeforeArrow = restingArrowLeft + arrowSize.width +
                 actionsWidth >
             constraints.maxWidth + _epsilon;
       }
-      (leadSize, statusShown) = _fitLead(
-          math.max(
-              0.0,
-              actionsBeforeArrow
-                  ? restingArrowLeft! - actionsWidth
-                  : constraints.maxWidth - arrowSize.width - actionsWidth),
-          statusSize,
-          loose,
-          dry: dry);
+      final leadAvailable = math.max(
+          0.0,
+          actionsBeforeArrow
+              ? restingArrowLeft! - actionsWidth
+              : constraints.maxWidth - arrowSize.width - actionsWidth);
+      // Before the arrow the lead keeps the start it shows (at most what it
+      // showed at rest), if the actions then cover only its end padding.
+      final keep = math.min(leadKeepWidth, restingLeadWidth);
+      (leadSize, statusShown) = _fitLead(leadAvailable, statusSize, loose,
+          dry: dry,
+          leadMin: actionsBeforeArrow &&
+                  keep <= leadAvailable + leadEndPadding + _epsilon
+              ? math.max(leadMinWidth, keep)
+              : leadMinWidth);
       width = constraints.maxWidth;
     } else {
       leadSize = _sizeOf(_lead, loose, dry: dry);
@@ -317,6 +375,7 @@ class RenderGoalRowLayout extends RenderBox
     if (_actions == null && geometry.actions.width == 0) {
       _restingArrowLeft = geometry.arrowLeft;
       _restingMaxWidth = constraints.maxWidth;
+      _restingLeadWidth = leadSize.width;
     }
 
     final lead = _lead;

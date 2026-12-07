@@ -18,6 +18,7 @@ import 'package:goals_core/sync.dart'
 import 'package:goals_ui_core/core.dart'
     show
         DragEventType,
+        GoalDragDetails,
         GoalActionsContext,
         GoalWidgetsContext,
         dragEventProvider,
@@ -31,6 +32,7 @@ import 'package:goals_widgets/goals_widgets.dart'
     show
         Breadcrumb,
         CurrentStatusChip,
+        GoalItemDragHandle,
         GoalItemWidget,
         PathBreadcrumb;
 import 'package:goals_widgets/src/goal_row_layout.dart'
@@ -150,6 +152,7 @@ void main() {
     GoalPath? renderedPath,
     List<String> labels = _threeActions,
     ValueNotifier<bool>? pdfReady,
+    GoalItemDragHandle dragHandle = GoalItemDragHandle.none,
   }) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
@@ -189,6 +192,7 @@ void main() {
                     path: path,
                     renderedPath: renderedPath,
                     hasRenderableChildren: true,
+                    dragHandle: dragHandle,
                     hoverActionsBuilder: (_) => _Toolbar(
                       labels: labels,
                       onTap: actionTaps.add,
@@ -231,6 +235,22 @@ void main() {
         'arrow': tester.getRect(arrow()),
       };
 
+  /// The right edge of what [of] draws: its laid-out text (icons included),
+  /// leaving out the breadcrumb's trailing padding and any crumb the row
+  /// collapsed to no width.
+  double inkRight(Finder of) {
+    var right = double.negativeInfinity;
+    for (final element in find
+        .descendant(of: of, matching: find.byType(RichText))
+        .evaluate()) {
+      final box = element.renderObject! as RenderBox;
+      if (!box.hasSize || box.size.width <= 0.5) continue;
+      final rect = box.localToGlobal(Offset.zero) & box.size;
+      if (rect.right > right) right = rect.right;
+    }
+    return right;
+  }
+
   /// Master's order, which #478 keeps (glass_goals#487 review 6142015212):
   /// the name or breadcrumb path, the status chip, then the expand arrow.
   /// A shown chip sits right after the title and the arrow right after the
@@ -249,9 +269,13 @@ void main() {
       expect(chip.left, moreOrLessEquals(title.right),
           reason: 'The status chip sits right after the title$why.');
     }
-    final last = chip ?? title;
     if (beforeArrow) {
-      expect(last.right, lessThanOrEqualTo(bar.left + 0.01),
+      expect(
+          chip?.right ??
+              (lead.containsKey('path')
+                  ? inkRight(find.byType(PathBreadcrumb))
+                  : title.right),
+          lessThanOrEqualTo(bar.left + 0.01),
           reason: 'The title and chip end before the actions, which sit '
               'before the arrow$why.');
       return;
@@ -465,6 +489,80 @@ void main() {
           expect(hoveredChipSeen[248.0], isFalse,
               reason: 'With the actions showing, the narrowest pane hides '
                   'the chip.');
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  // #537 product pass on the narrowest pane: the arrow stays where it
+  // rests, and the actions may use the spare padding in the bullet's box
+  // only while the visible bullet, its drag target and every action button
+  // stay usable.
+  for (final (actionsLabel, labels) in [
+    ('Work on, Done, More', _threeActions),
+    ('with Download PDF', _pdfActions),
+  ]) {
+    for (final name in const ['short', 'long']) {
+      testWidgets(
+          'narrow pane, $name name, $actionsLabel, bullet drag handle: the '
+          'bullet, its drag target and every action stay usable on hover',
+          (tester) async {
+        setViewport(tester, const Size(1000, 300));
+        for (final width in const [248.0, 264.0, 280.0, 320.0]) {
+          final why = ' (${width}px)';
+          final path = GoalPath([name]);
+          expandCalls.clear();
+          actionTaps.clear();
+          await pumpRow(tester,
+              paneWidth: width,
+              path: path,
+              labels: labels,
+              dragHandle: GoalItemDragHandle.bullet);
+          final handle = find.byType(Draggable<GoalDragDetails>);
+          expect(handle, findsOneWidget);
+          final restingHandle = tester.getRect(handle);
+          final before = leadRects(tester);
+          final gesture = await createMouse(tester);
+          await moveMouse(tester, gesture, before['arrow']!.center);
+          expect(find.byKey(_toolbarKey), findsOneWidget);
+          final hovered = leadRects(tester);
+          expect(hovered['arrow'], before['arrow'],
+              reason: 'The arrow stays under the pointer$why.');
+          expect(tester.getRect(handle), restingHandle,
+              reason: 'The bullet keeps its place$why.');
+          final bar = tester.getRect(find.byKey(_toolbarKey));
+          final dot = Rect.fromCenter(
+              center: restingHandle.center, width: 6, height: 6);
+          expect(bar.overlaps(dot), isFalse,
+              reason: 'The actions leave the visible bullet uncovered$why.');
+          final hits = tester
+              .hitTestOnBinding(restingHandle.center)
+              .path
+              .map((e) => e.target)
+              .toList();
+          for (final label in labels) {
+            expect(hits, isNot(contains(tester.renderObject(action(label)))),
+                reason: 'A pointer on the bullet does not reach $label$why.');
+          }
+          expect(isTopHit(tester, handle, restingHandle.center), isTrue,
+              reason: 'A pointer on the bullet reaches its drag target$why.');
+          for (final label in labels) {
+            final center = tester.getCenter(action(label));
+            expect(isTopHit(tester, action(label), center), isTrue,
+                reason: '$label is reachable$why.');
+            expect(isTopHit(tester, handle, center), isFalse,
+                reason: 'A click on $label does not start a drag$why.');
+            await clickAt(tester, gesture, center);
+          }
+          expect(actionTaps, labels, reason: 'Every action click lands$why.');
+          await clickAt(tester, gesture, hovered['arrow']!.center);
+          expect(expandCalls, [path], reason: 'The arrow expands$why.');
+          await gesture.removePointer();
+          hoverEventStream.add(null);
+          await tester.pumpAndSettle();
+          expandedGoalsProvider.add([]);
+          await tester.pumpAndSettle();
         }
         expect(tester.takeException(), isNull);
       });

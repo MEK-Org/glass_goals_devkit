@@ -603,6 +603,15 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
               holdActionsWidth: _editing || _crumbEditing,
               leadMinWidth: uiUnit(goal == null ? 40 : 10),
               nameMinWidth: uiUnit(12),
+              // A path keeps its `… >` (after the bullet) when the actions
+              // sit before the arrow, so a user aiming at `…` still finds it
+              // (#537 review on DevKit #80).
+              leadKeepWidth: goal != null &&
+                      !_editing &&
+                      (widget.renderedPath?.length ?? 1) > 1
+                  ? uiUnit(10) + PathBreadcrumb.leadingOmissionWidth
+                  : 0,
+              leadEndPadding: PathBreadcrumb.trailingPadding,
               lead: Row(mainAxisSize: MainAxisSize.min, children: [
                         widget.dragHandle == GoalItemDragHandle.bullet &&
                                 !this._editing
