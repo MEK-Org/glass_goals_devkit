@@ -304,8 +304,10 @@ void main() {
     expect(client.stateSubject.value['a']!.subGoalIds, isEmpty);
   });
 
-  // Pins both clocks and both client IDs. Keeps the old expectation that
-  // the first call wins in every ordering.
+  // Each device stamps its edit with its own clock. The op with the earlier
+  // HLC wins and the later edge, which would close the cycle, is dropped.
+  // When both edits share a millisecond and count, the HLC orders them by
+  // client ID, so every case pins both clocks and both IDs.
   final t1 = DateTime.utc(2026, 12, 7, 12);
   final t1Plus = t1.add(const Duration(milliseconds: 1));
   for (final (name, firstId, secondId, firstAt, secondAt, winner) in [
@@ -314,11 +316,11 @@ void main() {
     ('first edit 1 ms earlier, first ID higher', 'zzzz', 'aaaa', t1, t1Plus,
         _acyclicAUnderB),
     ('second edit 1 ms earlier (clock skew)', 'aaaa', 'zzzz', t1Plus, t1,
-        _acyclicAUnderB),
+        _acyclicBUnderA),
     ('same millisecond, first ID lower', 'aaaa', 'zzzz', t1, t1,
         _acyclicAUnderB),
     ('same millisecond, first ID higher', 'zzzz', 'aaaa', t1, t1,
-        _acyclicAUnderB),
+        _acyclicBUnderA),
   ]) {
     test(
         'two devices: A→B on one, B→A on the other, both converge acyclic '
@@ -387,6 +389,8 @@ void main() {
           reason: 'second edit is stamped by its controlled clock and ID');
       expect(aUnderB.count, bUnderA.count,
           reason: 'only the timestamp or the client ID orders the edits');
+      expect(aUnderB.compareTo(bUnderA) < 0, identical(winner, _acyclicAUnderB),
+          reason: 'the expected winner is the edit with the earlier HLC');
 
       // Restore delivery and sync until both devices receive all ops.
       firstNow = secondNow = t1.add(const Duration(seconds: 1));
@@ -405,8 +409,8 @@ void main() {
         expect(delivered(client), isTrue,
             reason: 'both devices have received both ops');
         expect(_edges(client.stateSubject.value), winner,
-            reason: 'both devices converge to the acyclic graph of the '
-                'first edit');
+            reason: 'both devices converge to the acyclic graph of the edit '
+                'with the earlier HLC');
       }
     });
   }
