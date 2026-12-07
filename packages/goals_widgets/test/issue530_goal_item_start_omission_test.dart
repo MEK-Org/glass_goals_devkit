@@ -282,7 +282,10 @@ void main() {
 
   desktopTest('too narrow for `… >`, the row shows the leaf crumb alone',
       (tester) async {
-    await pumpRow(tester, rowWidth: 150);
+    // The status chip is hidden at this width and gives its room to the
+    // path (#537), so the row itself is too narrow: an 88px row leaves the
+    // path 40px (it had 40px of a 150px row before), under `… >`'s 44px.
+    await pumpRow(tester, rowWidth: 88);
 
     expect(tester.takeException(), isNull);
     expect(inRow(find.text('…')), findsNothing);

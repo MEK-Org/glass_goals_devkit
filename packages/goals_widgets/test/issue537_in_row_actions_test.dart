@@ -26,12 +26,7 @@ import 'package:goals_ui_core/core.dart'
         textFocusProvider,
         worldContextProvider;
 import 'package:goals_widgets/goals_widgets.dart'
-    show
-        Breadcrumb,
-        CurrentStatusChip,
-        GoalItemWidget,
-        GoalNameField,
-        HoverActionsExtent;
+    show Breadcrumb, CurrentStatusChip, GoalItemWidget, GoalNameField;
 import 'package:goals_widgets/src/goal_row_layout.dart' show GoalRowLayout;
 
 import 'support/goal_name_field.dart';
@@ -42,17 +37,12 @@ const _trailingPadding = 16.0;
 const _omissionKey = ValueKey('omitted-breadcrumbs-ellipsis');
 
 /// A stand-in for the app's toolbar: one 32px button per label.
-class _Toolbar extends StatelessWidget implements HoverActionsExtent {
+class _Toolbar extends StatelessWidget {
   const _Toolbar({required this.rowKey, required this.labels, required this.onTap});
 
   final String rowKey;
   final List<String> labels;
   final void Function(String row, String label) onTap;
-
-  // The app's toolbar declares its width today (#478); after #537 the
-  // declaration goes away and the row measures the toolbar instead.
-  @override
-  double hoverActionsWidth(BuildContext context) => labels.length * _slot;
 
   @override
   Widget build(BuildContext context) => Row(

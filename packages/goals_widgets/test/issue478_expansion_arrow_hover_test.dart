@@ -1,7 +1,9 @@
 // glass_goals#478: the hover actions must never cover a goal row's
 // expand/collapse arrow. The arrow stays anchored to the right edge of the
-// goal name (Matt, gchat spaces/AAQA29JwOwg/messages/8T700_GSe-w.8zyMAU5HjTc)
-// and keeps one fixed hit target across hover and both toggle directions.
+// goal name (Matt, gchat spaces/AAQA29JwOwg/messages/8T700_GSe-w.8zyMAU5HjTc).
+// Since glass_goals#537 the actions are in the row: on hover the name gives
+// up their width, so a long name's arrow moves left with it, and then keeps
+// one hit target across both toggle directions.
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +24,8 @@ import 'package:goals_ui_core/core.dart'
         worldContextProvider;
 import 'package:goals_widgets/goals_widgets.dart'
     show CurrentStatusChip, GoalItemWidget, PathBreadcrumb;
+import 'package:goals_widgets/src/goal_row_layout.dart'
+    show GoalRowLayout, RenderGoalRowLayout;
 
 const _toolbarKey = ValueKey('hover-toolbar');
 
@@ -184,9 +188,20 @@ void main() {
       );
 
   /// Master's order (glass_goals#487 review 6142015212): the name, its
-  /// status chip, then the arrow right after the chip.
+  /// status chip, then the arrow right after the chip. When the row has no
+  /// room for the chip beside the name it hides the chip, and the arrow sits
+  /// right after the name.
   void expectArrowAnchoredToName(WidgetTester tester) {
     final arrowRect = tester.getRect(arrow());
+    final layout = find.byType(GoalRowLayout);
+    if (!tester.renderObject<RenderGoalRowLayout>(layout).statusShown) {
+      final lead = find
+          .descendant(of: layout, matching: find.byType(Row))
+          .first;
+      expect(arrowRect.left, moreOrLessEquals(tester.getRect(lead).right),
+          reason: 'With the chip hidden the arrow follows the name.');
+      return;
+    }
     final chipRect = tester.getRect(find.byType(CurrentStatusChip));
     expect(chipRect.right, lessThanOrEqualTo(arrowRect.left + 0.01),
         reason: 'The status chip comes before the arrow.');
@@ -218,9 +233,10 @@ void main() {
         reason: 'The hover actions must not cover the arrow.');
   }
 
-  /// Rests the mouse on the arrow's pre-hover position, then clicks it twice:
-  /// once to expand and once to collapse, with the hover actions showing.
-  Future<TestGesture> toggleFromRestingArrow(
+  /// Moves the mouse onto the arrow's pre-hover position, then onto the
+  /// arrow where it sits with the hover actions showing, and clicks it twice
+  /// there: once to expand and once to collapse.
+  Future<TestGesture> toggleFromHoveredArrow(
     WidgetTester tester,
     GoalPath path, {
     required bool expectActions,
@@ -228,14 +244,21 @@ void main() {
     expect(find.byKey(_toolbarKey), findsNothing);
     expect(find.byIcon(Icons.arrow_right), findsOneWidget);
     expectArrowAnchoredToName(tester);
-    final resting = tester.getCenter(arrow());
+    final atRest = tester.getCenter(arrow());
     final gesture = await createMouse(tester);
 
-    await moveMouse(tester, gesture, resting);
+    await moveMouse(tester, gesture, atRest);
     expect(
         find.byKey(_toolbarKey), expectActions ? findsOneWidget : findsNothing);
-    expect(tester.getCenter(arrow()), resting,
-        reason: 'Hover must not move the arrow.');
+    final resting = tester.getCenter(arrow());
+    expect(resting.dy, atRest.dy, reason: 'Hover never moves the arrow down.');
+    expect(resting.dx, lessThanOrEqualTo(atRest.dx),
+        reason: 'Hover moves the arrow only left, with the name.');
+    if (!expectActions) {
+      expect(resting, atRest, reason: 'With no actions nothing moves.');
+    }
+    await moveMouse(tester, gesture, resting);
+    expect(tester.getCenter(arrow()), resting);
     expectArrowAnchoredToName(tester);
     if (expectActions) {
       expectArrowOnTop(tester, resting);
@@ -272,7 +295,7 @@ void main() {
     await pumpRow(tester, paneWidth: 280, path: path);
 
     final gesture =
-        await toggleFromRestingArrow(tester, path, expectActions: true);
+        await toggleFromHoveredArrow(tester, path, expectActions: true);
     await clickActions(tester, gesture);
     expect(tester.takeException(), isNull);
   });
@@ -283,14 +306,14 @@ void main() {
     setViewport(tester, const Size(1000, 300));
     const path = GoalPath(['medium']);
     await pumpRow(tester, paneWidth: 360, path: path);
-    // Without hover the arrow sits inside the strip the actions cover.
+    // Without hover the arrow sits where the actions open.
     final rowRight = tester.getRect(find.byType(GoalItemWidget)).right;
-    // The actions strip is two 72px buttons plus 8px + 16px padding.
-    expect(tester.getRect(arrow()).left, greaterThan(rowRight - 168));
+    // The actions are two 72px buttons plus 16px trailing padding.
+    expect(tester.getRect(arrow()).left, greaterThan(rowRight - 160));
     expect(tester.getRect(arrow()).right, lessThan(rowRight - 32));
 
     final gesture =
-        await toggleFromRestingArrow(tester, path, expectActions: true);
+        await toggleFromHoveredArrow(tester, path, expectActions: true);
     await clickActions(tester, gesture);
     expect(tester.takeException(), isNull);
   });
@@ -308,14 +331,16 @@ void main() {
           const GoalPath(['g0', 'mid', 'hidden', 'long_suffix', 'leaf']),
     );
     expect(find.text('…'), findsOneWidget);
-    final breadcrumbRect = tester.getRect(find.byType(PathBreadcrumb));
+    final breadcrumbLeft = tester.getRect(find.byType(PathBreadcrumb)).left;
     final ellipsis = tester.getTopLeft(find.text('…'));
 
     final gesture =
-        await toggleFromRestingArrow(tester, path, expectActions: true);
-    expect(tester.getRect(find.byType(PathBreadcrumb)), breadcrumbRect,
-        reason: 'Hover must not reflow the breadcrumb.');
-    expect(tester.getTopLeft(find.text('…')), ellipsis);
+        await toggleFromHoveredArrow(tester, path, expectActions: true);
+    // The path contracts from its start to make room for the actions, so
+    // its start and the leading `…` stay put.
+    expect(tester.getRect(find.byType(PathBreadcrumb)).left, breadcrumbLeft);
+    expect(tester.getTopLeft(find.text('…')), ellipsis,
+        reason: 'Hover keeps … in place.');
     await clickActions(tester, gesture);
     expect(tester.takeException(), isNull);
   });
@@ -327,7 +352,7 @@ void main() {
     await pumpRow(tester, paneWidth: 420, path: path);
 
     // Narrow viewports show no hover actions; the arrow still toggles.
-    await toggleFromRestingArrow(tester, path, expectActions: false);
+    await toggleFromHoveredArrow(tester, path, expectActions: false);
     expect(tester.takeException(), isNull);
   });
 
@@ -338,7 +363,7 @@ void main() {
     await pumpRow(tester, paneWidth: 900, path: path);
 
     final gesture =
-        await toggleFromRestingArrow(tester, path, expectActions: true);
+        await toggleFromHoveredArrow(tester, path, expectActions: true);
     await clickActions(tester, gesture);
     expect(tester.takeException(), isNull);
   });

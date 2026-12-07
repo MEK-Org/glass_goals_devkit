@@ -4,7 +4,7 @@ import 'package:flutter_dropzone/flutter_dropzone.dart'
     show DropzoneViewController;
 import 'package:flutter/material.dart'
     show Colors, IconButton, Icons, Theme;
-import 'dart:ui' show Color, FontWeight;
+import 'dart:ui' show FontWeight;
 import 'package:flutter/painting.dart'
     show
         Border,
@@ -26,7 +26,6 @@ import 'package:flutter/widgets.dart'
         BuildContext,
         CallbackAction,
         Center,
-        ColoredBox,
         Container,
         DragTarget,
         Draggable,
@@ -543,18 +542,9 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     final pathParentEntry = getPathParentEntry(_goalMap, widget.path);
     final isInstanceSpecific = pathParentEntry?.path != null;
     final isGoalInstance = goal is GoalInstance;
-    // Narrow viewports never show the hover actions. Elsewhere a toolbar that
-    // reports its width gets that space reserved, plus its trailing padding,
-    // so the row looks the same with or without it (glass_goals#478).
+    // Narrow viewports never show the hover actions.
     final hoverActions =
         isNarrow ? null : widget.hoverActionsBuilder(widget.path);
-    final hoverActionsWidth = switch (hoverActions) {
-      HoverActionsExtent extent => extent.hoverActionsWidth(context),
-      _ => 0.0,
-    };
-    final reservedActionsWidth = hoverActionsWidth > 0
-        ? hoverActionsWidth + _hoverActionsTrailingPadding
-        : 0.0;
     final bullet = SizedBox(
       width: uiUnit(10),
       height: uiUnit(hasMouse ? 8 : 12),
@@ -602,13 +592,14 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
           ),
           child: Padding(
             padding: widget.padding,
-            // GoalRowLayout keeps the hover actions' reserved width free, so
-            // showing/hiding them never changes the lead's constraints or
-            // reflows PathBreadcrumb. The expansion arrow stays anchored to the
-            // right edge of the name and the actions never cover it
-            // (glass_goals#478).
+            // The hover actions join the row at its trailing edge and the
+            // name or breadcrumb contracts to make room; at rest the row uses
+            // its full width. The expansion arrow stays anchored to the right
+            // edge of the name, before the actions (glass_goals#537). During
+            // an inline edit the row holds the actions' width, so the text
+            // under the caret never reflows as they come and go.
             child: GoalRowLayout(
-              reservedActionsWidth: reservedActionsWidth,
+              holdActionsWidth: _editing || _crumbEditing,
               leadMinWidth: uiUnit(goal == null ? 40 : 10),
               nameMinWidth: uiUnit(12),
               lead: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -731,20 +722,10 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                       !_editing &&
                       !_crumbEditing &&
                       _hovering
-                  ? ColoredBox(
-                      color: Color.alphaBlend(
-                        emphasizedLightBackground,
-                        theme.scaffoldBackgroundColor,
-                      ),
-                      child: Padding(
-                        // A reserved toolbar never overlaps the name, so it
-                        // needs no leading gap.
-                        padding: EdgeInsets.only(
-                          left: reservedActionsWidth > 0 ? 0.0 : 8.0,
-                          right: _hoverActionsTrailingPadding,
-                        ),
-                        child: Center(child: hoverActions),
-                      ),
+                  ? Padding(
+                      padding: const EdgeInsets.only(
+                          right: _hoverActionsTrailingPadding),
+                      child: Center(child: hoverActions),
                     )
                   : null,
             ),
