@@ -1,12 +1,14 @@
-// glass_goals#478, reserved hover actions. Matt approved the layout of
-// MEK-Org/goal-row-layout-prototype#1 at f31a0161 for the real app
-// (gchat spaces/AAQA29JwOwg/messages/8T700_GSe-w.R5NdRDvOcfY):
-// - the row reserves the hover actions' width before hover, including the
-//   Download PDF slot on rows that can show it;
-// - the title and breadcrumbs share what is left after the arrow, folding
-//   middle crumbs first and truncating the title last;
-// - the arrow sits right after the visible title;
-// - nothing moves on hover, at any width.
+// The goal row's hover actions across pane widths. glass_goals#478 kept the
+// expansion arrow visible and clickable by reserving the actions' width at
+// rest; glass_goals#537 drops the reservation and brings the actions back
+// into the row:
+// - at rest the title, chip and arrow use the row's full width, with no
+//   slot held for the actions (Download PDF included);
+// - on hover the actions join the row at its trailing edge, at their own
+//   width, and the title or path gives up just that width, so a leading `…`
+//   keeps its x;
+// - the arrow sits right after the visible title and chip, clear of the
+//   actions, and stays clickable, at any width.
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,7 +32,6 @@ import 'package:goals_widgets/goals_widgets.dart'
         Breadcrumb,
         CurrentStatusChip,
         GoalItemWidget,
-        HoverActionsExtent,
         PathBreadcrumb;
 import 'package:goals_widgets/src/goal_row_layout.dart'
     show GoalRowLayout, RenderGoalRowLayout;
@@ -39,26 +40,19 @@ const _toolbarKey = ValueKey('hover-toolbar');
 const _slot = 32.0;
 const _trailingPadding = 16.0;
 
-/// A stand-in for the app's toolbar: 32px buttons, with the PDF slot left
-/// empty until [pdfReady] turns true, the way delayed PDF detection works.
-class _Toolbar extends StatelessWidget implements HoverActionsExtent {
+/// A stand-in for the app's toolbar: 32px buttons, with the PDF button
+/// absent until [pdfReady] turns true, the way the app's delayed PDF
+/// detection adds it.
+class _Toolbar extends StatelessWidget {
   const _Toolbar({
     required this.labels,
     required this.onTap,
-    this.reserveSlots,
     this.pdfReady,
   });
 
   final List<String> labels;
   final ValueChanged<String> onTap;
-
-  /// Slots reported to the row; defaults to one per label.
-  final int? reserveSlots;
   final ValueNotifier<bool>? pdfReady;
-
-  @override
-  double hoverActionsWidth(BuildContext context) =>
-      (reserveSlots ?? labels.length) * _slot;
 
   Widget _button(String label) => SizedBox(
         key: ValueKey('action-$label'),
@@ -81,9 +75,8 @@ class _Toolbar extends StatelessWidget implements HoverActionsExtent {
           if (label == 'PDF' && pdfReady != null)
             ValueListenableBuilder<bool>(
               valueListenable: pdfReady,
-              builder: (context, ready, _) => ready
-                  ? _button(label)
-                  : const SizedBox(width: _slot, height: _slot),
+              builder: (context, ready, _) =>
+                  ready ? _button(label) : const SizedBox.shrink(),
             )
           else
             _button(label),
@@ -156,7 +149,6 @@ void main() {
     required GoalPath path,
     GoalPath? renderedPath,
     List<String> labels = _threeActions,
-    int? reserveSlots,
     ValueNotifier<bool>? pdfReady,
   }) async {
     await tester.pumpWidget(MaterialApp(
@@ -200,7 +192,6 @@ void main() {
                     hoverActionsBuilder: (_) => _Toolbar(
                       labels: labels,
                       onTap: actionTaps.add,
-                      reserveSlots: reserveSlots,
                       pdfReady: pdfReady,
                     ),
                   ),
@@ -294,56 +285,86 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// The hover actions sit in the reserved strip at the row's trailing edge,
-  /// clear of everything else the row draws.
-  void expectActionsInReservedStrip(
-      WidgetTester tester, Map<String, Rect> lead, int reservedSlots) {
+  /// At rest no actions show and nothing is held back for them: the
+  /// title's width budget, the chip and the arrow reach the row's trailing
+  /// edge.
+  void expectFillsRow(WidgetTester tester, Map<String, Rect> lead, String why) {
+    expect(find.byKey(_toolbarKey), findsNothing);
     final row = tester.getRect(find.byType(GoalItemWidget));
-    final toolbar = tester.getRect(find.byKey(_toolbarKey));
-    final stripLeft = row.right - _trailingPadding - reservedSlots * _slot;
-    expect(toolbar.right, moreOrLessEquals(row.right - _trailingPadding),
-        reason: 'The actions end at the row trailing padding.');
-    expect(toolbar.left, greaterThanOrEqualTo(stripLeft - 0.01),
-        reason: 'The actions stay inside the reserved strip.');
-    for (final MapEntry(:key, :value) in lead.entries) {
-      expect(value.right, lessThanOrEqualTo(stripLeft + 0.01),
-          reason: '$key ends before the reserved strip.');
-      expect(value.overlaps(toolbar), isFalse,
-          reason: 'The actions must not cover $key.');
-    }
+    expect(row.right - _budgetEnd(tester, lead), lessThan(1.0),
+        reason: 'At rest the row holds no room for the actions$why.');
   }
 
-  /// Rests the mouse on the arrow, checks that nothing moved and the actions
-  /// sit in the reserved strip, toggles both ways and clicks every action.
-  Future<void> hoverToggleAndClick(
+  /// The hover actions sit at the row's trailing edge, at their own width,
+  /// clear of everything else the row draws, and the title gave up only
+  /// their width.
+  void expectActionsInRow(WidgetTester tester, Map<String, Rect> lead,
+      int buttons, String why) {
+    final row = tester.getRect(find.byType(GoalItemWidget));
+    final toolbar = tester.getRect(find.byKey(_toolbarKey));
+    expect(toolbar.right, moreOrLessEquals(row.right - _trailingPadding),
+        reason: 'The actions end at the row trailing padding$why.');
+    expect(toolbar.width, moreOrLessEquals(buttons * _slot),
+        reason: 'The actions take their own width$why.');
+    for (final MapEntry(:key, :value) in lead.entries) {
+      expect(value.right, lessThanOrEqualTo(toolbar.left + 0.01),
+          reason: '$key ends before the actions$why.');
+      expect(value.overlaps(toolbar), isFalse,
+          reason: 'The actions must not cover $key$why.');
+    }
+    expect(toolbar.left - _budgetEnd(tester, lead), lessThan(0.01),
+        reason: 'The title gives up only the width of the actions$why.');
+  }
+
+  /// Rests the mouse on the arrow. The actions join the row; a leading `…`
+  /// keeps its x; the arrow still follows the title and chip and wins the
+  /// hit test where it now sits, toggles both ways without moving, and every
+  /// action click lands. Leaving the row restores the resting layout.
+  /// Returns whether the hovered row showed the chip.
+  Future<bool> hoverToggleAndClick(
     WidgetTester tester,
     GoalPath path, {
     required List<String> labels,
-    int? reserveSlots,
     String? context,
   }) async {
     final why = context == null ? '' : ' ($context)';
-    expect(find.byKey(_toolbarKey), findsNothing);
     final before = leadRects(tester);
+    expectFillsRow(tester, before, why);
     expectChipThenArrow(before, why);
-    final resting = before['arrow']!.center;
 
     final gesture = await createMouse(tester);
-    await moveMouse(tester, gesture, resting);
+    await moveMouse(tester, gesture, before['arrow']!.center);
     expect(find.byKey(_toolbarKey), findsOneWidget);
-    expect(leadRects(tester), before, reason: 'Nothing moves on hover$why.');
-    expectActionsInReservedStrip(tester, before, reserveSlots ?? labels.length);
-    expect(isTopHit(tester, arrow(), resting), isTrue,
-        reason: 'The arrow wins the hit test at its resting point$why.');
+    final hovered = leadRects(tester);
+    expectChipThenArrow(hovered, why);
+    expectActionsInRow(tester, hovered, labels.length, why);
+    final hoveredChipShown = chipShown(tester);
+    if (before['omission0'] case final omission?) {
+      if (hovered['omission0'] case final hoveredOmission?) {
+        expect(hoveredOmission.left, moreOrLessEquals(omission.left),
+            reason: '… keeps its x on hover$why.');
+      } else {
+        // Too narrow for `… >` once the actions show: the existing fallback
+        // shows the row's own crumb alone.
+        expect(find.byType(Breadcrumb), findsOneWidget,
+            reason: '… goes only for the crumb-alone fallback$why.');
+      }
+    }
+    final arrowPoint = hovered['arrow']!.center;
+    await moveMouse(tester, gesture, arrowPoint);
+    expect(leadRects(tester), hovered,
+        reason: 'Moving within the hovered row moves nothing$why.');
+    expect(isTopHit(tester, arrow(), arrowPoint), isTrue,
+        reason: 'The arrow wins the hit test with the actions showing$why.');
 
-    await clickAt(tester, gesture, resting);
+    await clickAt(tester, gesture, arrowPoint);
     expect(expandCalls, [path], reason: 'The arrow expands$why.');
     expect(find.byIcon(Icons.arrow_drop_down), findsOneWidget);
-    expect(leadRects(tester), before, reason: 'Expanding moves nothing$why.');
-    await clickAt(tester, gesture, resting);
+    expect(leadRects(tester), hovered, reason: 'Expanding moves nothing$why.');
+    await clickAt(tester, gesture, arrowPoint);
     expect(expandCalls, [path, path], reason: 'The arrow collapses$why.');
     expect(find.byIcon(Icons.arrow_right), findsOneWidget);
-    expect(leadRects(tester), before, reason: 'Collapsing moves nothing$why.');
+    expect(leadRects(tester), hovered, reason: 'Collapsing moves nothing$why.');
     expect(selectCalls, isEmpty, reason: 'Arrow clicks are not row taps$why.');
 
     for (final label in labels) {
@@ -354,10 +375,13 @@ void main() {
     }
     expect(actionTaps, labels, reason: 'Every action click lands$why.');
     expect(expandCalls.length, 2, reason: 'Action clicks do not toggle$why.');
-    expect(leadRects(tester), before, reason: 'Nothing moved$why.');
+    expect(leadRects(tester), hovered, reason: 'Nothing moved$why.');
     await gesture.removePointer();
     hoverEventStream.add(null);
     await tester.pumpAndSettle();
+    expect(leadRects(tester), before,
+        reason: 'Leaving the row restores its resting layout$why.');
+    return hoveredChipShown;
   }
 
   // Down to the prototype's 248px minimum pane, up to a wide pane.
@@ -378,10 +402,12 @@ void main() {
   ]) {
     for (final (rowLabel, path, renderedPath) in rows) {
       testWidgets(
-          'width sweep, $rowLabel, $actionsLabel: nothing moves on hover',
+          'width sweep, $rowLabel, $actionsLabel: full width at rest, actions '
+          'in the row on hover',
           (tester) async {
         setViewport(tester, const Size(1000, 300));
         final chipSeen = <double, bool>{};
+        final hoveredChipSeen = <double, bool>{};
         for (final width in widths) {
           expandCalls.clear();
           selectCalls.clear();
@@ -391,7 +417,7 @@ void main() {
               path: path,
               renderedPath: renderedPath,
               labels: labels);
-          await hoverToggleAndClick(tester, path,
+          hoveredChipSeen[width] = await hoverToggleAndClick(tester, path,
               labels: labels, context: '${width}px');
           chipSeen[width] = chipShown(tester);
         }
@@ -402,8 +428,11 @@ void main() {
             reason: 'The wide pane shows the To Do chip.');
         expect(find.text('To Do'), findsOneWidget);
         if (rowLabel == 'long name') {
-          expect(chipSeen[248.0], isFalse,
-              reason: 'The narrowest pane hides the chip.');
+          expect(chipSeen[248.0], isTrue,
+              reason: 'At rest the narrowest pane has room for the chip.');
+          expect(hoveredChipSeen[248.0], isFalse,
+              reason: 'With the actions showing, the narrowest pane hides '
+                  'the chip.');
         }
         expect(tester.takeException(), isNull);
       });
@@ -438,62 +467,65 @@ void main() {
     expect(sawTruncated, isTrue);
   });
 
-  testWidgets('delayed PDF detection fills the reserved slot in place',
-      (tester) async {
+  testWidgets(
+      'delayed PDF detection adds its button in the row; the title gives up '
+      'its width and … keeps its x', (tester) async {
     setViewport(tester, const Size(1000, 300));
-    const path = GoalPath(['long']);
+    const path = GoalPath(['leaf']);
     final pdfReady = ValueNotifier(false);
     addTearDown(pdfReady.dispose);
     await pumpRow(tester,
-        paneWidth: 360, path: path, labels: _pdfActions, pdfReady: pdfReady);
-    final before = leadRects(tester);
+        paneWidth: 360,
+        path: path,
+        renderedPath: const GoalPath(['g0', 'mid', 'hidden', 'near', 'leaf']),
+        labels: _pdfActions,
+        pdfReady: pdfReady);
+    final rest = leadRects(tester);
+    expectFillsRow(tester, rest, ' (PDF row at rest)');
 
     final gesture = await createMouse(tester);
-    await moveMouse(tester, gesture, before['arrow']!.center);
+    await moveMouse(tester, gesture, rest['arrow']!.center);
     expect(action('PDF'), findsNothing);
-    expect(leadRects(tester), before);
-    expectActionsInReservedStrip(tester, before, 4);
-    final pending = {
-      for (final label in ['Work on', 'Done', 'More'])
-        label: tester.getRect(action(label)),
-    };
+    expectActionsInRow(tester, leadRects(tester), 3, ' (before detection)');
 
     pdfReady.value = true;
     await tester.pumpAndSettle();
     expect(action('PDF'), findsOneWidget);
-    expect(leadRects(tester), before,
-        reason: 'PDF detection landing during hover moves nothing.');
-    for (final MapEntry(:key, :value) in pending.entries) {
-      expect(tester.getRect(action(key)), value,
-          reason: '$key keeps its place when PDF detection lands.');
-    }
-    expectActionsInReservedStrip(tester, before, 4);
+    final detected = leadRects(tester);
+    expectActionsInRow(tester, detected, 4, ' (after detection)');
+    expectChipThenArrow(detected, ' (after detection)');
+    expect(detected['omission0']?.left,
+        moreOrLessEquals(rest['omission0']!.left),
+        reason: '… keeps its x when PDF detection lands.');
     await clickAt(tester, gesture, tester.getCenter(action('PDF')));
     expect(actionTaps, ['PDF']);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a toolbar wider than its reservation still yields to the arrow',
-      (tester) async {
+  testWidgets(
+      'a row too narrow for the actions still keeps the arrow visible and '
+      'clickable', (tester) async {
     setViewport(tester, const Size(1000, 300));
     const path = GoalPath(['long']);
-    await pumpRow(tester,
-        paneWidth: 320, path: path, labels: _pdfActions, reserveSlots: 3);
-    final before = leadRects(tester);
+    // Bullet (40) + arrow (32) + four actions and padding (144) > 200.
+    await pumpRow(tester, paneWidth: 200, path: path, labels: _pdfActions);
     final gesture = await createMouse(tester);
-    await moveMouse(tester, gesture, before['arrow']!.center);
-    expect(leadRects(tester), before);
-    final toolbar = tester.getRect(find.byKey(_toolbarKey));
-    expect(toolbar.overlaps(before['arrow']!), isFalse);
-    expect(isTopHit(tester, arrow(), before['arrow']!.center), isTrue);
-    for (final label in _pdfActions) {
-      await clickAt(tester, gesture, tester.getCenter(action(label)));
-    }
-    expect(actionTaps, _pdfActions);
+    await moveMouse(tester, gesture, leadRects(tester)['arrow']!.center);
+    final hovered = leadRects(tester);
+    final row = tester.getRect(find.byType(GoalItemWidget));
+    expect(find.byKey(_toolbarKey), findsOneWidget);
+    // The actions end at the arrow's left edge where they can, and never
+    // start before the row; the arrow paints and hit-tests above them.
+    expect(hovered['arrow']!.left, greaterThanOrEqualTo(row.left));
+    expect(hovered['arrow']!.right, lessThanOrEqualTo(row.right));
+    final arrowPoint = hovered['arrow']!.center;
+    expect(isTopHit(tester, arrow(), arrowPoint), isTrue);
+    await clickAt(tester, gesture, arrowPoint);
+    expect(expandCalls, [path]);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('narrow viewport reserves nothing and shows no actions',
+  testWidgets('narrow viewport shows no actions',
       (tester) async {
     setViewport(tester, const Size(420, 300));
     const path = GoalPath(['long']);
@@ -511,7 +543,7 @@ void main() {
     expect(expandCalls, [path, path]);
   });
 
-  testWidgets('touch keeps the reserved layout and toggles both ways',
+  testWidgets('touch uses the full row width and toggles both ways',
       (tester) async {
     setViewport(tester, const Size(1000, 300));
     hasMouseProvider.add(false);
@@ -519,8 +551,8 @@ void main() {
     await pumpRow(tester, paneWidth: 280, path: path);
     final before = leadRects(tester);
     final row = tester.getRect(find.byType(GoalItemWidget));
-    expect(before['arrow']!.right,
-        lessThanOrEqualTo(row.right - _trailingPadding - 3 * _slot + 0.01));
+    expect(before['arrow']!.right, moreOrLessEquals(row.right),
+        reason: 'With no hover the title, chip and arrow fill the row.');
     await tester.tap(arrow());
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.arrow_drop_down), findsOneWidget);
@@ -530,6 +562,21 @@ void main() {
     expect(leadRects(tester), before);
     expect(find.byKey(_toolbarKey), findsNothing);
   });
+}
+
+/// Where the row's members could reach: the lead's (bullet and title)
+/// width budget from `GoalRowLayout`, then the chip and the arrow. A title
+/// that truncates fills its budget; a short one, or a path of whole crumbs,
+/// ends short of it. Where the name keeps a minimum width and the chip is
+/// hidden to make room, the budget runs past the row's edge.
+double _budgetEnd(WidgetTester tester, Map<String, Rect> lead) {
+  final leadRow = find
+      .descendant(of: find.byType(GoalRowLayout), matching: find.byType(Row))
+      .first;
+  return tester.getTopLeft(leadRow).dx +
+      tester.renderObject<RenderBox>(leadRow).constraints.maxWidth +
+      tester.getSize(find.byType(CurrentStatusChip)).width +
+      lead['arrow']!.width;
 }
 
 double _naturalWidth(WidgetTester tester, String text) {
