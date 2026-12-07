@@ -3,6 +3,7 @@ import 'dart:isolate';
 
 import 'package:goals_core/model.dart';
 import 'package:goals_core/sync.dart';
+import 'package:hlc/hlc.dart';
 import 'package:test/test.dart';
 
 final _time = DateTime.utc(2026, 10, 3);
@@ -22,10 +23,16 @@ GoalDelta _parent(String child, String? parent,
     );
 
 Future<SyncClient> _client(
-    {MemoryPersistenceService? persistence, bool seed = true}) async {
+    {MemoryPersistenceService? persistence,
+    bool seed = true,
+    String? clientId,
+    DateTime Function()? clock}) async {
+  final localStore = MemoryLocalStore();
+  if (clientId != null) localStore.repo.clientId = clientId;
   final client = SyncClient(
-      localStore: MemoryLocalStore(),
-      persistenceService: persistence ?? MemoryPersistenceService());
+      localStore: localStore,
+      persistenceService: persistence ?? MemoryPersistenceService(),
+      clock: clock);
   await client.init();
   if (seed) {
     await client.modifyGoals([
@@ -297,62 +304,110 @@ void main() {
     expect(client.stateSubject.value['a']!.subGoalIds, isEmpty);
   });
 
-  test(
-      'two devices: A→B on one, B→A on the other, both converge acyclic '
-      'after sync', () async {
-    final persistence = _SharedPersistence();
-    addTearDown(persistence.dispose);
-    final first = await _client(persistence: persistence);
-    addTearDown(first.dispose);
-    await first.sync();
-    // Ensure the second client starts with a strictly later wall-clock time
-    // so its logical clock comes after the first client's seeded edits.
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-    final second = await _client(persistence: persistence, seed: false);
-    addTearDown(second.dispose);
-    await second.sync();
-    expect(second.stateSubject.value.keys, containsAll(['a', 'b', 'old', 'root']));
-    expect(_edges(first.stateSubject.value), _emptyEdges);
-    expect(_edges(second.stateSubject.value), _emptyEdges);
-
-    // Partition delivery so each device performs its edit without seeing
-    // the opposing relationship.
-    persistence.pauseDelivery();
-
-    await first.modifyGoal(_parent('a', 'b'));
-
-    // Before the second device makes its edit, assert it has not seen A→B.
-    expect(_edges(second.stateSubject.value), _emptyEdges,
-        reason: 'second device has not seen A→B while partitioned');
-    expect(_edges(first.stateSubject.value), _acyclicAUnderB,
-        reason: 'first device accepted its local A→B edit');
-
-    await second.modifyGoal(_parent('b', 'a'));
-
-    // Assert both devices independently accepted opposite locally valid edges.
-    expect(_edges(second.stateSubject.value), _acyclicBUnderA,
-        reason: 'second device accepted its local B→A edit');
-    expect(_edges(first.stateSubject.value), _acyclicAUnderB,
-        reason: 'first device still has not seen B→A');
-
-    // Restore delivery and sync until both devices receive all ops.
-    persistence.resumeDelivery();
-
-    bool delivered(SyncClient client) =>
-        client.stateSubject.value['a']!.log.any((e) => e.id == 'a-b-add') &&
-        client.stateSubject.value['b']!.log.any((e) => e.id == 'b-a-add');
-    for (var i = 0; i < 20 && !(delivered(first) && delivered(second)); i++) {
-      await second.sync();
+  // Pins both clocks and both client IDs. Keeps the old expectation that
+  // the first call wins in every ordering.
+  final t1 = DateTime.utc(2026, 12, 7, 12);
+  final t1Plus = t1.add(const Duration(milliseconds: 1));
+  for (final (name, firstId, secondId, firstAt, secondAt, winner) in [
+    ('first edit 1 ms earlier, first ID lower', 'aaaa', 'zzzz', t1, t1Plus,
+        _acyclicAUnderB),
+    ('first edit 1 ms earlier, first ID higher', 'zzzz', 'aaaa', t1, t1Plus,
+        _acyclicAUnderB),
+    ('second edit 1 ms earlier (clock skew)', 'aaaa', 'zzzz', t1Plus, t1,
+        _acyclicAUnderB),
+    ('same millisecond, first ID lower', 'aaaa', 'zzzz', t1, t1,
+        _acyclicAUnderB),
+    ('same millisecond, first ID higher', 'zzzz', 'aaaa', t1, t1,
+        _acyclicAUnderB),
+  ]) {
+    test(
+        'two devices: A→B on one, B→A on the other, both converge acyclic '
+        'after sync ($name)', () async {
+      final setupAt = DateTime.utc(2026, 12, 7, 11);
+      var firstNow = setupAt;
+      var secondNow = setupAt;
+      final persistence = _SharedPersistence();
+      addTearDown(persistence.dispose);
+      final first = await _client(
+          persistence: persistence,
+          clientId: firstId,
+          clock: () => firstNow);
+      addTearDown(first.dispose);
       await first.sync();
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+      final second = await _client(
+          persistence: persistence,
+          seed: false,
+          clientId: secondId,
+          clock: () => secondNow);
+      addTearDown(second.dispose);
+      await second.sync();
+      expect(first.localStore.clientId, firstId);
+      expect(second.localStore.clientId, secondId);
+      expect(second.stateSubject.value.keys,
+          containsAll(['a', 'b', 'old', 'root']));
+      expect(_edges(first.stateSubject.value), _emptyEdges);
+      expect(_edges(second.stateSubject.value), _emptyEdges);
 
-    for (final client in [first, second]) {
-      expect(delivered(client), isTrue,
-          reason: 'both devices have received both ops');
-      expect(_edges(client.stateSubject.value), _acyclicAUnderB,
-          reason:
-              'both devices converge to the acyclic graph of the earlier edit');
-    }
-  });
+      // Partition delivery so each device performs its edit without seeing
+      // the opposing relationship.
+      persistence.pauseDelivery();
+
+      firstNow = firstAt;
+      await first.modifyGoal(_parent('a', 'b'));
+
+      // Before the second device makes its edit, assert it has not seen A→B.
+      expect(_edges(second.stateSubject.value), _emptyEdges,
+          reason: 'second device has not seen A→B while partitioned');
+      expect(_edges(first.stateSubject.value), _acyclicAUnderB,
+          reason: 'first device accepted its local A→B edit');
+
+      secondNow = secondAt;
+      await second.modifyGoal(_parent('b', 'a'));
+
+      // Assert both devices independently accepted opposite locally valid
+      // edges.
+      expect(_edges(second.stateSubject.value), _acyclicBUnderA,
+          reason: 'second device accepted its local B→A edit');
+      expect(_edges(first.stateSubject.value), _acyclicAUnderB,
+          reason: 'first device still has not seen B→A');
+
+      HLC editHlc(String goalId, String entryId) =>
+          HLC.unpack(persistence.ops
+              .whereType<DeltaOp>()
+              .singleWhere((op) =>
+                  op.delta.id == goalId && op.delta.logEntry?.id == entryId)
+              .hlcTimestamp);
+      final aUnderB = editHlc('a', 'a-b-add');
+      final bUnderA = editHlc('b', 'b-a-add');
+      expect((aUnderB.timestamp, aUnderB.node),
+          (firstAt.millisecondsSinceEpoch, firstId),
+          reason: 'first edit is stamped by its controlled clock and ID');
+      expect((bUnderA.timestamp, bUnderA.node),
+          (secondAt.millisecondsSinceEpoch, secondId),
+          reason: 'second edit is stamped by its controlled clock and ID');
+      expect(aUnderB.count, bUnderA.count,
+          reason: 'only the timestamp or the client ID orders the edits');
+
+      // Restore delivery and sync until both devices receive all ops.
+      firstNow = secondNow = t1.add(const Duration(seconds: 1));
+      persistence.resumeDelivery();
+
+      bool delivered(SyncClient client) =>
+          client.stateSubject.value['a']!.log.any((e) => e.id == 'a-b-add') &&
+          client.stateSubject.value['b']!.log.any((e) => e.id == 'b-a-add');
+      for (var i = 0; i < 20 && !(delivered(first) && delivered(second)); i++) {
+        await second.sync();
+        await first.sync();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+
+      for (final client in [first, second]) {
+        expect(delivered(client), isTrue,
+            reason: 'both devices have received both ops');
+        expect(_edges(client.stateSubject.value), winner,
+            reason: 'both devices converge to the acyclic graph of the '
+                'first edit');
+      }
+    });
+  }
 }
