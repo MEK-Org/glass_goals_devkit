@@ -1,10 +1,13 @@
 // glass_goals#537: the hover actions are ordinary members of the goal row
 // again. At rest the path, status chip and expansion arrow use the row's
 // whole width (no space is held back for the actions, Download PDF
-// included). On hover the actions join the row at its trailing edge and the
-// path gives up only the width they need, contracting from the start, so the
-// leading `…` stays at the left edge. The arrow stays visible and clickable,
-// and a row being edited inline does not move under the caret.
+// included). On hover the actions join the row and the path gives up only
+// the width they need, contracting from the start, so the leading `…` stays
+// at the left edge. The arrow stays where it rests, visible and clickable:
+// the actions go after it when they fit there, else right before it. A row
+// being edited inline does not move under the caret.
+import 'dart:async' show Timer;
+
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -27,7 +30,8 @@ import 'package:goals_ui_core/core.dart'
         worldContextProvider;
 import 'package:goals_widgets/goals_widgets.dart'
     show Breadcrumb, CurrentStatusChip, GoalItemWidget, GoalNameField;
-import 'package:goals_widgets/src/goal_row_layout.dart' show GoalRowLayout;
+import 'package:goals_widgets/src/goal_row_layout.dart'
+    show GoalRowLayout, RenderGoalRowLayout;
 
 import 'support/goal_name_field.dart';
 
@@ -63,15 +67,56 @@ class _Toolbar extends StatelessWidget {
       );
 }
 
+/// A toolbar whose Download PDF button lands after it first shows, as the
+/// app's does once its PDF check returns.
+class _LateToolbar extends StatefulWidget {
+  const _LateToolbar({required this.rowKey, required this.onTap});
+
+  final String rowKey;
+  final void Function(String row, String label) onTap;
+
+  static const delay = Duration(milliseconds: 300);
+
+  @override
+  State<_LateToolbar> createState() => _LateToolbarState();
+}
+
+class _LateToolbarState extends State<_LateToolbar> {
+  late final Timer _timer;
+  var _pdf = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(_LateToolbar.delay, () => setState(() => _pdf = true));
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _Toolbar(
+      rowKey: widget.rowKey,
+      labels: _pdf ? _pdfActions : _threeActions,
+      onTap: widget.onTap);
+}
+
 const _threeActions = ['Work on', 'Done', 'More'];
 const _pdfActions = ['PDF', 'Work on', 'Done', 'More'];
 
 class _Row {
-  const _Row(this.key, this.path, {this.rendered, this.labels = _threeActions});
+  const _Row(this.key, this.path,
+      {this.rendered, this.labels = _threeActions, this.latePdf = false});
   final String key;
   final GoalPath path;
   final GoalPath? rendered;
   final List<String> labels;
+
+  /// Download PDF lands after the toolbar first shows ([labels] unused).
+  final bool latePdf;
 }
 
 /// Desktop web: the app's platform, where hover and inline editing apply.
@@ -142,9 +187,10 @@ void main() {
   const ancestors = ['root', 'part', 'chapter', 'section'];
   GoalPath rendered(String leaf) => GoalPath([...ancestors, leaf]);
 
-  _Row pathRow(String key, String leaf, {List<String> labels = _threeActions}) =>
+  _Row pathRow(String key, String leaf,
+          {List<String> labels = _threeActions, bool latePdf = false}) =>
       _Row(key, GoalPath(['container', leaf]),
-          rendered: rendered(leaf), labels: labels);
+          rendered: rendered(leaf), labels: labels, latePdf: latePdf);
 
   Future<void> pumpRows(
     WidgetTester tester, {
@@ -198,11 +244,18 @@ void main() {
                           path: row.path,
                           renderedPath: row.rendered,
                           hasRenderableChildren: true,
-                          hoverActionsBuilder: (_) => _Toolbar(
-                            rowKey: row.key,
-                            labels: row.labels,
-                            onTap: (r, label) => actionTaps.add('$r:$label'),
-                          ),
+                          hoverActionsBuilder: (_) => row.latePdf
+                              ? _LateToolbar(
+                                  rowKey: row.key,
+                                  onTap: (r, label) =>
+                                      actionTaps.add('$r:$label'),
+                                )
+                              : _Toolbar(
+                                  rowKey: row.key,
+                                  labels: row.labels,
+                                  onTap: (r, label) =>
+                                      actionTaps.add('$r:$label'),
+                                ),
                         ),
                     ],
                   ),
@@ -228,18 +281,34 @@ void main() {
   Rect? rectOf(WidgetTester tester, Finder finder) =>
       finder.evaluate().isEmpty ? null : tester.getRect(finder);
 
+  bool statusShown(WidgetTester tester, String key) => tester
+      .renderObject<RenderGoalRowLayout>(inRow(key, find.byType(GoalRowLayout)))
+      .statusShown;
+
   /// What the row draws besides its actions: each visible crumb (or the
-  /// name), the `…`, the status chip and the arrow.
+  /// name), the `…`, the status chip (unless hidden for lack of room) and
+  /// the arrow.
+  /// The crumbs drawn in the row itself, not those listed in its `…`
+  /// popover (which hangs below the row but belongs to it).
+  List<Rect> crumbRects(WidgetTester tester, String key) {
+    final row = tester.getRect(rowFinder(key));
+    return [
+      for (final element in inRow(key, find.byType(Breadcrumb)).evaluate())
+        if (tester.getRect(find.byWidget(element.widget)) case final rect
+            when row.contains(rect.center))
+          rect,
+    ];
+  }
+
   Map<String, Rect> leadRects(WidgetTester tester, String key) => {
-        for (final (i, element)
-            in inRow(key, find.byType(Breadcrumb)).evaluate().indexed)
-          'crumb$i': tester.getRect(find.byWidget(element.widget)),
+        for (final (i, rect) in crumbRects(tester, key).indexed)
+          'crumb$i': rect,
         if (inRow(key, find.byType(Breadcrumb)).evaluate().isEmpty &&
             inRow(key, find.byType(GoalNameField)).evaluate().isEmpty)
           'name': tester.getRect(inRow(key, find.byType(Text)).first),
         if (rectOf(tester, omission(key)) case final rect?) '…': rect,
         if (rectOf(tester, inRow(key, find.byType(CurrentStatusChip)))
-            case final rect?)
+            case final rect? when statusShown(tester, key))
           'chip': rect,
         'arrow': tester.getRect(arrow(key)),
       };
@@ -323,29 +392,46 @@ void main() {
     }
   }
 
-  /// 2 and 3. The actions sit in the row at its trailing edge, after the
-  /// arrow; the path gave up only their width; the arrow is clear of them.
+  /// 2 and 3. The actions sit in the row: at its trailing edge, after the
+  /// arrow, when they fit there, else right before the arrow, which stays at
+  /// its resting x. The path gave up only their width and nothing overlaps.
   /// With [truncated], the row's last crumb or name is cut short, so the
-  /// arrow sits right before the actions.
+  /// arrow rests at the row's trailing edge and the actions sit before it.
   void expectActionsInRow(
       WidgetTester tester, String key, List<String> labels, String why,
       {bool truncated = false}) {
     final row = tester.getRect(rowFinder(key));
     final bar = tester.getRect(toolbar(key));
     final lead = leadRects(tester, key);
+    final arrowRect = lead['arrow']!;
     expect(bar.width, moreOrLessEquals(labels.length * _slot),
         reason: 'The toolbar is as wide as its visible buttons$why.');
-    expect(bar.right, moreOrLessEquals(row.right - _trailingPadding),
-        reason: 'The actions end at the row trailing padding$why.');
+    final afterArrow = arrowRect.right <= bar.left + 0.01;
+    if (afterArrow) {
+      expect(bar.right, moreOrLessEquals(row.right - _trailingPadding),
+          reason: 'After the arrow, the actions end at the row trailing '
+              'padding$why.');
+    } else {
+      expect(bar.right, moreOrLessEquals(arrowRect.left - _trailingPadding),
+          reason: 'Otherwise the actions end, with their trailing padding, '
+              'at the arrow$why.');
+    }
     for (final MapEntry(:key, :value) in lead.entries) {
+      if (key == 'arrow') continue;
       expect(value.right, lessThanOrEqualTo(bar.left + 0.01),
           reason: '$key ends before the actions$why.');
     }
-    expect(bar.left - budgetEnd(tester, key), lessThan(0.01),
+    final arrowWidth = arrowRect.width;
+    expect(
+        bar.left -
+            (budgetEnd(tester, key) - (afterArrow ? 0.0 : arrowWidth)),
+        lessThan(0.01),
         reason: 'The row gives up only the width the buttons need$why.');
     if (truncated) {
-      expect(bar.left - lead['arrow']!.right, lessThan(1.0),
-          reason: 'The arrow sits right before the buttons$why.');
+      expect(afterArrow, isFalse,
+          reason: 'The actions sit before the arrow of a long row$why.');
+      expect(row.right - arrowRect.right, lessThan(1.0),
+          reason: 'The arrow stays at the trailing edge where it rests$why.');
     }
   }
 
@@ -622,4 +708,91 @@ void main() {
     expect(toolbar('a'), findsNothing);
     expect(isTopHit(tester, arrow('a'), tester.getCenter(arrow('a'))), isTrue);
   }, variant: _desktop);
+
+  // Product pass on #537: someone aims at the arrow they can see on a row at
+  // rest. Entering the row shows the buttons; they must not slide the arrow
+  // out from under the pointer, so the click that follows, with no further
+  // movement, expands the row instead of pressing a button.
+  for (final (paneLabel, paneWidth) in [('wide', 900.0), ('narrow', 420.0)]) {
+    for (final (actionsLabel, labels, latePdf) in [
+      ('without Download PDF', _threeActions, false),
+      ('with Download PDF', _pdfActions, false),
+      ('with Download PDF landing after hover', _threeActions, true),
+    ]) {
+      testWidgets(
+          '$paneLabel pane, $actionsLabel: approaching the resting arrow from '
+          'outside the row and clicking without moving again expands the row '
+          'on the first click (#537 product pass)', (tester) async {
+        final rows = [
+          // Its last crumb truncates.
+          pathRow('f', 'long', labels: labels, latePdf: latePdf),
+          // A long name that is not a path.
+          _Row('n', const GoalPath(['long']), labels: labels, latePdf: latePdf),
+          // Whole crumbs: fits the wide pane at rest, not beside the buttons.
+          pathRow('a', 'leaf', labels: labels, latePdf: latePdf),
+          // Short: the buttons fit after the arrow.
+          _Row('s', const GoalPath(['leaf']), labels: labels, latePdf: latePdf),
+        ];
+        await pumpRows(tester, paneWidth: paneWidth, rows: rows);
+        final gesture = await createMouse(tester);
+        final why = ' ($paneLabel, $actionsLabel)';
+
+        for (final row in rows) {
+          final rowRect = tester.getRect(rowFinder(row.key));
+          // Outside the row, level with it, past the pane's trailing edge.
+          await moveMouse(
+              tester, gesture, Offset(paneWidth + 40, rowRect.center.dy));
+          expect(toolbar(row.key), findsNothing,
+              reason: 'The row is at rest before the approach$why.');
+          final resting = tester.getRect(arrow(row.key));
+          final aim = resting.center;
+
+          await moveMouse(tester, gesture, aim);
+          expect(toolbar(row.key), findsOneWidget,
+              reason: 'Entering ${row.key} shows its buttons$why.');
+          if (latePdf || labels.contains('PDF')) {
+            expect(action(row.key, 'PDF'), findsOneWidget,
+                reason: 'Download PDF has landed before the click$why.');
+          }
+          final hovered = tester.getRect(arrow(row.key));
+          final arrowUnderPointer = isTopHit(tester, arrow(row.key), aim);
+
+          final expandsBefore = expandCalls.length;
+          await heldClick(tester, gesture, aim);
+          await tester.pumpAndSettle();
+          expect(actionTaps, isEmpty,
+              reason: 'The click on ${row.key} pressed no button$why.');
+          expect(expandCalls.skip(expandsBefore), [row.path],
+              reason: 'The first click expands ${row.key}$why.');
+          expect(arrowUnderPointer, isTrue,
+              reason: 'The pointer was still on ${row.key}\'s arrow$why.');
+          expect((hovered.left, hovered.right), (resting.left, resting.right),
+              reason: 'The buttons leave ${row.key}\'s arrow where it '
+                  'rested$why.');
+          expect(
+              find.descendant(
+                  of: rowFinder(row.key),
+                  matching: find.byIcon(Icons.arrow_drop_down)),
+              findsOneWidget,
+              reason: '${row.key} shows as expanded$why.');
+
+          // The title gave up the buttons' width, and nothing overlaps.
+          final bar = tester.getRect(toolbar(row.key));
+          for (final MapEntry(:key, :value)
+              in leadRects(tester, row.key).entries) {
+            if (key == 'arrow') continue;
+            expect(value.right, lessThanOrEqualTo(bar.left + 0.01),
+                reason: '${row.key} $key ends before the buttons$why.');
+          }
+          final arrowNow = tester.getRect(arrow(row.key));
+          expect(
+              arrowNow.left >= bar.right - 0.01 ||
+                  arrowNow.right <= bar.left + 0.01,
+              isTrue,
+              reason: "${row.key}'s arrow is clear of the buttons$why.");
+        }
+        expect(tester.takeException(), isNull);
+      }, variant: _desktop);
+    }
+  }
 }
