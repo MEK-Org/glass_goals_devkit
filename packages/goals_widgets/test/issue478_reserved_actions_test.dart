@@ -9,6 +9,8 @@
 //   keeps its x;
 // - the arrow sits right after the visible title and chip, clear of the
 //   actions, and stays clickable, at any width.
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -509,7 +511,9 @@ void main() {
           'bullet, its drag target and every action stay usable on hover',
           (tester) async {
         setViewport(tester, const Size(1000, 300));
-        for (final width in const [248.0, 264.0, 280.0, 320.0]) {
+        for (final width in const [
+          184.0, 200.0, 216.0, 232.0, 248.0, 264.0, 280.0, 320.0
+        ]) {
           final why = ' (${width}px)';
           final path = GoalPath([name]);
           expandCalls.clear();
@@ -527,11 +531,39 @@ void main() {
           await moveMouse(tester, gesture, before['arrow']!.center);
           expect(find.byKey(_toolbarKey), findsOneWidget);
           final hovered = leadRects(tester);
-          expect(hovered['arrow'], before['arrow'],
-              reason: 'The arrow stays under the pointer$why.');
+          final bar = tester.getRect(find.byKey(_toolbarKey));
+          final row = tester.getRect(find.byType(GoalItemWidget));
+          // The actions start past the bullet's dot (uiUnit(7)); their blank
+          // trailing padding may go under the arrow.
+          const actionsMinLeft = 28.0;
+          final fitsBeforeRestingArrow =
+              actionsMinLeft + labels.length * _slot <=
+                  before['arrow']!.left + 0.01;
+          if (fitsBeforeRestingArrow) {
+            expect(hovered['arrow'], before['arrow'],
+                reason: 'The arrow stays under the pointer$why.');
+          } else {
+            // Only where no placement keeps both the bullet and the buttons
+            // clear does the arrow move, right and as little as it must.
+            expect(hovered['arrow']!.left,
+                greaterThanOrEqualTo(before['arrow']!.left),
+                reason: 'The arrow moves only right$why.');
+            expect(hovered['arrow']!.right, lessThanOrEqualTo(row.right + 0.01),
+                reason: 'The arrow stays in the row$why.');
+            expect(
+                hovered['arrow']!.left,
+                moreOrLessEquals(math.min(actionsMinLeft + labels.length * _slot,
+                    row.right - hovered['arrow']!.width)),
+                reason: 'The arrow moves no further than the buttons need$why.');
+          }
+          expect(bar.left, greaterThanOrEqualTo(actionsMinLeft - 0.01),
+              reason: 'The actions start past the bullet$why.');
+          if (hovered['arrow']!.left >= bar.right - 0.01) {
+            expect(isTopHit(tester, arrow(), hovered['arrow']!.center), isTrue,
+                reason: 'The arrow is reachable$why.');
+          }
           expect(tester.getRect(handle), restingHandle,
               reason: 'The bullet keeps its place$why.');
-          final bar = tester.getRect(find.byKey(_toolbarKey));
           final dot = Rect.fromCenter(
               center: restingHandle.center, width: 6, height: 6);
           expect(bar.overlaps(dot), isFalse,

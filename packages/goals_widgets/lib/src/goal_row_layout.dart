@@ -17,12 +17,15 @@ enum GoalRowSlot { lead, status, arrow, actions }
 /// row's trailing edge they go there and nothing else moves. Otherwise they
 /// sit right before the resting arrow, and their width comes from the lead
 /// and status only: the name or breadcrumb contracts to make room and
-/// nothing is covered. The status keeps its natural width and the name
+/// nothing is covered. They never start before [actionsMinLeft] (past the
+/// visible bullet, so a pointer aimed at it still reaches the bullet and its
+/// drag target), but their blank [actionsEndPadding] may go under the arrow;
+/// only where that still leaves too little room does the arrow move right,
+/// as little as it must, never past the row's end. The status keeps its natural width and the name
 /// truncates, but the name keeps at least [nameMinWidth] (or its natural
 /// width, if smaller); when the status no longer fits beside it, the status
 /// is hidden rather than clipped, and the name takes its room. In a row too
-/// narrow for the lead's minimum, the arrow and the actions, the actions
-/// still end at the arrow's left edge (never before the row's start), and
+/// narrow even for that, the actions still start at [actionsMinLeft], and
 /// the arrow paints and hit-tests above them, so it stays visible and
 /// clickable. A row without an arrow puts the actions at its trailing edge.
 ///
@@ -45,10 +48,14 @@ class GoalRowLayout
     this.nameMinWidth = 0,
     this.leadKeepWidth = 0,
     this.leadEndPadding = 0,
+    this.actionsMinLeft = 0,
+    this.actionsEndPadding = 0,
   })  : assert(leadMinWidth >= 0),
         assert(nameMinWidth >= 0),
         assert(leadKeepWidth >= 0),
-        assert(leadEndPadding >= 0);
+        assert(leadEndPadding >= 0),
+        assert(actionsMinLeft >= 0),
+        assert(actionsEndPadding >= 0);
 
   final Widget lead;
   final Widget? status;
@@ -77,6 +84,14 @@ class GoalRowLayout
   /// the lead keeps nothing and gives up all their width.
   final double leadEndPadding;
 
+  /// Where the [actions] start at the earliest: past what the row must keep
+  /// reachable at its start (the visible bullet).
+  final double actionsMinLeft;
+
+  /// Blank width at the [actions]' end (their trailing padding), which may
+  /// go under the arrow where the row is short of room.
+  final double actionsEndPadding;
+
   @override
   Iterable<GoalRowSlot> get slots => GoalRowSlot.values;
 
@@ -96,6 +111,8 @@ class GoalRowLayout
         nameMinWidth: nameMinWidth,
         leadKeepWidth: leadKeepWidth,
         leadEndPadding: leadEndPadding,
+        actionsMinLeft: actionsMinLeft,
+        actionsEndPadding: actionsEndPadding,
       );
 
   @override
@@ -106,7 +123,9 @@ class GoalRowLayout
       ..leadMinWidth = leadMinWidth
       ..nameMinWidth = nameMinWidth
       ..leadKeepWidth = leadKeepWidth
-      ..leadEndPadding = leadEndPadding;
+      ..leadEndPadding = leadEndPadding
+      ..actionsMinLeft = actionsMinLeft
+      ..actionsEndPadding = actionsEndPadding;
   }
 }
 
@@ -118,7 +137,11 @@ class RenderGoalRowLayout extends RenderBox
     double nameMinWidth = 0,
     double leadKeepWidth = 0,
     double leadEndPadding = 0,
+    double actionsMinLeft = 0,
+    double actionsEndPadding = 0,
   })  : _holdActionsWidth = holdActionsWidth,
+        _actionsMinLeft = actionsMinLeft,
+        _actionsEndPadding = actionsEndPadding,
         _leadKeepWidth = leadKeepWidth,
         _leadEndPadding = leadEndPadding,
         _leadMinWidth = leadMinWidth,
@@ -171,6 +194,22 @@ class RenderGoalRowLayout extends RenderBox
     markNeedsLayout();
   }
 
+  double _actionsMinLeft;
+  double get actionsMinLeft => _actionsMinLeft;
+  set actionsMinLeft(double value) {
+    if (value == _actionsMinLeft) return;
+    _actionsMinLeft = value;
+    markNeedsLayout();
+  }
+
+  double _actionsEndPadding;
+  double get actionsEndPadding => _actionsEndPadding;
+  set actionsEndPadding(double value) {
+    if (value == _actionsEndPadding) return;
+    _actionsEndPadding = value;
+    markNeedsLayout();
+  }
+
   double _leadMinWidth;
   double get leadMinWidth => _leadMinWidth;
   set leadMinWidth(double value) {
@@ -208,8 +247,13 @@ class RenderGoalRowLayout extends RenderBox
   Iterable<RenderBox> get children =>
       [_lead, _status, _actions, _arrow].whereType<RenderBox>();
 
-  Iterable<RenderBox> get _visibleChildren =>
-      children.where((child) => child != _status || _statusShown);
+  /// In paint order: the arrow last, above the actions.
+  Iterable<RenderBox> get _visibleChildren => [
+        _lead,
+        if (_statusShown) _status,
+        _actions,
+        _arrow,
+      ].whereType<RenderBox>();
 
   static Size _sizeOf(RenderBox? box, BoxConstraints constraints,
       {required bool dry}) {
@@ -278,6 +322,8 @@ class RenderGoalRowLayout extends RenderBox
     bool statusShown;
     var actionsBeforeArrow = false;
     double? restingArrowLeft;
+    // Where the arrow sits when the actions are before it.
+    double? arrowLeft;
     var restingLeadWidth = 0.0;
     final double width;
     if (constraints.hasBoundedWidth) {
@@ -315,6 +361,20 @@ class RenderGoalRowLayout extends RenderBox
                 actionsWidth >
             constraints.maxWidth + _epsilon;
       }
+      if (actionsBeforeArrow && _actions != null) {
+        // Too little room between the bullet and the resting arrow: the
+        // arrow moves right only as far as the actions' buttons need, never
+        // past the row's end.
+        final needed = actionsMinLeft +
+            actionsWidth -
+            math.min(actionsEndPadding, actionsWidth);
+        if (needed > restingArrowLeft! + _epsilon) {
+          arrowLeft = math.min(
+              needed,
+              math.max(restingArrowLeft,
+                  constraints.maxWidth - arrowSize.width));
+        }
+      }
       final leadAvailable = math.max(
           0.0,
           actionsBeforeArrow
@@ -348,7 +408,7 @@ class RenderGoalRowLayout extends RenderBox
       actions: Size(actionsWidth, height),
       statusShown: statusShown,
       arrowLeft: actionsBeforeArrow
-          ? restingArrowLeft!
+          ? arrowLeft ?? restingArrowLeft!
           : leadSize.width + (statusShown ? statusSize.width : 0.0),
       actionsBeforeArrow: actionsBeforeArrow,
     );
@@ -409,7 +469,7 @@ class RenderGoalRowLayout extends RenderBox
       if (arrow != null &&
           (geometry.actionsBeforeArrow ||
               arrowLeft + arrowSize.width > left)) {
-        left = arrowLeft - actions.size.width;
+        left = math.max(actionsMinLeft, arrowLeft - actions.size.width);
       }
       (actions.parentData! as BoxParentData).offset =
           Offset(math.max(0.0, left), 0);

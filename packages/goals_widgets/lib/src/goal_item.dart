@@ -612,6 +612,12 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                   ? uiUnit(10) + PathBreadcrumb.leadingOmissionWidth
                   : 0,
               leadEndPadding: PathBreadcrumb.trailingPadding,
+              // The actions stay clear of the visible bullet (its dot ends
+              // at uiUnit(5.75) in its uiUnit(10) box), so a pointer aimed
+              // at it still reaches the bullet and its drag target (#537
+              // product pass).
+              actionsMinLeft: uiUnit(7),
+              actionsEndPadding: _hoverActionsTrailingPadding,
               lead: Row(mainAxisSize: MainAxisSize.min, children: [
                         widget.dragHandle == GoalItemDragHandle.bullet &&
                                 !this._editing
