@@ -592,16 +592,32 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
           ),
           child: Padding(
             padding: widget.padding,
-            // The hover actions join the row at its trailing edge and the
-            // name or breadcrumb contracts to make room; at rest the row uses
-            // its full width. The expansion arrow stays anchored to the right
-            // edge of the name, before the actions (glass_goals#537). During
+            // The hover actions join the row and the name or breadcrumb
+            // contracts to make room; at rest the row uses its full width.
+            // The expansion arrow stays where it rests, so a pointer aimed
+            // at it is still on it once the actions show: they go after it
+            // when they fit, else right before it (glass_goals#537). During
             // an inline edit the row holds the actions' width, so the text
             // under the caret never reflows as they come and go.
             child: GoalRowLayout(
               holdActionsWidth: _editing || _crumbEditing,
               leadMinWidth: uiUnit(goal == null ? 40 : 10),
               nameMinWidth: uiUnit(12),
+              // A path keeps its `… >` (after the bullet) when the actions
+              // sit before the arrow, so a user aiming at `…` still finds it
+              // (#537 review on DevKit #80).
+              leadKeepWidth: goal != null &&
+                      !_editing &&
+                      (widget.renderedPath?.length ?? 1) > 1
+                  ? uiUnit(10) + PathBreadcrumb.leadingOmissionWidth
+                  : 0,
+              leadEndPadding: PathBreadcrumb.trailingPadding,
+              // The actions stay clear of the visible bullet (its dot ends
+              // at uiUnit(5.75) in its uiUnit(10) box), so a pointer aimed
+              // at it still reaches the bullet and its drag target (#537
+              // product pass).
+              actionsMinLeft: uiUnit(7),
+              actionsEndPadding: _hoverActionsTrailingPadding,
               lead: Row(mainAxisSize: MainAxisSize.min, children: [
                         widget.dragHandle == GoalItemDragHandle.bullet &&
                                 !this._editing

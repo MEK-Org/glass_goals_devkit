@@ -550,6 +550,17 @@ class _BreadcrumbState extends State<Breadcrumb> {
 }
 
 class PathBreadcrumb extends StatefulWidget {
+  /// The blank width at the path's end.
+  static const double trailingPadding =
+      _PathBreadcrumbState._rightEdgePadding;
+
+  /// The width that still shows `… >` at the start of an omitted path,
+  /// with its trailing padding (#537 review on DevKit #80).
+  static const double leadingOmissionWidth =
+      _PathBreadcrumbState._rightEdgePadding +
+          _PathBreadcrumbState._omissionWidth +
+          _PathBreadcrumbState._chevronWidth;
+
   static const defaultMaxWidth = 560.0;
 
   final GoalPath renderedPath;
