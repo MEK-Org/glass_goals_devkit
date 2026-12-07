@@ -161,6 +161,12 @@ class Breadcrumb extends StatefulWidget {
   /// crumbs in between.
   final GoalPath? displayedPathRowPath;
 
+  /// What Enter in an [editable] crumb does once its name is saved, while
+  /// the crumb still holds the typing focus: the containing row's own Enter
+  /// action, as Enter in a row's single name runs it (glass_goals#538). A
+  /// click away or Escape never runs it, nor does Enter in the `>` search.
+  final VoidCallback? onSubmitted;
+
   const Breadcrumb({
     super.key,
     this.style,
@@ -174,6 +180,7 @@ class Breadcrumb extends StatefulWidget {
     this.onEditingChanged,
     this.onModifierTap,
     this.displayedPathRowPath,
+    this.onSubmitted,
   });
 
   @override
@@ -410,7 +417,10 @@ class _BreadcrumbState extends State<Breadcrumb> {
     });
   }
 
-  Future<void> _save() async {
+  /// Saves the draft and ends the edit. With [advance] (Enter), then runs
+  /// [Breadcrumb.onSubmitted] if the crumb still held the typing focus, as a
+  /// row's single name does.
+  Future<void> _save({bool advance = false}) async {
     if (!_editing || _saving || _pathSearch.active) return;
     final revision = _editRevision;
     final draft = _draft;
@@ -425,7 +435,10 @@ class _BreadcrumbState extends State<Breadcrumb> {
       }
     }
     if (!mounted || revision != _editRevision) return;
+    final ownedFocus =
+        pathsMatch(textFocusProvider.value, _focusPath) && _focusNode.hasFocus;
     _endEditing();
+    if (advance && ownedFocus) widget.onSubmitted?.call();
   }
 
   void _endEditing() {
@@ -462,7 +475,7 @@ class _BreadcrumbState extends State<Breadcrumb> {
           style: DefaultTextStyle.of(context).style.merge(widget.style),
           shrinkWrap: true,
           wrap: hasMouseProvider.value,
-          onSubmit: _save,
+          onSubmit: () => _save(advance: true),
           onCancel: _onEscape,
           onTapOutside: _onTapOutsideField,
         ),
@@ -588,6 +601,11 @@ class PathBreadcrumb extends StatefulWidget {
   /// only the last crumb takes `>`.
   final GoalPath? displayedPathRowPath;
 
+  /// What Enter in an [editableCrumbs] crumb does after saving its name:
+  /// the row's own Enter action (glass_goals#538); see
+  /// [Breadcrumb.onSubmitted].
+  final VoidCallback? onCrumbSubmitted;
+
   const PathBreadcrumb({
     super.key,
     required this.renderedPath,
@@ -601,6 +619,7 @@ class PathBreadcrumb extends StatefulWidget {
     this.onCrumbEditingChanged,
     this.onCrumbModifierTap,
     this.displayedPathRowPath,
+    this.onCrumbSubmitted,
   });
 
   @override
@@ -768,6 +787,8 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
                         (index == 0 || index == pathLength - 1)
                     ? widget.displayedPathRowPath
                     : null,
+                onSubmitted:
+                    widget.editableCrumbs ? widget.onCrumbSubmitted : null,
               ));
             }
 

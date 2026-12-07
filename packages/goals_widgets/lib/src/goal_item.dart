@@ -665,6 +665,10 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                           // `>` on the row's own goal sets
                                           // the path shown (#505).
                                           displayedPathRowPath: widget.path,
+                                          // Enter in a crumb, once saved,
+                                          // does what Enter in the row's
+                                          // single name does (#538).
+                                          onCrumbSubmitted: widget.onEnter,
                                           onCrumbEditingChanged: (editing) =>
                                               setState(() =>
                                                   _crumbEditing = editing),
