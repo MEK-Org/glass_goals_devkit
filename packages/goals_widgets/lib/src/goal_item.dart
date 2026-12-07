@@ -592,10 +592,11 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
           ),
           child: Padding(
             padding: widget.padding,
-            // The hover actions join the row at its trailing edge and the
-            // name or breadcrumb contracts to make room; at rest the row uses
-            // its full width. The expansion arrow stays anchored to the right
-            // edge of the name, before the actions (glass_goals#537). During
+            // The hover actions join the row and the name or breadcrumb
+            // contracts to make room; at rest the row uses its full width.
+            // The expansion arrow stays where it rests, so a pointer aimed
+            // at it is still on it once the actions show: they go after it
+            // when they fit, else right before it (glass_goals#537). During
             // an inline edit the row holds the actions' width, so the text
             // under the caret never reflows as they come and go.
             child: GoalRowLayout(
