@@ -9,8 +9,9 @@
 //   keeps its x;
 // - the arrow sits right after the visible title and chip, clear of the
 //   actions, and stays clickable, at any width.
-import 'dart:math' as math;
-
+// glass_goals#549: the order never changes with width: title, chip, arrow,
+// then the actions at the trailing edge. The actions never move before the
+// arrow; on hover the arrow moves left with the title instead.
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -237,50 +238,21 @@ void main() {
         'arrow': tester.getRect(arrow()),
       };
 
-  /// The right edge of what [of] draws: its laid-out text (icons included),
-  /// leaving out the breadcrumb's trailing padding and any crumb the row
-  /// collapsed to no width.
-  double inkRight(Finder of) {
-    var right = double.negativeInfinity;
-    for (final element in find
-        .descendant(of: of, matching: find.byType(RichText))
-        .evaluate()) {
-      final box = element.renderObject! as RenderBox;
-      if (!box.hasSize || box.size.width <= 0.5) continue;
-      final rect = box.localToGlobal(Offset.zero) & box.size;
-      if (rect.right > right) right = rect.right;
-    }
-    return right;
-  }
-
   /// Master's order, which #478 keeps (glass_goals#487 review 6142015212):
   /// the name or breadcrumb path, the status chip, then the expand arrow.
   /// A shown chip sits right after the title and the arrow right after the
-  /// chip; with the chip hidden, the arrow sits right after the title. When
-  /// the hover actions do not fit after the resting arrow they sit right
-  /// before it (#537 product pass), between the title or chip and the arrow.
+  /// chip; with the chip hidden, the arrow sits right after the title. The
+  /// hover actions, when they show, come after the arrow (glass_goals#549).
   void expectChipThenArrow(WidgetTester tester, Map<String, Rect> lead,
       String why) {
     final title = lead['path'] ?? lead['name']!;
     final arrowRect = lead['arrow']!;
     final chip = lead['chip'];
     final toolbar = find.byKey(_toolbarKey);
-    final bar = toolbar.evaluate().isEmpty ? null : tester.getRect(toolbar);
-    final beforeArrow = bar != null && bar.right <= arrowRect.left + 0.01;
-    if (chip != null) {
-      expect(chip.left, moreOrLessEquals(title.right),
-          reason: 'The status chip sits right after the title$why.');
-    }
-    if (beforeArrow) {
-      expect(
-          chip?.right ??
-              (lead.containsKey('path')
-                  ? inkRight(find.byType(PathBreadcrumb))
-                  : title.right),
-          lessThanOrEqualTo(bar.left + 0.01),
-          reason: 'The title and chip end before the actions, which sit '
-              'before the arrow$why.');
-      return;
+    if (toolbar.evaluate().isNotEmpty) {
+      expect(arrowRect.right, lessThanOrEqualTo(tester.getRect(toolbar).left + 0.01),
+          reason: 'The arrow comes before the actions, never after them '
+              '(#549)$why.');
     }
     if (chip == null) {
       expect(arrowRect.left, moreOrLessEquals(title.right),
@@ -288,6 +260,8 @@ void main() {
               'title$why.');
       return;
     }
+    expect(chip.left, moreOrLessEquals(title.right),
+        reason: 'The status chip sits right after the title$why.');
     expect(chip.right, lessThanOrEqualTo(arrowRect.left + 0.01),
         reason: 'The status chip comes before the arrow$why.');
     expect(arrowRect.left, moreOrLessEquals(chip.right),
@@ -336,38 +310,24 @@ void main() {
         reason: 'At rest the row holds no room for the actions$why.');
   }
 
-  /// The hover actions sit in the row at their own width: at its trailing
-  /// edge, after the arrow, when they fit there, else right before the
-  /// arrow, which stays at its resting x (#537 product pass). They are clear
-  /// of everything else the row draws, and the title gave up only their
-  /// width.
+  /// The hover actions sit at the row's trailing edge, at their own width,
+  /// after the arrow (glass_goals#549), clear of everything else the row
+  /// draws, and the title gave up only their width.
   void expectActionsInRow(WidgetTester tester, Map<String, Rect> lead,
       int buttons, String why) {
     final row = tester.getRect(find.byType(GoalItemWidget));
     final toolbar = tester.getRect(find.byKey(_toolbarKey));
-    final arrowRect = lead['arrow']!;
-    final afterArrow = arrowRect.right <= toolbar.left + 0.01;
-    expect(toolbar.right,
-        moreOrLessEquals((afterArrow ? row.right : arrowRect.left) -
-            _trailingPadding),
-        reason: afterArrow
-            ? 'After the arrow, the actions end at the row trailing '
-                'padding$why.'
-            : 'Otherwise the actions end, with their trailing padding, at '
-                'the arrow$why.');
+    expect(toolbar.right, moreOrLessEquals(row.right - _trailingPadding),
+        reason: 'The actions end at the row trailing padding$why.');
     expect(toolbar.width, moreOrLessEquals(buttons * _slot),
         reason: 'The actions take their own width$why.');
     for (final MapEntry(:key, :value) in lead.entries) {
-      expect(value.overlaps(toolbar), isFalse,
-          reason: 'The actions must not cover $key$why.');
-      if (key == 'arrow') continue;
       expect(value.right, lessThanOrEqualTo(toolbar.left + 0.01),
           reason: '$key ends before the actions$why.');
+      expect(value.overlaps(toolbar), isFalse,
+          reason: 'The actions must not cover $key$why.');
     }
-    expect(
-        toolbar.left -
-            (_budgetEnd(tester, lead) - (afterArrow ? 0.0 : arrowRect.width)),
-        lessThan(0.01),
+    expect(toolbar.left - _budgetEnd(tester, lead), lessThan(0.01),
         reason: 'The title gives up only the width of the actions$why.');
   }
 
@@ -391,9 +351,10 @@ void main() {
     await moveMouse(tester, gesture, before['arrow']!.center);
     expect(find.byKey(_toolbarKey), findsOneWidget);
     final hovered = leadRects(tester);
-    expect(hovered['arrow'], before['arrow'],
-        reason: 'Hover leaves the arrow under the pointer (#537 product '
-            'pass)$why.');
+    expect(hovered['arrow']!.top, before['arrow']!.top,
+        reason: 'Hover never moves the arrow down$why.');
+    expect(hovered['arrow']!.left, lessThanOrEqualTo(before['arrow']!.left + 0.01),
+        reason: 'Hover moves the arrow only left, with the title (#549)$why.');
     expectChipThenArrow(tester, hovered, why);
     expectActionsInRow(tester, hovered, labels.length, why);
     final hoveredChipShown = chipShown(tester);
@@ -497,10 +458,10 @@ void main() {
     }
   }
 
-  // #537 product pass on the narrowest pane: the arrow stays where it
-  // rests, and the actions may use the spare padding in the bullet's box
-  // only while the visible bullet, its drag target and every action button
-  // stay usable.
+  // #537 product pass on the narrowest pane, with #549's order: the actions
+  // stay at the trailing edge and the arrow to their left at every width,
+  // while the visible bullet, its drag target, the arrow and every action
+  // button the arrow does not cover stay usable.
   for (final (actionsLabel, labels) in [
     ('Work on, Done, More', _threeActions),
     ('with Download PDF', _pdfActions),
@@ -533,35 +494,16 @@ void main() {
           final hovered = leadRects(tester);
           final bar = tester.getRect(find.byKey(_toolbarKey));
           final row = tester.getRect(find.byType(GoalItemWidget));
-          // The actions start past the bullet's dot (uiUnit(7)); their blank
-          // trailing padding may go under the arrow.
-          const actionsMinLeft = 28.0;
-          final fitsBeforeRestingArrow =
-              actionsMinLeft + labels.length * _slot <=
-                  before['arrow']!.left + 0.01;
-          if (fitsBeforeRestingArrow) {
-            expect(hovered['arrow'], before['arrow'],
-                reason: 'The arrow stays under the pointer$why.');
-          } else {
-            // Only where no placement keeps both the bullet and the buttons
-            // clear does the arrow move, right and as little as it must.
-            expect(hovered['arrow']!.left,
-                greaterThanOrEqualTo(before['arrow']!.left),
-                reason: 'The arrow moves only right$why.');
-            expect(hovered['arrow']!.right, lessThanOrEqualTo(row.right + 0.01),
-                reason: 'The arrow stays in the row$why.');
-            expect(
-                hovered['arrow']!.left,
-                moreOrLessEquals(math.min(actionsMinLeft + labels.length * _slot,
-                    row.right - hovered['arrow']!.width)),
-                reason: 'The arrow moves no further than the buttons need$why.');
-          }
-          expect(bar.left, greaterThanOrEqualTo(actionsMinLeft - 0.01),
-              reason: 'The actions start past the bullet$why.');
-          if (hovered['arrow']!.left >= bar.right - 0.01) {
-            expect(isTopHit(tester, arrow(), hovered['arrow']!.center), isTrue,
-                reason: 'The arrow is reachable$why.');
-          }
+          expect(bar.right, moreOrLessEquals(row.right - _trailingPadding),
+              reason: 'The actions stay at the trailing edge (#549)$why.');
+          expect(hovered['arrow']!.left, lessThanOrEqualTo(bar.left + 0.01),
+              reason: 'The arrow stays to the left of the actions (#549)'
+                  '$why.');
+          expect(hovered['arrow']!.left,
+              lessThanOrEqualTo(before['arrow']!.left + 0.01),
+              reason: 'Hover moves the arrow only left (#549)$why.');
+          expect(isTopHit(tester, arrow(), hovered['arrow']!.center), isTrue,
+              reason: 'The arrow is reachable$why.');
           expect(tester.getRect(handle), restingHandle,
               reason: 'The bullet keeps its place$why.');
           final dot = Rect.fromCenter(
@@ -579,7 +521,18 @@ void main() {
           }
           expect(isTopHit(tester, handle, restingHandle.center), isTrue,
               reason: 'A pointer on the bullet reaches its drag target$why.');
-          for (final label in labels) {
+          // In a row too narrow for the lead, arrow and actions, the arrow
+          // paints above the first button it overlaps (#549).
+          final uncovered = [
+            for (final label in labels)
+              if (!hovered['arrow']!.contains(tester.getCenter(action(label))))
+                label,
+          ];
+          if (hovered['arrow']!.right <= bar.left + 0.01) {
+            expect(uncovered, labels,
+                reason: 'With room for all, the arrow covers no action$why.');
+          }
+          for (final label in uncovered) {
             final center = tester.getCenter(action(label));
             expect(isTopHit(tester, action(label), center), isTrue,
                 reason: '$label is reachable$why.');
@@ -587,7 +540,8 @@ void main() {
                 reason: 'A click on $label does not start a drag$why.');
             await clickAt(tester, gesture, center);
           }
-          expect(actionTaps, labels, reason: 'Every action click lands$why.');
+          expect(actionTaps, uncovered,
+              reason: 'Every uncovered action click lands$why.');
           await clickAt(tester, gesture, hovered['arrow']!.center);
           expect(expandCalls, [path], reason: 'The arrow expands$why.');
           await gesture.removePointer();
@@ -656,8 +610,10 @@ void main() {
     final detected = leadRects(tester);
     expectActionsInRow(tester, detected, 4, ' (after detection)');
     expectChipThenArrow(tester, detected, ' (after detection)');
-    expect(detected['arrow'], rest['arrow'],
-        reason: 'The arrow stays where it rests when PDF detection lands.');
+    expect(detected['arrow']!.right,
+        lessThanOrEqualTo(tester.getRect(find.byKey(_toolbarKey)).left + 0.01),
+        reason: 'The arrow stays before the actions when PDF detection '
+            'lands (#549).');
     expect(detected['omission0']?.left,
         moreOrLessEquals(rest['omission0']!.left),
         reason: '… keeps its x when PDF detection lands.');
@@ -678,8 +634,15 @@ void main() {
     final hovered = leadRects(tester);
     final row = tester.getRect(find.byType(GoalItemWidget));
     expect(find.byKey(_toolbarKey), findsOneWidget);
-    // The actions end at the arrow's left edge where they can, and never
-    // start before the row; the arrow paints and hit-tests above them.
+    // The actions stay at the trailing edge (never flipped before the
+    // arrow), the arrow stays to their left, and it paints and hit-tests
+    // above them (#549).
+    final bar = tester.getRect(find.byKey(_toolbarKey));
+    expect(bar.right, moreOrLessEquals(row.right - _trailingPadding),
+        reason: 'The actions stay at the trailing edge (#549).');
+    expect(bar.left, greaterThanOrEqualTo(row.left));
+    expect(hovered['arrow']!.left, lessThan(bar.left),
+        reason: 'The arrow stays to the left of the actions (#549).');
     expect(hovered['arrow']!.left, greaterThanOrEqualTo(row.left));
     expect(hovered['arrow']!.right, lessThanOrEqualTo(row.right));
     final arrowPoint = hovered['arrow']!.center;

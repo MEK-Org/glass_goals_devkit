@@ -3,9 +3,10 @@
 // whole width (no space is held back for the actions, Download PDF
 // included). On hover the actions join the row and the path gives up only
 // the width they need, contracting from the start, so the leading `…` stays
-// at the left edge. The arrow stays where it rests, visible and clickable:
-// the actions go after it when they fit there, else right before it. A row
-// being edited inline does not move under the caret.
+// at the left edge. The actions always sit at the row's trailing edge,
+// after the arrow, at every width (glass_goals#549): the arrow moves left
+// with the path instead, and stays visible and clickable. A row being
+// edited inline does not move under the caret.
 import 'dart:async' show Timer;
 
 import 'package:flutter/foundation.dart'
@@ -392,46 +393,29 @@ void main() {
     }
   }
 
-  /// 2 and 3. The actions sit in the row: at its trailing edge, after the
-  /// arrow, when they fit there, else right before the arrow, which stays at
-  /// its resting x. The path gave up only their width and nothing overlaps.
-  /// With [truncated], the row's last crumb or name is cut short, so the
-  /// arrow rests at the row's trailing edge and the actions sit before it.
+  /// 2 and 3. The actions sit in the row at its trailing edge, after the
+  /// arrow, at every width (glass_goals#549); the path gave up only their
+  /// width; the arrow is clear of them. With [truncated], the row's last
+  /// crumb or name is cut short, so the arrow sits right before the actions.
   void expectActionsInRow(
       WidgetTester tester, String key, List<String> labels, String why,
       {bool truncated = false}) {
     final row = tester.getRect(rowFinder(key));
     final bar = tester.getRect(toolbar(key));
     final lead = leadRects(tester, key);
-    final arrowRect = lead['arrow']!;
     expect(bar.width, moreOrLessEquals(labels.length * _slot),
         reason: 'The toolbar is as wide as its visible buttons$why.');
-    final afterArrow = arrowRect.right <= bar.left + 0.01;
-    if (afterArrow) {
-      expect(bar.right, moreOrLessEquals(row.right - _trailingPadding),
-          reason: 'After the arrow, the actions end at the row trailing '
-              'padding$why.');
-    } else {
-      expect(bar.right, moreOrLessEquals(arrowRect.left - _trailingPadding),
-          reason: 'Otherwise the actions end, with their trailing padding, '
-              'at the arrow$why.');
-    }
+    expect(bar.right, moreOrLessEquals(row.right - _trailingPadding),
+        reason: 'The actions end at the row trailing padding$why.');
     for (final MapEntry(:key, :value) in lead.entries) {
-      if (key == 'arrow') continue;
       expect(value.right, lessThanOrEqualTo(bar.left + 0.01),
           reason: '$key ends before the actions$why.');
     }
-    final arrowWidth = arrowRect.width;
-    expect(
-        bar.left -
-            (budgetEnd(tester, key) - (afterArrow ? 0.0 : arrowWidth)),
-        lessThan(0.01),
+    expect(bar.left - budgetEnd(tester, key), lessThan(0.01),
         reason: 'The row gives up only the width the buttons need$why.');
     if (truncated) {
-      expect(afterArrow, isFalse,
-          reason: 'The actions sit before the arrow of a long row$why.');
-      expect(row.right - arrowRect.right, lessThan(1.0),
-          reason: 'The arrow stays at the trailing edge where it rests$why.');
+      expect(bar.left - lead['arrow']!.right, lessThan(1.0),
+          reason: 'The arrow sits right before the buttons$why.');
     }
   }
 
@@ -709,10 +693,11 @@ void main() {
     expect(isTopHit(tester, arrow('a'), tester.getCenter(arrow('a'))), isTrue);
   }, variant: _desktop);
 
-  // Product pass on #537: someone aims at the arrow they can see on a row at
-  // rest. Entering the row shows the buttons; they must not slide the arrow
-  // out from under the pointer, so the click that follows, with no further
-  // movement, expands the row instead of pressing a button.
+  // glass_goals#549: the row's order never depends on its width. Entering
+  // any row (from outside, as a person aims at the arrow they see) shows the
+  // buttons at the trailing edge, after the arrow: a row with room keeps its
+  // arrow where it rested, and a truncated row's arrow moves left by exactly
+  // the buttons' width, with the path and chip before it.
   for (final (paneLabel, paneWidth) in [('wide', 900.0), ('narrow', 420.0)]) {
     for (final (actionsLabel, labels, latePdf) in [
       ('without Download PDF', _threeActions, false),
@@ -720,9 +705,9 @@ void main() {
       ('with Download PDF landing after hover', _threeActions, true),
     ]) {
       testWidgets(
-          '$paneLabel pane, $actionsLabel: approaching the resting arrow from '
-          'outside the row and clicking without moving again expands the row '
-          'on the first click (#537 product pass)', (tester) async {
+          '$paneLabel pane, $actionsLabel: hover keeps the order path, chip, '
+          'arrow, then the buttons at the trailing edge (#549)',
+          (tester) async {
         final rows = [
           // Its last crumb truncates.
           pathRow('f', 'long', labels: labels, latePdf: latePdf),
@@ -736,61 +721,68 @@ void main() {
         await pumpRows(tester, paneWidth: paneWidth, rows: rows);
         final gesture = await createMouse(tester);
         final why = ' ($paneLabel, $actionsLabel)';
+        final shown = latePdf ? _pdfActions : labels;
 
         for (final row in rows) {
           final rowRect = tester.getRect(rowFinder(row.key));
-          // Outside the row, level with it, past the pane's trailing edge.
           await moveMouse(
               tester, gesture, Offset(paneWidth + 40, rowRect.center.dy));
           expect(toolbar(row.key), findsNothing,
               reason: 'The row is at rest before the approach$why.');
           final resting = tester.getRect(arrow(row.key));
-          final aim = resting.center;
+          final restingOmission = rectOf(tester, omission(row.key));
 
-          await moveMouse(tester, gesture, aim);
+          await moveMouse(tester, gesture, resting.center);
           expect(toolbar(row.key), findsOneWidget,
               reason: 'Entering ${row.key} shows its buttons$why.');
-          if (latePdf || labels.contains('PDF')) {
+          if (shown.contains('PDF')) {
             expect(action(row.key, 'PDF'), findsOneWidget,
-                reason: 'Download PDF has landed before the click$why.');
+                reason: 'Download PDF has landed$why.');
           }
-          final hovered = tester.getRect(arrow(row.key));
-          final arrowUnderPointer = isTopHit(tester, arrow(row.key), aim);
-
-          final expandsBefore = expandCalls.length;
-          await heldClick(tester, gesture, aim);
-          await tester.pumpAndSettle();
-          expect(actionTaps, isEmpty,
-              reason: 'The click on ${row.key} pressed no button$why.');
-          expect(expandCalls.skip(expandsBefore), [row.path],
-              reason: 'The first click expands ${row.key}$why.');
-          expect(arrowUnderPointer, isTrue,
-              reason: 'The pointer was still on ${row.key}\'s arrow$why.');
-          expect((hovered.left, hovered.right), (resting.left, resting.right),
-              reason: 'The buttons leave ${row.key}\'s arrow where it '
-                  'rested$why.');
-          expect(
-              find.descendant(
-                  of: rowFinder(row.key),
-                  matching: find.byIcon(Icons.arrow_drop_down)),
-              findsOneWidget,
-              reason: '${row.key} shows as expanded$why.');
-
-          // The title gave up the buttons' width, and nothing overlaps.
           final bar = tester.getRect(toolbar(row.key));
-          for (final MapEntry(:key, :value)
-              in leadRects(tester, row.key).entries) {
+          final hovered = leadRects(tester, row.key);
+          final arrowNow = hovered['arrow']!;
+          expect(bar.right, moreOrLessEquals(rowRect.right - _trailingPadding),
+              reason: "${row.key}'s buttons sit at the trailing edge$why.");
+          expect(arrowNow.right, lessThanOrEqualTo(bar.left + 0.01),
+              reason: "${row.key}'s arrow stays before the buttons$why.");
+          for (final MapEntry(:key, :value) in hovered.entries) {
             if (key == 'arrow') continue;
-            expect(value.right, lessThanOrEqualTo(bar.left + 0.01),
-                reason: '${row.key} $key ends before the buttons$why.');
+            expect(value.right, lessThanOrEqualTo(arrowNow.left + 0.01),
+                reason: '${row.key} $key ends before the arrow$why.');
           }
-          final arrowNow = tester.getRect(arrow(row.key));
-          expect(
-              arrowNow.left >= bar.right - 0.01 ||
-                  arrowNow.right <= bar.left + 0.01,
-              isTrue,
-              reason: "${row.key}'s arrow is clear of the buttons$why.");
+          expect(arrowNow.top, resting.top);
+          expect(arrowNow.left, lessThanOrEqualTo(resting.left + 0.01),
+              reason: "${row.key}'s arrow moves only left$why.");
+          if (resting.right + shown.length * _slot + _trailingPadding <=
+              rowRect.right + 0.01) {
+            expect((arrowNow.left, arrowNow.right),
+                (resting.left, resting.right),
+                reason: "The buttons fit after ${row.key}'s arrow, so it "
+                    'stays where it rested$why.');
+          }
+          if (row.key == 'f' || row.key == 'n') {
+            expect(bar.left - arrowNow.right, lessThan(1.0),
+                reason: "Truncated ${row.key}'s arrow sits right before the "
+                    'buttons$why.');
+          }
+          if (restingOmission != null) {
+            expect(rectOf(tester, omission(row.key))?.left,
+                moreOrLessEquals(restingOmission.left),
+                reason: "${row.key}'s … keeps its x$why.");
+          }
+
+          // The arrow, where it now sits, expands the row.
+          final expandsBefore = expandCalls.length;
+          await moveMouse(tester, gesture, arrowNow.center);
+          expect(isTopHit(tester, arrow(row.key), arrowNow.center), isTrue,
+              reason: "${row.key}'s arrow wins the hit test$why.");
+          await heldClick(tester, gesture, arrowNow.center);
+          await tester.pumpAndSettle();
+          expect(expandCalls.skip(expandsBefore), [row.path],
+              reason: '${row.key} expands$why.');
         }
+        expect(actionTaps, isEmpty);
         expect(tester.takeException(), isNull);
       }, variant: _desktop);
     }
