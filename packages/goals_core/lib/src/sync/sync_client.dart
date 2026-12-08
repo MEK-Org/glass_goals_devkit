@@ -153,10 +153,17 @@ class SyncClient {
   /// more ops were queued for storage while it waited for the store.
   int _storeSeq = 0;
 
-  /// Bumped whenever the base cursor moves or a stored op lands behind it.
+  /// Bumped whenever the base cursor moves, a stored op lands behind it, or
+  /// a pull installs ops into the base.
   /// A goal load that read its ops from the store before the bump reads
   /// them again.
   int _baseEpoch = 0;
+
+  /// Storage of ops a pull installed straight into the base. Until the store
+  /// has indexed them, a goal read from it comes back without them, and
+  /// installing that read would drop them: they are in neither the working
+  /// ops nor the unsynced ops. Goal loads wait for these first (#70).
+  final Set<Future<void>> _pendingBaseStores = {};
 
   /// Ops folded into the base so far. Keeps the op count [_emitState]
   /// compares from going backwards when a fold forgets their ids.
@@ -688,10 +695,14 @@ class SyncClient {
   }
 
   /// Reads a goal's ops from the store, again if the base moved or a stored
-  /// op landed behind it while the read was pending. The caller must use
-  /// the result without yielding.
+  /// op landed behind it while the read was pending. Waits first for the
+  /// store to index any ops a pull installed into the base. The caller must
+  /// use the result without yielding.
   Future<Iterable<Op>> _loadOpsForGoalAtCurrentBase(String goalId) async {
     while (true) {
+      while (_pendingBaseStores.isNotEmpty) {
+        await Future.wait(_pendingBaseStores.toList());
+      }
       final epoch = _baseEpoch;
       final ops = await localStore.loadOpsForGoal(goalId);
       if (epoch == _baseEpoch) return ops;
@@ -1576,6 +1587,8 @@ class SyncClient {
     );
     if (asBase) {
       _baseState = state;
+      // A goal read from the store before this install lacks these ops.
+      _baseEpoch++;
       for (final op in newSyncedOps) {
         if (!_emittedWorkingStateOpIds.contains(op.id)) {
           _emittedBaseStateOpIds.add(op.id);
@@ -1639,8 +1652,18 @@ class SyncClient {
 
     // synchronously updates the caches and queues storage to hive
     // so we don't need to wait.
-    localStore.storeSyncedOps(newSyncedOps);
+    final stored = localStore.storeSyncedOps(newSyncedOps);
     _storeSeq++;
+    if (asBase) {
+      final indexed = Completer<void>();
+      _pendingBaseStores.add(indexed.future);
+      // Left unawaited like the store call: a storage error still surfaces
+      // uncaught, now through this derived future.
+      stored.whenComplete(() {
+        _pendingBaseStores.remove(indexed.future);
+        indexed.complete();
+      });
+    }
 
     _maybeEvict();
   }
