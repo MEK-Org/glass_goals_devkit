@@ -284,4 +284,42 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(client.stateSubject.value['g1']!.text, '$long!');
   });
+
+  /// The on-screen keyboard's action button for a field focused on
+  /// Android, as the field asked the platform for it.
+  Future<Object?> keyboardAction(
+      WidgetTester tester, TextInputAction? action) async {
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: GoalNameField(
+          controller: AttributedTextEditingController(),
+          focusNode: focusNode,
+          style: const TextStyle(fontSize: 16),
+          textInputAction: action,
+          onSubmit: () {},
+          onCancel: () {},
+          onTapOutside: () {},
+        ),
+      ),
+    ));
+    focusNode.requestFocus();
+    await tester.pump();
+    await tester.pump();
+    return tester.testTextInput.setClientArgs?['inputAction'];
+  }
+
+  // glass_goals#550: a Note's title goes on into its text, so its keyboard
+  // offers Next rather than a newline the title cannot hold.
+  testOn('the on-screen keyboard offers the action the field is given',
+      TargetPlatform.android, (tester) async {
+    expect(await keyboardAction(tester, TextInputAction.next),
+        'TextInputAction.next');
+  });
+
+  testOn('with no action given, a wrapping field keeps the newline key',
+      TargetPlatform.android, (tester) async {
+    expect(await keyboardAction(tester, null), 'TextInputAction.newline');
+  });
 }

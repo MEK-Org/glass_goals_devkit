@@ -6,7 +6,8 @@ import 'package:flutter/services.dart'
         KeyDownEvent,
         KeyEvent,
         KeyRepeatEvent,
-        LogicalKeyboardKey;
+        LogicalKeyboardKey,
+        TextInputAction;
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/widgets.dart';
 import 'package:super_editor/super_editor.dart'
@@ -49,6 +50,7 @@ class GoalNameField extends StatefulWidget {
     this.shrinkWrap = false,
     this.wrap = true,
     this.tapRegionGroupId,
+    this.textInputAction,
   });
 
   final AttributedTextEditingController controller;
@@ -66,6 +68,13 @@ class GoalNameField extends StatefulWidget {
   final bool wrap;
 
   final Object? tapRegionGroupId;
+
+  /// The action button the on-screen keyboard offers, such as
+  /// [TextInputAction.next] for a field that goes on into another one. Null
+  /// keeps [SuperTextField]'s own: a newline while the name [wrap]s, done on
+  /// one line. Pressing it runs the controller's `onPerformActionPressed`
+  /// when one is set.
+  final TextInputAction? textInputAction;
 
   @override
   State<GoalNameField> createState() => _GoalNameFieldState();
@@ -187,6 +196,7 @@ class _GoalNameFieldState extends State<GoalNameField> {
         focusNode: widget.focusNode,
         textController: widget.controller,
         maxLines: widget.wrap ? null : 1,
+        textInputAction: widget.textInputAction,
         padding: EdgeInsets.zero,
         keyboardHandlers: [_handleKey, ...defaultTextFieldKeyboardHandlers],
         textStyleBuilder: _styleFor,
