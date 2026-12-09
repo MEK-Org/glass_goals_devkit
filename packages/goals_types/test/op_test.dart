@@ -15,32 +15,34 @@ import 'package:goals_types/goals_types.dart'
         GoalStatus,
         Op,
         StatusLogEntry;
-import 'package:json_schema/json_schema.dart';
+import 'package:json_schema_builder/json_schema_builder.dart';
 
 void main() {
-  late JsonSchema opSchema;
+  // op_schema.json stays Draft-07 for json2ts (`gen-ts-types`). Its
+  // `$schema` is dropped because `validateSync` would have to fetch the
+  // Draft-07 meta-schema it names; the keywords it uses read the same under
+  // json_schema_builder's Draft 2020-12 rules.
+  late Map<String, Object?> opSchema;
 
   setUpAll(() async {
     final schemaText = await File('lib/src/op_schema.json').readAsString();
-    opSchema = await JsonSchema.createAsync(jsonDecode(schemaText));
+    opSchema = (jsonDecode(schemaText) as Map<String, Object?>)
+      ..remove(r'$schema');
   });
 
   Future<void> expectValidOpJson(dynamic jsonObj, {String? ref}) async {
-    if (ref == null) {
-      final valid = opSchema.validate(jsonObj);
-      expect(valid, isTrue, reason: 'JSON does not match op_schema.json');
-    } else {
-      final schemaText = await File('lib/src/op_schema.json').readAsString();
-      final rootSchema = await JsonSchema.createAsync(jsonDecode(schemaText));
-      final typeSchema = rootSchema.definitions[ref];
-
-      if (typeSchema == null) {
+    var schema = Schema.fromMap(opSchema);
+    if (ref != null) {
+      final definitions = opSchema['definitions'] as Map<String, Object?>;
+      if (!definitions.containsKey(ref)) {
         throw Exception('Schema for $ref not found in op_schema.json');
       }
-      final result = typeSchema.validate(jsonObj);
-      expect(result.isValid, isTrue,
-          reason: 'JSON does not match $ref in op_schema.json');
+      schema = Schema.fromMap({...opSchema, r'$ref': '#/definitions/$ref'});
     }
+    final errors = schema.validateSync(jsonObj);
+    expect(errors, isEmpty,
+        reason: 'JSON does not match ${ref ?? 'op_schema.json'}: '
+            '${errors.map((e) => e.toErrorString()).join('; ')}');
   }
 
   test('op to json works', () async {

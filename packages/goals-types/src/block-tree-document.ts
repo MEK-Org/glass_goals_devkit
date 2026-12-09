@@ -13,13 +13,17 @@
  * neither is ever mistaken for Markdown text.
  *
  * The Dart twin is `package:goals_types/src/block_tree_document.dart`. Both
- * validate in the same order and report the same JSON-pointer `path` for the
- * first problem; the shared fixtures in
+ * check structure against one schema (Zod here, its generated JSON Schema in
+ * Dart) and then run the same checks JSON Schema cannot express. For a
+ * document with one problem both report the same JSON-pointer `path`; the
+ * shared fixtures in
  * `packages/goals_types/test/fixtures/block_tree_document_v1/` pin that parity.
  *
  * Offsets are UTF-16 code units, matching both a JS `string` and a Dart
  * `String`.
  */
+
+import {z} from "zod";
 
 export const BLOCK_TREE_DOCUMENT_FORMAT = "gg-doc";
 export const BLOCK_TREE_DOCUMENT_VERSION = 1;
@@ -231,104 +235,117 @@ type JsonObject = Record<string, unknown>;
 const isObject = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/**
- * Whether [object] has its own [key]. A key whose value is `undefined` (only
- * possible for an in-memory document, never decoded JSON) counts as absent.
- */
+/** Whether [object] has its own [key] with a defined value. */
 const has = (object: JsonObject, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(object, key) && object[key] !== undefined;
 
-const invalid = (path: string, reason: string): never => {
-  throw new InvalidBlockTreeDocumentError(path, reason);
-};
+// ---------------------------------------------------------------------------
+// Structure: the Zod schema.
+//
+// Zod checks every key, type, range and pattern. The schema is also exported
+// as Draft 2020-12 JSON Schema ({@link blockTreeDocumentJsonSchema}); the Dart
+// reader validates against that generated file with json_schema_builder, so
+// both languages share one definition of the structure.
+//
+// What JSON Schema cannot say lives in the `superRefine` checks below: offsets
+// measured against the text, surrogate pairs, embed order, the page-source
+// rules, a list `start` only on an ordered list, table row widths and media
+// ranges. The Dart twin runs the same checks after schema validation.
+// ---------------------------------------------------------------------------
 
-function expectObject(value: unknown, path: string): JsonObject {
-  if (!isObject(value)) invalid(path, "expected an object");
-  return value as JsonObject;
-}
+/** Normalises -0 so encoding and equality never depend on how a zero was written. */
+const unsignedZero = (n: number) => (n === 0 ? 0 : n);
 
-function expectArray(value: unknown, path: string): unknown[] {
-  if (!Array.isArray(value)) invalid(path, "expected an array");
-  return value as unknown[];
-}
-
-function expectKeys(object: JsonObject, allowed: readonly string[], path: string) {
-  const extra = Object.keys(object).filter(
-    (key) => has(object, key) && !allowed.includes(key),
+const nonEmptyString = z.string().min(1);
+const integer = (min: number, max?: number) =>
+  (max === undefined ? z.int().min(min) : z.int().min(min).max(max)).transform(
+    unsignedZero,
   );
-  if (extra.length > 0) {
-    invalid(path, `unknown keys: ${extra.sort().join(", ")}`);
+/** Finite, non-negative seconds within the IEEE-754 safe-integer range. */
+const seconds = z.number().min(0).max(Number.MAX_SAFE_INTEGER).transform(unsignedZero);
+const offset = integer(0);
+
+const GOAL_ID = "[^/?#\\s]+";
+const GOAL_ID_PATTERN = new RegExp(`^${GOAL_ID}$`);
+const REFERENCE_PATH_PATTERN = new RegExp(
+  `^gg://${GOAL_ID}(?:/${GOAL_ID})*/(?:${DOC_REFERENCE_KINDS.join("|")})$`,
+);
+const ASSET_SOURCE_PREFIX = "gg://a/";
+/** A video asset: `gg://a/` and at least one more character. */
+const VIDEO_SOURCE_PATTERN = new RegExp("^gg://a/[\\s\\S]");
+
+const referencePath = z.string().regex(REFERENCE_PATH_PATTERN);
+const goalId = z.string().regex(GOAL_ID_PATTERN);
+const videoSource = z.string().regex(VIDEO_SOURCE_PATTERN);
+
+type Ctx = z.RefinementCtx;
+const issue = (ctx: Ctx, path: (string | number)[], message: string) =>
+  ctx.addIssue({code: "custom", path, message});
+
+/**
+ * An asset series (`gg://a/…`) needs a positive `pdfPage` and may name a
+ * printed `page`; a citation series needs a printed `page` and has no
+ * `pdfPage`.
+ */
+function checkPageFields(
+  value: {source: string; pdfPage?: number; page?: string},
+  ctx: Ctx,
+) {
+  if (value.source.startsWith(ASSET_SOURCE_PREFIX)) {
+    if (value.source.length === ASSET_SOURCE_PREFIX.length) {
+      issue(ctx, ["source"], "expected an asset id after gg://a/");
+    } else if (value.pdfPage === undefined) {
+      issue(ctx, ["pdfPage"], "an asset series (gg://a/…) needs a pdfPage");
+    }
+  } else if (value.pdfPage !== undefined) {
+    issue(ctx, ["pdfPage"], "only an asset series (gg://a/…) has a pdfPage");
+  } else if (value.page === undefined) {
+    issue(ctx, ["page"], "a citation series needs a printed page");
   }
 }
 
-function expectString(object: JsonObject, key: string, path: string): string {
-  const value = has(object, key) ? object[key] : undefined;
-  if (typeof value !== "string") invalid(`${path}/${key}`, "expected a string");
-  return value as string;
-}
+const markRange = {a: offset, b: offset};
+const mark = z.discriminatedUnion("k", [
+  z.strictObject({
+    k: z.enum(["bold", "italics", "strikethrough", "code", "underline"]),
+    ...markRange,
+  }),
+  z.strictObject({k: z.literal("link"), ...markRange, href: nonEmptyString}),
+]);
 
-function expectNonEmptyString(object: JsonObject, key: string, path: string): string {
-  const value = expectString(object, key, path);
-  if (value.length === 0) invalid(`${path}/${key}`, "expected a non-empty string");
-  return value;
-}
+const pageFields = {
+  source: nonEmptyString,
+  pdfPage: integer(1).optional(),
+  page: nonEmptyString.optional(),
+};
+const inline = z.literal(true).optional();
 
-function optionalNonEmptyString(
-  object: JsonObject,
-  key: string,
-  path: string,
-): string | undefined {
-  if (!has(object, key)) return undefined;
-  return expectNonEmptyString(object, key, path);
-}
-
-/** A whole number in the IEEE-754 safe-integer range. */
-const isSafeInteger = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value);
-
-function expectInteger(
-  object: JsonObject,
-  key: string,
-  path: string,
-  min: number,
-  max = Number.MAX_SAFE_INTEGER,
-): number {
-  const value = has(object, key) ? object[key] : undefined;
-  if (!isSafeInteger(value)) invalid(`${path}/${key}`, "expected an integer");
-  const integer = value as number;
-  if (integer < min || integer > max) {
-    invalid(`${path}/${key}`, `expected an integer in [${min}, ${max}]`);
-  }
-  // Normalise -0 so encoding never depends on how a zero was written.
-  return integer === 0 ? 0 : integer;
-}
-
-function expectBoolean(object: JsonObject, key: string, path: string): boolean {
-  const value = has(object, key) ? object[key] : undefined;
-  if (typeof value !== "boolean") invalid(`${path}/${key}`, "expected a boolean");
-  return value as boolean;
-}
-
-function optionalTrue(object: JsonObject, key: string, path: string): true | undefined {
-  if (!has(object, key)) return undefined;
-  if (object[key] !== true) {
-    invalid(`${path}/${key}`, "expected true; omit the key for false");
-  }
-  return true;
-}
-
-function expectSeconds(object: JsonObject, key: string, path: string): number {
-  const value = has(object, key) ? object[key] : undefined;
-  if (
-    typeof value !== "number" ||
-    !Number.isFinite(value) ||
-    value < 0 ||
-    value > Number.MAX_SAFE_INTEGER
-  ) {
-    invalid(`${path}/${key}`, "expected finite non-negative seconds");
-  }
-  return (value as number) === 0 ? 0 : (value as number);
-}
+const embed = z.discriminatedUnion("k", [
+  z.strictObject({
+    k: z.literal("ref"),
+    at: offset,
+    path: referencePath,
+    summary: nonEmptyString.optional(),
+  }),
+  z
+    .strictObject({k: z.literal("page"), at: offset, ...pageFields, inline})
+    .superRefine(checkPageFields),
+  z.strictObject({
+    k: z.literal("timestamp"),
+    at: offset,
+    source: videoSource,
+    time: seconds,
+    inline,
+  }),
+  z.strictObject({k: z.enum(["hl-start", "hl-end"]), at: offset, id: nonEmptyString}),
+  z.strictObject({k: z.literal("note"), at: offset, goal: goalId}),
+  z.strictObject({
+    k: z.enum(["note-start", "note-end"]),
+    at: offset,
+    id: nonEmptyString,
+    goal: goalId,
+  }),
+]);
 
 const isHighSurrogate = (unit: number) => unit >= 0xd800 && unit <= 0xdbff;
 const isLowSurrogate = (unit: number) => unit >= 0xdc00 && unit <= 0xdfff;
@@ -356,321 +373,214 @@ const splitsSurrogatePair = (s: string, offset: number) =>
   isHighSurrogate(s.charCodeAt(offset - 1)) &&
   isLowSurrogate(s.charCodeAt(offset));
 
-const GOAL_ID = "[^/?#\\s]+";
-const GOAL_ID_PATTERN = new RegExp(`^${GOAL_ID}$`);
-const REFERENCE_PATH_PATTERN = new RegExp(
-  `^gg://${GOAL_ID}(?:/${GOAL_ID})*/(?:${DOC_REFERENCE_KINDS.join("|")})$`,
-);
-const ASSET_SOURCE_PREFIX = "gg://a/";
-
-function expectReferencePath(object: JsonObject, key: string, path: string): string {
-  const value = expectString(object, key, path);
-  if (!REFERENCE_PATH_PATTERN.test(value)) {
-    invalid(
-      `${path}/${key}`,
-      `expected gg://<goal>/…/<${DOC_REFERENCE_KINDS.join("|")}>`,
-    );
+/** Offsets against the text: in range, `a < b`, never inside a surrogate pair. */
+function checkRichText(
+  text: {s: string; marks?: {a: number; b: number}[]; embeds?: {at: number}[]},
+  ctx: Ctx,
+) {
+  const {s} = text;
+  const unpaired = unpairedSurrogate(s);
+  if (unpaired >= 0) return issue(ctx, ["s"], `unpaired surrogate at ${unpaired}`);
+  for (const [i, {a, b}] of (text.marks ?? []).entries()) {
+    const at = (key: string, message: string) => issue(ctx, ["marks", i, key], message);
+    if (a > s.length) return at("a", `expected an offset in [0, ${s.length}]`);
+    if (b > s.length) return at("b", `expected an offset in [0, ${s.length}]`);
+    if (a >= b) return at("b", "expected a < b");
+    if (splitsSurrogatePair(s, a)) return at("a", "splits a surrogate pair");
+    if (splitsSurrogatePair(s, b)) return at("b", "splits a surrogate pair");
   }
-  return value;
+  const embeds = text.embeds ?? [];
+  for (const [i, {at}] of embeds.entries()) {
+    const path = ["embeds", i, "at"];
+    if (at > s.length) return issue(ctx, path, `expected an offset in [0, ${s.length}]`);
+    if (splitsSurrogatePair(s, at)) return issue(ctx, path, "splits a surrogate pair");
+    if (i > 0 && at < embeds[i - 1].at) {
+      return issue(ctx, path, "embeds must be ordered by offset");
+    }
+  }
 }
 
-function expectGoalId(object: JsonObject, key: string, path: string): string {
-  const value = expectString(object, key, path);
-  if (!GOAL_ID_PATTERN.test(value)) invalid(`${path}/${key}`, "expected a goal id");
-  return value;
+const richText = z
+  .strictObject({
+    s: z.string(),
+    marks: z.array(mark).optional(),
+    embeds: z.array(embed).optional(),
+  })
+  .superRefine(checkRichText)
+  // Empty `marks`/`embeds` are not canonical.
+  .transform(({s, marks, embeds}) => ({
+    s,
+    ...(marks?.length ? {marks} : {}),
+    ...(embeds?.length ? {embeds} : {}),
+  }));
+
+const blockList: z.ZodType<DocBlock[]> = z.lazy(() => z.array(block)) as never;
+
+const pageBreak = z
+  .strictObject({t: z.literal("page"), ...pageFields})
+  .superRefine(checkPageFields);
+const timestamp = z.strictObject({
+  t: z.literal("timestamp"),
+  source: videoSource,
+  time: seconds,
+});
+
+const media = {url: nonEmptyString, alt: nonEmptyString.optional()};
+const clipFields = {...media, startTime: seconds.optional(), endTime: seconds.optional()};
+function checkClip(clip: {startTime?: number; endTime?: number}, ctx: Ctx) {
+  if (clip.endTime !== undefined && clip.endTime <= (clip.startTime ?? 0)) {
+    issue(ctx, ["endTime"], "expected endTime after startTime");
+  }
 }
+
+const block = z.discriminatedUnion("t", [
+  z.strictObject({t: z.literal("paragraph"), text: richText}),
+  z.strictObject({t: z.literal("heading"), level: integer(1, 6), text: richText}),
+  z.strictObject({t: z.literal("quote"), blocks: blockList}),
+  z
+    .strictObject({
+      t: z.literal("list"),
+      ordered: z.boolean(),
+      start: integer(1).optional(),
+      items: z.array(
+        // An item has no `t`; a page or timestamp boundary has one.
+        z.discriminatedUnion("t", [
+          z.strictObject({t: z.undefined().optional(), blocks: blockList}),
+          pageBreak,
+          timestamp,
+        ]),
+      ),
+    })
+    .superRefine((list, ctx) => {
+      if (list.start !== undefined && !list.ordered) {
+        issue(ctx, ["start"], "only an ordered list has a start");
+      }
+    }),
+  z.strictObject({t: z.literal("code"), text: z.string(), lang: nonEmptyString.optional()}),
+  z.strictObject({t: z.literal("hr")}),
+  z
+    .strictObject({
+      t: z.literal("table"),
+      header: z.array(richText).min(1),
+      rows: z.array(z.array(richText)),
+    })
+    .superRefine((table, ctx) => {
+      for (const [r, row] of table.rows.entries()) {
+        if (row.length !== table.header.length) {
+          return issue(ctx, ["rows", r], `expected ${table.header.length} cells`);
+        }
+      }
+    }),
+  z.strictObject({t: z.literal("image"), ...media}),
+  z
+    .strictObject({
+      t: z.literal("pdf"),
+      ...media,
+      startPage: integer(1).optional(),
+      endPage: integer(1).optional(),
+    })
+    .superRefine((pdf, ctx) => {
+      if (
+        pdf.startPage !== undefined &&
+        pdf.endPage !== undefined &&
+        pdf.endPage < pdf.startPage
+      ) {
+        issue(ctx, ["endPage"], "expected endPage >= startPage");
+      }
+    }),
+  z.strictObject({t: z.literal("video"), ...clipFields}).superRefine(checkClip),
+  z.strictObject({t: z.literal("audio"), ...clipFields}).superRefine(checkClip),
+  pageBreak,
+  timestamp,
+  z.strictObject({t: z.literal("ref"), path: referencePath, summary: nonEmptyString.optional()}),
+]);
+
+const blockTreeDocumentSchema = z.strictObject({
+  format: z.literal(BLOCK_TREE_DOCUMENT_FORMAT),
+  v: z.literal(BLOCK_TREE_DOCUMENT_VERSION),
+  blocks: blockList,
+});
+
+// Shared subschemas that become named `$defs` in the generated JSON Schema.
+const jsonSchemaDefs = z.registry<{id: string}>();
+jsonSchemaDefs.add(blockList, {id: "blocks"});
+jsonSchemaDefs.add(block, {id: "block"});
+jsonSchemaDefs.add(richText, {id: "richText"});
 
 /**
- * The page fields shared by a page block and a page embed. An asset series
- * (`gg://a/…`) needs a positive `pdfPage` and may name a printed `page`; a
- * citation series needs a printed `page` and has no `pdfPage`.
+ * The structure of a version-1 document as Draft 2020-12 JSON Schema,
+ * generated from the Zod schema. It is written to
+ * `packages/goals_types/lib/src/block_tree_document_schema.json` for the Dart
+ * reader, and a test fails when that file drifts.
+ *
+ * A discriminated union becomes an `if`/`then` per variant under an `enum` of
+ * the discriminator rather than a `oneOf`, so a validator reports a problem
+ * inside a block at that block's field instead of "matched no variant".
  */
-function readPageFields(
-  object: JsonObject,
-  path: string,
-): {source: string; pdfPage?: number; page?: string} {
-  const source = expectNonEmptyString(object, "source", path);
-  if (source.startsWith(ASSET_SOURCE_PREFIX)) {
-    if (source.length === ASSET_SOURCE_PREFIX.length) {
-      invalid(`${path}/source`, "expected an asset id after gg://a/");
-    }
-    const pdfPage = expectInteger(object, "pdfPage", path, 1);
-    const page = optionalNonEmptyString(object, "page", path);
-    return {source, pdfPage, ...(page === undefined ? {} : {page})};
-  }
-  if (has(object, "pdfPage")) {
-    invalid(`${path}/pdfPage`, "only an asset series (gg://a/…) has a pdfPage");
-  }
-  return {source, page: expectNonEmptyString(object, "page", path)};
-}
-
-function readTimestampSource(object: JsonObject, path: string): string {
-  const source = expectString(object, "source", path);
-  if (
-    !source.startsWith(ASSET_SOURCE_PREFIX) ||
-    source.length === ASSET_SOURCE_PREFIX.length
-  ) {
-    invalid(`${path}/source`, "expected a video asset source gg://a/<asset>");
-  }
-  return source;
-}
-
-const SIMPLE_MARKS = new Set(["bold", "italics", "strikethrough", "code", "underline"]);
-
-function readMark(value: unknown, s: string, path: string): DocMark {
-  const object = expectObject(value, path);
-  const k = has(object, "k") ? object["k"] : undefined;
-  if (typeof k !== "string" || !(SIMPLE_MARKS.has(k) || k === "link")) {
-    invalid(`${path}/k`, "unknown mark kind");
-  }
-  expectKeys(object, k === "link" ? ["k", "a", "b", "href"] : ["k", "a", "b"], path);
-  const a = expectInteger(object, "a", path, 0, s.length);
-  const b = expectInteger(object, "b", path, 0, s.length);
-  if (a >= b) invalid(`${path}/b`, "expected a < b");
-  if (splitsSurrogatePair(s, a)) invalid(`${path}/a`, "splits a surrogate pair");
-  if (splitsSurrogatePair(s, b)) invalid(`${path}/b`, "splits a surrogate pair");
-  if (k === "link") {
-    return {k, a, b, href: expectNonEmptyString(object, "href", path)};
-  }
-  return {k: k as Exclude<DocMarkKind, "link">, a, b};
-}
-
-function readEmbed(value: unknown, s: string, path: string): DocEmbed {
-  const object = expectObject(value, path);
-  const k = has(object, "k") ? object["k"] : undefined;
-  const at = (keys: readonly string[]) => {
-    expectKeys(object, keys, path);
-    const offset = expectInteger(object, "at", path, 0, s.length);
-    if (splitsSurrogatePair(s, offset)) invalid(`${path}/at`, "splits a surrogate pair");
-    return offset;
-  };
-  switch (k) {
-    case "ref": {
-      const offset = at(["k", "at", "path", "summary"]);
-      const refPath = expectReferencePath(object, "path", path);
-      const summary = optionalNonEmptyString(object, "summary", path);
-      return {k, at: offset, path: refPath, ...(summary === undefined ? {} : {summary})};
-    }
-    case "page": {
-      const offset = at(["k", "at", "source", "pdfPage", "page", "inline"]);
-      const fields = readPageFields(object, path);
-      const inline = optionalTrue(object, "inline", path);
-      return {k, at: offset, ...fields, ...(inline ? {inline} : {})};
-    }
-    case "timestamp": {
-      const offset = at(["k", "at", "source", "time", "inline"]);
-      const source = readTimestampSource(object, path);
-      const time = expectSeconds(object, "time", path);
-      const inline = optionalTrue(object, "inline", path);
-      return {k, at: offset, source, time, ...(inline ? {inline} : {})};
-    }
-    case "hl-start":
-    case "hl-end": {
-      const offset = at(["k", "at", "id"]);
-      return {k, at: offset, id: expectNonEmptyString(object, "id", path)};
-    }
-    case "note": {
-      const offset = at(["k", "at", "goal"]);
-      return {k, at: offset, goal: expectGoalId(object, "goal", path)};
-    }
-    case "note-start":
-    case "note-end": {
-      const offset = at(["k", "at", "id", "goal"]);
-      const id = expectNonEmptyString(object, "id", path);
-      return {k, at: offset, id, goal: expectGoalId(object, "goal", path)};
-    }
-    default:
-      return invalid(`${path}/k`, "unknown embed kind");
-  }
-}
-
-function readRichText(value: unknown, path: string): DocRichText {
-  const object = expectObject(value, path);
-  expectKeys(object, ["s", "marks", "embeds"], path);
-  const s = expectString(object, "s", path);
-  const unpaired = unpairedSurrogate(s);
-  if (unpaired >= 0) invalid(`${path}/s`, `unpaired surrogate at ${unpaired}`);
-  const marks =
-    has(object, "marks")
-      ? expectArray(object["marks"], `${path}/marks`).map((mark, i) =>
-          readMark(mark, s, `${path}/marks/${i}`),
-        )
-      : [];
-  const embeds =
-    has(object, "embeds")
-      ? expectArray(object["embeds"], `${path}/embeds`).map((embed, i) =>
-          readEmbed(embed, s, `${path}/embeds/${i}`),
-        )
-      : [];
-  for (let i = 1; i < embeds.length; i++) {
-    if (embeds[i].at < embeds[i - 1].at) {
-      invalid(`${path}/embeds/${i}/at`, "embeds must be ordered by offset");
-    }
-  }
-  return {
-    s,
-    ...(marks.length > 0 ? {marks} : {}),
-    ...(embeds.length > 0 ? {embeds} : {}),
-  };
-}
-
-function readBlocks(value: unknown, path: string): DocBlock[] {
-  return expectArray(value, path).map((block, i) => readBlock(block, `${path}/${i}`));
-}
-
-function readPageBreak(object: JsonObject, path: string): DocPageBreak {
-  expectKeys(object, ["t", "source", "pdfPage", "page"], path);
-  return {t: "page", ...readPageFields(object, path)};
-}
-
-function readTimestamp(object: JsonObject, path: string): DocTimestamp {
-  expectKeys(object, ["t", "source", "time"], path);
-  const source = readTimestampSource(object, path);
-  return {t: "timestamp", source, time: expectSeconds(object, "time", path)};
-}
-
-/** The `url` and optional `alt` every media block starts with. */
-function readMediaSource(object: JsonObject, path: string): {url: string; alt?: string} {
-  const url = expectNonEmptyString(object, "url", path);
-  const alt = optionalNonEmptyString(object, "alt", path);
-  return {url, ...(alt === undefined ? {} : {alt})};
-}
-
-function readPdf(object: JsonObject, path: string): DocPdf {
-  expectKeys(object, ["t", "url", "alt", "startPage", "endPage"], path);
-  const source = readMediaSource(object, path);
-  const startPage = has(object, "startPage")
-    ? expectInteger(object, "startPage", path, 1)
-    : undefined;
-  const endPage = has(object, "endPage")
-    ? expectInteger(object, "endPage", path, 1)
-    : undefined;
-  if (startPage !== undefined && endPage !== undefined && endPage < startPage) {
-    invalid(`${path}/endPage`, "expected endPage >= startPage");
-  }
-  return {
-    t: "pdf",
-    ...source,
-    ...(startPage === undefined ? {} : {startPage}),
-    ...(endPage === undefined ? {} : {endPage}),
-  };
-}
-
-function readClip<T extends "video" | "audio">(
-  t: T,
-  object: JsonObject,
-  path: string,
-): {t: T; url: string; alt?: string; startTime?: number; endTime?: number} {
-  expectKeys(object, ["t", "url", "alt", "startTime", "endTime"], path);
-  const source = readMediaSource(object, path);
-  const startTime = has(object, "startTime")
-    ? expectSeconds(object, "startTime", path)
-    : undefined;
-  const endTime = has(object, "endTime") ? expectSeconds(object, "endTime", path) : undefined;
-  if (endTime !== undefined && endTime <= (startTime ?? 0)) {
-    invalid(`${path}/endTime`, "expected endTime after startTime");
-  }
-  return {
-    t,
-    ...source,
-    ...(startTime === undefined ? {} : {startTime}),
-    ...(endTime === undefined ? {} : {endTime}),
-  };
-}
-
-function readListChild(value: unknown, path: string): DocListChild {
-  const object = expectObject(value, path);
-  if (!(has(object, "t"))) {
-    expectKeys(object, ["blocks"], path);
-    return {blocks: readBlocks(object["blocks"], `${path}/blocks`)};
-  }
-  switch (has(object, "t") ? object["t"] : undefined) {
-    case "page":
-      return readPageBreak(object, path);
-    case "timestamp":
-      return readTimestamp(object, path);
-    default:
-      return invalid(`${path}/t`, "a list child is an item, a page or a timestamp");
-  }
-}
-
-function readBlock(value: unknown, path: string): DocBlock {
-  const object = expectObject(value, path);
-  switch (has(object, "t") ? object["t"] : undefined) {
-    case "paragraph":
-      expectKeys(object, ["t", "text"], path);
-      return {t: "paragraph", text: readRichText(object["text"], `${path}/text`)};
-    case "heading": {
-      expectKeys(object, ["t", "level", "text"], path);
-      const level = expectInteger(object, "level", path, 1, 6);
-      return {t: "heading", level, text: readRichText(object["text"], `${path}/text`)};
-    }
-    case "quote":
-      expectKeys(object, ["t", "blocks"], path);
-      return {t: "quote", blocks: readBlocks(object["blocks"], `${path}/blocks`)};
-    case "list": {
-      expectKeys(object, ["t", "ordered", "start", "items"], path);
-      const ordered = expectBoolean(object, "ordered", path);
-      let start: number | undefined;
-      if (has(object, "start")) {
-        if (!ordered) invalid(`${path}/start`, "only an ordered list has a start");
-        start = expectInteger(object, "start", path, 1);
+export function blockTreeDocumentJsonSchema(): Record<string, unknown> {
+  return z.toJSONSchema(blockTreeDocumentSchema, {
+    target: "draft-2020-12",
+    io: "input",
+    unrepresentable: "any",
+    metadata: jsonSchemaDefs,
+    override: ({zodSchema, jsonSchema}) => {
+      const def = zodSchema._zod.def as unknown as {
+        type: string;
+        discriminator?: string;
+        options?: z.ZodType[];
+      };
+      // `t: z.undefined()` marks a variant that has no discriminator.
+      if (def.type === "undefined") {
+        jsonSchema.not = {};
+        return;
       }
-      const items = expectArray(object["items"], `${path}/items`).map((item, i) =>
-        readListChild(item, `${path}/items/${i}`),
-      );
-      return {t: "list", ordered, ...(start === undefined ? {} : {start}), items};
-    }
-    case "code": {
-      expectKeys(object, ["t", "text", "lang"], path);
-      const text = expectString(object, "text", path);
-      const lang = optionalNonEmptyString(object, "lang", path);
-      return {t: "code", text, ...(lang === undefined ? {} : {lang})};
-    }
-    case "hr":
-      expectKeys(object, ["t"], path);
-      return {t: "hr"};
-    case "table": {
-      expectKeys(object, ["t", "header", "rows"], path);
-      const header = expectArray(object["header"], `${path}/header`).map((cell, i) =>
-        readRichText(cell, `${path}/header/${i}`),
-      );
-      if (header.length === 0) invalid(`${path}/header`, "expected at least one column");
-      const rows = expectArray(object["rows"], `${path}/rows`).map((row, r) => {
-        const cells = expectArray(row, `${path}/rows/${r}`);
-        if (cells.length !== header.length) {
-          invalid(`${path}/rows/${r}`, `expected ${header.length} cells`);
+      if (def.type !== "union" || def.discriminator === undefined) return;
+      const key = def.discriminator;
+      const variants = (jsonSchema.oneOf ?? jsonSchema.anyOf) as object[];
+      delete jsonSchema.oneOf;
+      delete jsonSchema.anyOf;
+      const values: unknown[] = [];
+      const branches: object[] = [];
+      let untagged: object | undefined;
+      def.options!.forEach((option, i) => {
+        const tags = [...(option._zod.propValues?.[key] ?? [])];
+        if (tags.includes(undefined)) {
+          untagged = variants[i];
+          return;
         }
-        return cells.map((cell, c) => readRichText(cell, `${path}/rows/${r}/${c}`));
+        values.push(...tags);
+        branches.push({
+          if: {properties: {[key]: {enum: tags}}, required: [key]},
+          then: variants[i],
+        });
       });
-      return {t: "table", header, rows};
-    }
-    case "image": {
-      expectKeys(object, ["t", "url", "alt"], path);
-      const url = expectNonEmptyString(object, "url", path);
-      const alt = optionalNonEmptyString(object, "alt", path);
-      return {t: "image", url, ...(alt === undefined ? {} : {alt})};
-    }
-    case "pdf":
-      return readPdf(object, path);
-    case "video":
-      return readClip("video", object, path);
-    case "audio":
-      return readClip("audio", object, path);
-    case "page":
-      return readPageBreak(object, path);
-    case "timestamp":
-      return readTimestamp(object, path);
-    case "ref": {
-      expectKeys(object, ["t", "path", "summary"], path);
-      const refPath = expectReferencePath(object, "path", path);
-      const summary = optionalNonEmptyString(object, "summary", path);
-      return {t: "ref", path: refPath, ...(summary === undefined ? {} : {summary})};
-    }
-    default:
-      return invalid(`${path}/t`, "unknown block type");
-  }
+      const tagged = {
+        type: "object",
+        properties: {[key]: {enum: values}},
+        required: [key],
+        allOf: branches,
+      };
+      if (untagged === undefined) {
+        Object.assign(jsonSchema, tagged);
+      } else {
+        Object.assign(jsonSchema, {
+          type: "object",
+          if: {required: [key]},
+          then: tagged,
+          else: untagged,
+        });
+      }
+    },
+  }) as Record<string, unknown>;
 }
+
+const invalid = (path: string, reason: string): never => {
+  throw new InvalidBlockTreeDocumentError(path, reason);
+};
+
+/** A Zod issue path as a JSON pointer, `""` for the envelope. */
+const pointer = (path: PropertyKey[]) =>
+  path.map((segment) => `/${String(segment)}`).join("");
 
 /**
  * Validates a decoded JSON value as a version-1 Block-Tree document and
@@ -687,18 +597,19 @@ export function parseBlockTreeDocument(value: unknown): BlockTreeDocument {
     return invalid("/format", `expected "${BLOCK_TREE_DOCUMENT_FORMAT}"`);
   }
   const v = has(value, "v") ? value["v"] : undefined;
-  if (isSafeInteger(v) && v > BLOCK_TREE_DOCUMENT_VERSION) {
+  if (
+    typeof v === "number" &&
+    Number.isSafeInteger(v) &&
+    v > BLOCK_TREE_DOCUMENT_VERSION
+  ) {
     throw new UnsupportedBlockTreeDocumentVersionError(v);
   }
-  if (v !== BLOCK_TREE_DOCUMENT_VERSION) {
-    invalid("/v", `expected ${BLOCK_TREE_DOCUMENT_VERSION}`);
+  const result = blockTreeDocumentSchema.safeParse(value);
+  if (!result.success) {
+    const [first] = result.error.issues;
+    return invalid(pointer(first.path), first.message);
   }
-  expectKeys(value, ["format", "v", "blocks"], "");
-  return {
-    format: BLOCK_TREE_DOCUMENT_FORMAT,
-    v: BLOCK_TREE_DOCUMENT_VERSION,
-    blocks: readBlocks(value["blocks"], "/blocks"),
-  };
+  return result.data as BlockTreeDocument;
 }
 
 /** Whether [raw], after JSON whitespace, opens a JSON object. */

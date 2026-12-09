@@ -12,9 +12,10 @@
 /// neither is ever mistaken for Markdown text.
 ///
 /// The TypeScript twin is `packages/goals-types/src/block-tree-document.ts`.
-/// Both validate in the same order and report the same JSON-pointer `path` for
-/// the first problem; the shared fixtures in
-/// `test/fixtures/block_tree_document_v1/` pin that parity.
+/// Both check structure against one schema (Zod there, its generated JSON
+/// Schema here) and then run the same checks JSON Schema cannot express. For
+/// a document with one problem both report the same JSON-pointer `path`; the
+/// shared fixtures in `test/fixtures/block_tree_document_v1/` pin that parity.
 ///
 /// Offsets are UTF-16 code units, matching both a Dart `String` and a JS
 /// `string`. Whole numbers written with a fraction or exponent (`2.0`, `1e1`)
@@ -24,6 +25,10 @@ library;
 import 'dart:convert' show jsonDecode, jsonEncode;
 
 import 'package:equatable/equatable.dart' show Equatable;
+import 'package:json_schema_builder/json_schema_builder.dart'
+    show Schema, SchemaValidation, ValidationErrorType;
+
+import 'block_tree_document_schema.g.dart';
 
 const blockTreeDocumentFormat = 'gg-doc';
 const blockTreeDocumentVersion = 1;
@@ -523,6 +528,14 @@ final class DocNoteEnd extends DocEmbed {
 }
 
 // ------------------------------------------------------------ validation
+//
+// json_schema_builder checks every key, type, range and pattern against
+// block_tree_document_schema.g.dart, the Draft 2020-12 JSON Schema generated
+// from the Zod schema in the TypeScript twin. The readers below then build
+// the model with plain casts and run the checks JSON Schema cannot express,
+// mirroring the twin's `superRefine` checks: offsets measured against the
+// text, surrogate pairs, embed order, the page-source rules, a list `start`
+// only on an ordered list, table row widths and media ranges.
 
 const _maxSafeInteger = 9007199254740991;
 
@@ -540,36 +553,30 @@ Never _invalid(String path, String reason) =>
 
 typedef _Json = Map<String, Object?>;
 
-_Json _expectObject(Object? value, String path) {
-  if (value is! Map<String, Object?>) _invalid(path, 'expected an object');
-  return value;
-}
+/// The structure of a version-1 document. `$schema` is dropped because
+/// `validateSync` would have to fetch the Draft 2020-12 meta-schema it names.
+final _schema = Schema.fromMap(
+    (jsonDecode(blockTreeDocumentSchemaJson) as _Json)..remove(r'$schema'));
 
-List<Object?> _expectArray(Object? value, String path) {
-  if (value is! List<Object?>) _invalid(path, 'expected an array');
-  return value;
-}
+final _requiredProperty = RegExp(r'^Required property "(.*)" is missing$');
 
-void _expectKeys(_Json object, List<String> allowed, String path) {
-  final extra = object.keys.where((key) => !allowed.contains(key)).toList()
-    ..sort();
-  if (extra.isNotEmpty) _invalid(path, 'unknown keys: ${extra.join(', ')}');
+/// Throws for the first structural problem in [document], at the JSON pointer
+/// the Zod schema reports for it.
+void _validateStructure(_Json document) {
+  final errors = _schema.validateSync(document);
+  if (errors.isEmpty) return;
+  final error = errors.first;
+  var path = error.path;
+  if (error.error == ValidationErrorType.requiredPropertyMissing) {
+    // Reported at the object; Zod reports the missing member.
+    path = [...path, _requiredProperty.firstMatch(error.details!)!.group(1)!];
+  } else if (error.error == ValidationErrorType.additionalPropertyNotAllowed) {
+    // Reported at the member; Zod reports the object with the unknown key.
+    path = path.sublist(0, path.length - 1);
+  }
+  _invalid(path.map((segment) => '/$segment').join(),
+      error.details ?? error.error.name);
 }
-
-String _expectString(_Json object, String key, String path) {
-  final value = object[key];
-  if (value is! String) _invalid('$path/$key', 'expected a string');
-  return value;
-}
-
-String _expectNonEmptyString(_Json object, String key, String path) {
-  final value = _expectString(object, key, path);
-  if (value.isEmpty) _invalid('$path/$key', 'expected a non-empty string');
-  return value;
-}
-
-String? _optionalNonEmptyString(_Json object, String key, String path) =>
-    object.containsKey(key) ? _expectNonEmptyString(object, key, path) : null;
 
 /// [value] as a whole number in the IEEE-754 safe-integer range, or null.
 int? _safeInteger(Object? value) {
@@ -585,41 +592,20 @@ int? _safeInteger(Object? value) {
   return null;
 }
 
-int _expectInteger(_Json object, String key, String path, int min,
-    [int max = _maxSafeInteger]) {
-  final integer = _safeInteger(object[key]);
-  if (integer == null) _invalid('$path/$key', 'expected an integer');
-  if (integer < min || integer > max) {
-    _invalid('$path/$key', 'expected an integer in [$min, $max]');
-  }
-  return integer;
-}
+/// A validated integer. JSON may write it as `2.0` or `-0`.
+int _int(Object? value) => (value as num).toInt();
+int? _optionalInt(Object? value) => value == null ? null : _int(value);
 
-bool _expectBoolean(_Json object, String key, String path) {
-  final value = object[key];
-  if (value is! bool) _invalid('$path/$key', 'expected a boolean');
-  return value;
-}
-
-bool _optionalTrue(_Json object, String key, String path) {
-  if (!object.containsKey(key)) return false;
-  if (object[key] != true) {
-    _invalid('$path/$key', 'expected true; omit the key for false');
-  }
-  return true;
-}
-
-double _expectSeconds(_Json object, String key, String path) {
-  final value = object[key];
-  if (value is! num ||
-      !value.isFinite ||
-      value < 0 ||
-      value > _maxSafeInteger) {
-    _invalid('$path/$key', 'expected finite non-negative seconds');
-  }
-  final seconds = value.toDouble();
+/// Validated seconds. Only a Dart caller can build NaN, which JSON Schema
+/// range checks let through.
+double _seconds(_Json object, String key, String path) {
+  final seconds = (object[key] as num).toDouble();
+  if (seconds.isNaN) _invalid('$path/$key', 'expected a number');
   return seconds == 0 ? 0.0 : seconds;
 }
+
+double? _optionalSeconds(_Json object, String key, String path) =>
+    object[key] == null ? null : _seconds(object, key, path);
 
 bool _isHighSurrogate(int unit) => unit >= 0xD800 && unit <= 0xDBFF;
 bool _isLowSurrogate(int unit) => unit >= 0xDC00 && unit <= 0xDFFF;
@@ -647,302 +633,210 @@ bool _splitsSurrogatePair(String s, int offset) =>
     _isHighSurrogate(s.codeUnitAt(offset - 1)) &&
     _isLowSurrogate(s.codeUnitAt(offset));
 
-const _goalId = r'[^/?#\s]+';
-final _goalIdPattern = RegExp('^$_goalId\$');
-final _referencePathPattern = RegExp(
-    '^gg://$_goalId(?:/$_goalId)*/(?:${docReferenceKinds.join('|')})\$');
 const _assetSourcePrefix = 'gg://a/';
-
-String _expectReferencePath(_Json object, String key, String path) {
-  final value = _expectString(object, key, path);
-  if (!_referencePathPattern.hasMatch(value)) {
-    _invalid('$path/$key',
-        'expected gg://<goal>/…/<${docReferenceKinds.join('|')}>');
-  }
-  return value;
-}
-
-String _expectGoalId(_Json object, String key, String path) {
-  final value = _expectString(object, key, path);
-  if (!_goalIdPattern.hasMatch(value)) {
-    _invalid('$path/$key', 'expected a goal id');
-  }
-  return value;
-}
 
 /// The page fields shared by a page block and a page embed. An asset series
 /// (`gg://a/…`) needs a positive `pdfPage` and may name a printed `page`; a
 /// citation series needs a printed `page` and has no `pdfPage`.
 ({String source, int? pdfPage, String? page}) _readPageFields(
     _Json object, String path) {
-  final source = _expectNonEmptyString(object, 'source', path);
+  final source = object['source'] as String;
+  final pdfPage = _optionalInt(object['pdfPage']);
+  final page = object['page'] as String?;
   if (source.startsWith(_assetSourcePrefix)) {
     if (source.length == _assetSourcePrefix.length) {
       _invalid('$path/source', 'expected an asset id after gg://a/');
     }
-    final pdfPage = _expectInteger(object, 'pdfPage', path, 1);
-    final page = _optionalNonEmptyString(object, 'page', path);
-    return (source: source, pdfPage: pdfPage, page: page);
-  }
-  if (object.containsKey('pdfPage')) {
+    if (pdfPage == null) {
+      _invalid('$path/pdfPage', 'an asset series (gg://a/…) needs a pdfPage');
+    }
+  } else if (pdfPage != null) {
     _invalid('$path/pdfPage', 'only an asset series (gg://a/…) has a pdfPage');
+  } else if (page == null) {
+    _invalid('$path/page', 'a citation series needs a printed page');
   }
-  return (
-    source: source,
-    pdfPage: null,
-    page: _expectNonEmptyString(object, 'page', path),
-  );
-}
-
-String _readTimestampSource(_Json object, String path) {
-  final source = _expectString(object, 'source', path);
-  if (!source.startsWith(_assetSourcePrefix) ||
-      source.length == _assetSourcePrefix.length) {
-    _invalid('$path/source', 'expected a video asset source gg://a/<asset>');
-  }
-  return source;
+  return (source: source, pdfPage: pdfPage, page: page);
 }
 
 final _markKinds = {for (final kind in DocMarkKind.values) kind.json: kind};
 
-DocMark _readMark(Object? value, String s, String path) {
-  final object = _expectObject(value, path);
-  final kind = _markKinds[object['k']];
-  if (kind == null) _invalid('$path/k', 'unknown mark kind');
-  final isLink = kind == DocMarkKind.link;
-  _expectKeys(object, isLink ? ['k', 'a', 'b', 'href'] : ['k', 'a', 'b'], path);
-  final a = _expectInteger(object, 'a', path, 0, s.length);
-  final b = _expectInteger(object, 'b', path, 0, s.length);
-  if (a >= b) _invalid('$path/b', 'expected a < b');
-  if (_splitsSurrogatePair(s, a)) _invalid('$path/a', 'splits a surrogate pair');
-  if (_splitsSurrogatePair(s, b)) _invalid('$path/b', 'splits a surrogate pair');
-  return DocMark(kind, a, b,
-      href: isLink ? _expectNonEmptyString(object, 'href', path) : null);
-}
-
-DocEmbed _readEmbed(Object? value, String s, String path) {
-  final object = _expectObject(value, path);
-  int at(List<String> keys) {
-    _expectKeys(object, keys, path);
-    final offset = _expectInteger(object, 'at', path, 0, s.length);
-    if (_splitsSurrogatePair(s, offset)) {
-      _invalid('$path/at', 'splits a surrogate pair');
-    }
-    return offset;
-  }
-
+DocEmbed _readEmbed(_Json object, int at, String path) {
+  final inline = object['inline'] == true;
   switch (object['k']) {
     case 'ref':
-      final offset = at(['k', 'at', 'path', 'summary']);
-      final refPath = _expectReferencePath(object, 'path', path);
-      final summary = _optionalNonEmptyString(object, 'summary', path);
-      return DocRefEmbed(offset, refPath, summary: summary);
+      return DocRefEmbed(at, object['path'] as String,
+          summary: object['summary'] as String?);
     case 'page':
-      final offset = at(['k', 'at', 'source', 'pdfPage', 'page', 'inline']);
       final fields = _readPageFields(object, path);
-      final inline = _optionalTrue(object, 'inline', path);
-      return DocPageEmbed(offset,
+      return DocPageEmbed(at,
           source: fields.source,
           pdfPage: fields.pdfPage,
           page: fields.page,
           inline: inline);
     case 'timestamp':
-      final offset = at(['k', 'at', 'source', 'time', 'inline']);
-      final source = _readTimestampSource(object, path);
-      final time = _expectSeconds(object, 'time', path);
-      final inline = _optionalTrue(object, 'inline', path);
-      return DocTimestampEmbed(offset,
-          source: source, time: time, inline: inline);
+      return DocTimestampEmbed(at,
+          source: object['source'] as String,
+          time: _seconds(object, 'time', path),
+          inline: inline);
     case 'hl-start':
-      final offset = at(['k', 'at', 'id']);
-      return DocHighlightStart(
-          offset, _expectNonEmptyString(object, 'id', path));
+      return DocHighlightStart(at, object['id'] as String);
     case 'hl-end':
-      final offset = at(['k', 'at', 'id']);
-      return DocHighlightEnd(offset, _expectNonEmptyString(object, 'id', path));
+      return DocHighlightEnd(at, object['id'] as String);
     case 'note':
-      final offset = at(['k', 'at', 'goal']);
-      return DocNotePoint(offset, _expectGoalId(object, 'goal', path));
+      return DocNotePoint(at, object['goal'] as String);
     case 'note-start':
-      final offset = at(['k', 'at', 'id', 'goal']);
-      final id = _expectNonEmptyString(object, 'id', path);
-      return DocNoteStart(offset,
-          id: id, goal: _expectGoalId(object, 'goal', path));
-    case 'note-end':
-      final offset = at(['k', 'at', 'id', 'goal']);
-      final id = _expectNonEmptyString(object, 'id', path);
-      return DocNoteEnd(offset,
-          id: id, goal: _expectGoalId(object, 'goal', path));
-    default:
-      _invalid('$path/k', 'unknown embed kind');
+      return DocNoteStart(at,
+          id: object['id'] as String, goal: object['goal'] as String);
+    default: // 'note-end'
+      return DocNoteEnd(at,
+          id: object['id'] as String, goal: object['goal'] as String);
   }
 }
 
 DocRichText _readRichText(Object? value, String path) {
-  final object = _expectObject(value, path);
-  _expectKeys(object, ['s', 'marks', 'embeds'], path);
-  final s = _expectString(object, 's', path);
+  final object = value as _Json;
+  final s = object['s'] as String;
   final unpaired = _unpairedSurrogate(s);
   if (unpaired >= 0) _invalid('$path/s', 'unpaired surrogate at $unpaired');
-  final rawMarks = object.containsKey('marks')
-      ? _expectArray(object['marks'], '$path/marks')
-      : const <Object?>[];
-  final marks = [
-    for (var i = 0; i < rawMarks.length; i++)
-      _readMark(rawMarks[i], s, '$path/marks/$i'),
-  ];
-  final rawEmbeds = object.containsKey('embeds')
-      ? _expectArray(object['embeds'], '$path/embeds')
-      : const <Object?>[];
-  final embeds = [
-    for (var i = 0; i < rawEmbeds.length; i++)
-      _readEmbed(rawEmbeds[i], s, '$path/embeds/$i'),
-  ];
-  for (var i = 1; i < embeds.length; i++) {
-    if (embeds[i].at < embeds[i - 1].at) {
-      _invalid('$path/embeds/$i/at', 'embeds must be ordered by offset');
+  int offset(_Json item, String key, String itemPath) {
+    final value = _int(item[key]);
+    if (value > s.length) {
+      _invalid('$itemPath/$key', 'expected an offset in [0, ${s.length}]');
     }
+    return value;
+  }
+
+  final rawMarks = object['marks'] as List<Object?>? ?? const [];
+  final marks = <DocMark>[];
+  for (var i = 0; i < rawMarks.length; i++) {
+    final mark = rawMarks[i] as _Json;
+    final markPath = '$path/marks/$i';
+    final a = offset(mark, 'a', markPath);
+    final b = offset(mark, 'b', markPath);
+    if (a >= b) _invalid('$markPath/b', 'expected a < b');
+    if (_splitsSurrogatePair(s, a)) {
+      _invalid('$markPath/a', 'splits a surrogate pair');
+    }
+    if (_splitsSurrogatePair(s, b)) {
+      _invalid('$markPath/b', 'splits a surrogate pair');
+    }
+    marks.add(
+        DocMark(_markKinds[mark['k']]!, a, b, href: mark['href'] as String?));
+  }
+  final rawEmbeds = object['embeds'] as List<Object?>? ?? const [];
+  final embeds = <DocEmbed>[];
+  for (var i = 0; i < rawEmbeds.length; i++) {
+    final embed = rawEmbeds[i] as _Json;
+    final embedPath = '$path/embeds/$i';
+    final at = offset(embed, 'at', embedPath);
+    if (_splitsSurrogatePair(s, at)) {
+      _invalid('$embedPath/at', 'splits a surrogate pair');
+    }
+    if (i > 0 && at < embeds[i - 1].at) {
+      _invalid('$embedPath/at', 'embeds must be ordered by offset');
+    }
+    embeds.add(_readEmbed(embed, at, embedPath));
   }
   return DocRichText(s, marks: marks, embeds: embeds);
 }
 
 List<DocBlock> _readBlocks(Object? value, String path) {
-  final blocks = _expectArray(value, path);
+  final blocks = value as List<Object?>;
   return [
     for (var i = 0; i < blocks.length; i++) _readBlock(blocks[i], '$path/$i'),
   ];
 }
 
 DocPageBreak _readPageBreak(_Json object, String path) {
-  _expectKeys(object, ['t', 'source', 'pdfPage', 'page'], path);
   final fields = _readPageFields(object, path);
   return DocPageBreak(
       source: fields.source, pdfPage: fields.pdfPage, page: fields.page);
 }
 
-DocTimestamp _readTimestamp(_Json object, String path) {
-  _expectKeys(object, ['t', 'source', 'time'], path);
-  final source = _readTimestampSource(object, path);
-  return DocTimestamp(
-      source: source, time: _expectSeconds(object, 'time', path));
-}
-
-DocPdf _readPdf(_Json object, String path) {
-  _expectKeys(object, ['t', 'url', 'alt', 'startPage', 'endPage'], path);
-  final url = _expectNonEmptyString(object, 'url', path);
-  final alt = _optionalNonEmptyString(object, 'alt', path);
-  final startPage = object.containsKey('startPage')
-      ? _expectInteger(object, 'startPage', path, 1)
-      : null;
-  final endPage = object.containsKey('endPage')
-      ? _expectInteger(object, 'endPage', path, 1)
-      : null;
-  if (startPage != null && endPage != null && endPage < startPage) {
-    _invalid('$path/endPage', 'expected endPage >= startPage');
-  }
-  return DocPdf(url, alt: alt, startPage: startPage, endPage: endPage);
-}
+DocTimestamp _readTimestamp(_Json object, String path) => DocTimestamp(
+    source: object['source'] as String, time: _seconds(object, 'time', path));
 
 /// The fields a video and an audio block share.
 ({String url, String? alt, double? startTime, double? endTime}) _readClip(
     _Json object, String path) {
-  _expectKeys(object, ['t', 'url', 'alt', 'startTime', 'endTime'], path);
-  final url = _expectNonEmptyString(object, 'url', path);
-  final alt = _optionalNonEmptyString(object, 'alt', path);
-  final startTime = object.containsKey('startTime')
-      ? _expectSeconds(object, 'startTime', path)
-      : null;
-  final endTime = object.containsKey('endTime')
-      ? _expectSeconds(object, 'endTime', path)
-      : null;
+  final startTime = _optionalSeconds(object, 'startTime', path);
+  final endTime = _optionalSeconds(object, 'endTime', path);
   if (endTime != null && endTime <= (startTime ?? 0)) {
     _invalid('$path/endTime', 'expected endTime after startTime');
   }
-  return (url: url, alt: alt, startTime: startTime, endTime: endTime);
+  return (
+    url: object['url'] as String,
+    alt: object['alt'] as String?,
+    startTime: startTime,
+    endTime: endTime,
+  );
 }
 
 DocListChild _readListChild(Object? value, String path) {
-  final object = _expectObject(value, path);
-  if (!object.containsKey('t')) {
-    _expectKeys(object, ['blocks'], path);
-    return DocListItem(_readBlocks(object['blocks'], '$path/blocks'));
-  }
-  switch (object['t']) {
-    case 'page':
-      return _readPageBreak(object, path);
-    case 'timestamp':
-      return _readTimestamp(object, path);
-    default:
-      _invalid('$path/t', 'a list child is an item, a page or a timestamp');
-  }
+  final object = value as _Json;
+  return switch (object['t']) {
+    'page' => _readPageBreak(object, path),
+    'timestamp' => _readTimestamp(object, path),
+    _ => DocListItem(_readBlocks(object['blocks'], '$path/blocks')),
+  };
 }
 
 DocBlock _readBlock(Object? value, String path) {
-  final object = _expectObject(value, path);
+  final object = value as _Json;
   switch (object['t']) {
     case 'paragraph':
-      _expectKeys(object, ['t', 'text'], path);
       return DocParagraph(_readRichText(object['text'], '$path/text'));
     case 'heading':
-      _expectKeys(object, ['t', 'level', 'text'], path);
-      final level = _expectInteger(object, 'level', path, 1, 6);
       return DocHeading(
-          level: level, text: _readRichText(object['text'], '$path/text'));
+          level: _int(object['level']),
+          text: _readRichText(object['text'], '$path/text'));
     case 'quote':
-      _expectKeys(object, ['t', 'blocks'], path);
       return DocQuote(_readBlocks(object['blocks'], '$path/blocks'));
     case 'list':
-      _expectKeys(object, ['t', 'ordered', 'start', 'items'], path);
-      final ordered = _expectBoolean(object, 'ordered', path);
-      int? start;
-      if (object.containsKey('start')) {
-        if (!ordered) {
-          _invalid('$path/start', 'only an ordered list has a start');
-        }
-        start = _expectInteger(object, 'start', path, 1);
+      final ordered = object['ordered'] as bool;
+      final start = _optionalInt(object['start']);
+      if (start != null && !ordered) {
+        _invalid('$path/start', 'only an ordered list has a start');
       }
-      final items = _expectArray(object['items'], '$path/items');
+      final items = object['items'] as List<Object?>;
       return DocList(ordered: ordered, start: start, items: [
         for (var i = 0; i < items.length; i++)
           _readListChild(items[i], '$path/items/$i'),
       ]);
     case 'code':
-      _expectKeys(object, ['t', 'text', 'lang'], path);
-      final text = _expectString(object, 'text', path);
-      return DocCode(text,
-          lang: _optionalNonEmptyString(object, 'lang', path));
+      return DocCode(object['text'] as String, lang: object['lang'] as String?);
     case 'hr':
-      _expectKeys(object, ['t'], path);
       return const DocRule();
     case 'table':
-      _expectKeys(object, ['t', 'header', 'rows'], path);
-      final rawHeader = _expectArray(object['header'], '$path/header');
-      final header = [
+      final rawHeader = object['header'] as List<Object?>;
+      final rawRows = object['rows'] as List<Object?>;
+      for (var r = 0; r < rawRows.length; r++) {
+        if ((rawRows[r] as List<Object?>).length != rawHeader.length) {
+          _invalid('$path/rows/$r', 'expected ${rawHeader.length} cells');
+        }
+      }
+      return DocTable(header: [
         for (var i = 0; i < rawHeader.length; i++)
           _readRichText(rawHeader[i], '$path/header/$i'),
-      ];
-      if (header.isEmpty) {
-        _invalid('$path/header', 'expected at least one column');
-      }
-      final rawRows = _expectArray(object['rows'], '$path/rows');
-      final rows = <List<DocRichText>>[];
-      for (var r = 0; r < rawRows.length; r++) {
-        final cells = _expectArray(rawRows[r], '$path/rows/$r');
-        if (cells.length != header.length) {
-          _invalid('$path/rows/$r', 'expected ${header.length} cells');
-        }
-        rows.add([
-          for (var c = 0; c < cells.length; c++)
-            _readRichText(cells[c], '$path/rows/$r/$c'),
-        ]);
-      }
-      return DocTable(header: header, rows: rows);
+      ], rows: [
+        for (var r = 0; r < rawRows.length; r++)
+          [
+            for (final (c, cell) in (rawRows[r] as List<Object?>).indexed)
+              _readRichText(cell, '$path/rows/$r/$c'),
+          ],
+      ]);
     case 'image':
-      _expectKeys(object, ['t', 'url', 'alt'], path);
-      final url = _expectNonEmptyString(object, 'url', path);
-      return DocImage(url, alt: _optionalNonEmptyString(object, 'alt', path));
+      return DocImage(object['url'] as String, alt: object['alt'] as String?);
     case 'pdf':
-      return _readPdf(object, path);
+      final startPage = _optionalInt(object['startPage']);
+      final endPage = _optionalInt(object['endPage']);
+      if (startPage != null && endPage != null && endPage < startPage) {
+        _invalid('$path/endPage', 'expected endPage >= startPage');
+      }
+      return DocPdf(object['url'] as String,
+          alt: object['alt'] as String?,
+          startPage: startPage,
+          endPage: endPage);
     case 'video':
       final clip = _readClip(object, path);
       return DocVideo(clip.url,
@@ -955,13 +849,9 @@ DocBlock _readBlock(Object? value, String path) {
       return _readPageBreak(object, path);
     case 'timestamp':
       return _readTimestamp(object, path);
-    case 'ref':
-      _expectKeys(object, ['t', 'path', 'summary'], path);
-      final refPath = _expectReferencePath(object, 'path', path);
-      return DocRef(refPath,
-          summary: _optionalNonEmptyString(object, 'summary', path));
-    default:
-      _invalid('$path/t', 'unknown block type');
+    default: // 'ref'
+      return DocRef(object['path'] as String,
+          summary: object['summary'] as String?);
   }
 }
 
@@ -978,15 +868,11 @@ BlockTreeDocument parseBlockTreeDocument(Object? value) {
   if (value['format'] != blockTreeDocumentFormat) {
     _invalid('/format', 'expected "$blockTreeDocumentFormat"');
   }
-  final v = value['v'];
-  final version = _safeInteger(v);
+  final version = _safeInteger(value['v']);
   if (version != null && version > blockTreeDocumentVersion) {
     throw UnsupportedBlockTreeDocumentVersionException(version);
   }
-  if (version != blockTreeDocumentVersion) {
-    _invalid('/v', 'expected $blockTreeDocumentVersion');
-  }
-  _expectKeys(value, ['format', 'v', 'blocks'], '');
+  _validateStructure(value);
   return BlockTreeDocument(_readBlocks(value['blocks'], '/blocks'));
 }
 

@@ -5,6 +5,7 @@ import {
   BlockTreeDocumentError,
   InvalidBlockTreeDocumentError,
   UnsupportedBlockTreeDocumentVersionError,
+  blockTreeDocumentJsonSchema,
   encodeBlockTreeDocument,
   encodeBlocks,
   isBlockTreeDocument,
@@ -149,5 +150,26 @@ describe("Block-Tree Document v1 encoder", () => {
     const inherited = Object.create({format: "gg-doc", v: 1, blocks: []});
     const error = thrown(() => parseBlockTreeDocument(inherited));
     expect((error as InvalidBlockTreeDocumentError).path).toBe("/format");
+  });
+});
+
+describe("canonical JSON Schema", () => {
+  // The Dart reader validates against these generated copies. Regenerate with
+  // `pnpm --filter @thkp-eng/goals-types gen-block-tree-schema` after a build.
+  const dartSrc = join(__dirname, "../../goals_types/lib/src");
+  const read = (name: string) => readFileSync(join(dartSrc, name), "utf8");
+
+  it("block_tree_document_schema.json matches the Zod schema", () => {
+    expect(JSON.parse(read("block_tree_document_schema.json"))).toEqual(
+      blockTreeDocumentJsonSchema(),
+    );
+  });
+
+  it("block_tree_document_schema.g.dart embeds the same schema", () => {
+    const embedded = /r'''\n([\s\S]*)\n''';/.exec(
+      read("block_tree_document_schema.g.dart"),
+    );
+    expect(embedded).not.toBeNull();
+    expect(JSON.parse(embedded![1])).toEqual(blockTreeDocumentJsonSchema());
   });
 });
