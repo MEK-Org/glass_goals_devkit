@@ -11,6 +11,22 @@ import 'package:test/test.dart';
 const _fixturePath =
     '../goals_types/test/fixtures/block_tree_document_v1/merge.json';
 
+/// Builds a converter's output block from fixture JSON without validating it,
+/// so the merge's own validation of converter output is what gets tested.
+DocBlock _unvalidatedBlock(Map<String, Object?> json) {
+  if (json['t'] == 'heading') {
+    return DocHeading(
+      level: json['level']! as int,
+      text: DocRichText((json['text']! as Map<String, Object?>)['s']! as String),
+    );
+  }
+  return parseBlockTreeDocument({
+    'format': 'gg-doc',
+    'v': 1,
+    'blocks': [json],
+  }).blocks.single;
+}
+
 void main() {
   final fixture = jsonDecode(File(_fixturePath).readAsStringSync())
       as Map<String, Object?>;
@@ -18,8 +34,6 @@ void main() {
 
   group('combine document contents', () {
     for (final testCase in cases) {
-      // Cases with a legacyToBlocks converter need the converter parameter.
-      if (testCase.containsKey('legacyBlocks')) continue;
       test(testCase['name'] as String, () {
         final docs = (testCase['docs'] as List<Object?>).cast<String?>();
         final goals = [
@@ -30,6 +44,7 @@ void main() {
               creationTime: DateTime.fromMillisecondsSinceEpoch(10 * (i + 1)),
             ),
         ];
+        final legacyBlocks = testCase['legacyBlocks'] as Map<String, Object?>?;
         final documentContents = {
           for (var i = 0; i < docs.length; i++)
             if (docs[i] != null) 'g$i': docs[i]!,
@@ -39,6 +54,13 @@ void main() {
               documentContents: documentContents,
               now: DateTime.fromMillisecondsSinceEpoch(100),
               newId: () => 'generated',
+              legacyToBlocks: legacyBlocks == null
+                  ? null
+                  : (markdown) => [
+                        for (final block
+                            in legacyBlocks[markdown]! as List<Object?>)
+                          _unvalidatedBlock(block! as Map<String, Object?>),
+                      ],
             );
 
         switch (testCase['error']) {
@@ -67,5 +89,12 @@ void main() {
         expect(merged, testCase['expected']);
       });
     }
+  });
+
+  test('the plain-paragraph fallback keeps every character', () {
+    expect(legacyDocumentToPlainParagraphs('**a**\n- b\n \t\n\n  c'), [
+      const DocParagraph(DocRichText('**a**\n- b')),
+      const DocParagraph(DocRichText('  c')),
+    ]);
   });
 }

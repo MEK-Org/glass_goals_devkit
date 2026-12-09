@@ -7,7 +7,7 @@ import {
   type DocBlock,
 } from "@thkp-eng/goals-types";
 import {Goal} from "./model";
-import {planGoalMerge} from "./goal-merge";
+import {legacyDocumentToPlainParagraphs, planGoalMerge} from "./goal-merge";
 
 // Merge-combine fixtures shared with
 // packages/goals_core/test/goal_merge_document_test.dart.
@@ -27,11 +27,8 @@ const {cases} = JSON.parse(
   ),
 ) as {cases: MergeCase[]};
 
-// Cases with a legacyToBlocks converter need the converter input.
-const plainCases = cases.filter((testCase) => testCase.legacyBlocks === undefined);
-
 describe("planGoalMerge combines document contents", () => {
-  it.each(plainCases.map((c) => [c.name, c] as const))("%s", (_, testCase) => {
+  it.each(cases.map((c) => [c.name, c] as const))("%s", (_, testCase) => {
     const goals = testCase.docs.map(
       (_, i) => new Goal(`g${i}`, `Goal ${i}`, new Date(10 * (i + 1))),
     );
@@ -45,6 +42,15 @@ describe("planGoalMerge combines document contents", () => {
         documentContents,
         now: 100,
         newId: () => "generated",
+        ...(testCase.legacyBlocks === undefined
+          ? {}
+          : {
+              legacyToBlocks: (markdown: string) => {
+                const blocks = testCase.legacyBlocks![markdown];
+                if (blocks === undefined) throw new Error(`Unexpected ${markdown}`);
+                return blocks;
+              },
+            }),
       });
 
     if (testCase.error !== undefined) {
@@ -64,5 +70,14 @@ describe("planGoalMerge combines document contents", () => {
     const merged =
       documentTexts.length === 0 ? documentContents.get("g0") ?? "" : documentTexts[0];
     expect(merged).toBe(testCase.expected);
+  });
+});
+
+describe("legacyDocumentToPlainParagraphs", () => {
+  it("keeps every character of each blank-line separated paragraph", () => {
+    expect(legacyDocumentToPlainParagraphs("**a**\n- b\n \t\n\n  c")).toEqual([
+      {t: "paragraph", text: {s: "**a**\n- b"}},
+      {t: "paragraph", text: {s: "  c"}},
+    ]);
   });
 });
