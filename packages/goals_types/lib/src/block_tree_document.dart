@@ -815,11 +815,14 @@ DocListChild _readListChild(Object? value, String path) {
     _expectKeys(object, ['blocks'], path);
     return DocListItem(_readBlocks(object['blocks'], '$path/blocks'));
   }
-  return switch (object['t']) {
-    'page' => _readPageBreak(object, path),
-    'timestamp' => _readTimestamp(object, path),
-    _ => _invalid('$path/t', 'a list child is an item, a page or a timestamp'),
-  };
+  switch (object['t']) {
+    case 'page':
+      return _readPageBreak(object, path);
+    case 'timestamp':
+      return _readTimestamp(object, path);
+    default:
+      _invalid('$path/t', 'a list child is an item, a page or a timestamp');
+  }
 }
 
 DocBlock _readBlock(Object? value, String path) {
