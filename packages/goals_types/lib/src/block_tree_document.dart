@@ -492,6 +492,10 @@ final class DocNotePoint extends DocEmbed {
   List<Object?> get props => [at, goal];
 }
 
+/// Opens a ranged note: it covers the text up to the [DocNoteEnd] with the
+/// same id. A start or end whose partner is not in the document is inert and
+/// tints nothing. A split note gets a complete range on each side, both
+/// pointing at the same note goal.
 final class DocNoteStart extends DocEmbed {
   final String id;
   final String goal;
@@ -516,18 +520,6 @@ final class DocNoteEnd extends DocEmbed {
 
   @override
   List<Object?> get props => [at, id, goal];
-}
-
-/// Where a note's tint stops after its end moved away with the text.
-final class DocNoteStop extends DocEmbed {
-  final String id;
-  const DocNoteStop(super.at, this.id);
-
-  @override
-  Map<String, Object?> toJson() => {'k': 'note-stop', 'at': at, 'id': id};
-
-  @override
-  List<Object?> get props => [at, id];
 }
 
 // ------------------------------------------------------------ validation
@@ -781,9 +773,6 @@ DocEmbed _readEmbed(Object? value, String s, String path) {
       final id = _expectNonEmptyString(object, 'id', path);
       return DocNoteEnd(offset,
           id: id, goal: _expectGoalId(object, 'goal', path));
-    case 'note-stop':
-      final offset = at(['k', 'at', 'id']);
-      return DocNoteStop(offset, _expectNonEmptyString(object, 'id', path));
     default:
       _invalid('$path/k', 'unknown embed kind');
   }

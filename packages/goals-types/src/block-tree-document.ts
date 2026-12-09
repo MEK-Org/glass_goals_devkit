@@ -64,9 +64,13 @@ export type DocEmbed =
    * live on the note goal (`DocNoteLogEntry`), not in the document.
    */
   | {k: "note"; at: number; goal: string}
-  | {k: "note-start" | "note-end"; at: number; id: string; goal: string}
-  /** Where a note's tint stops after its end moved away with the text. */
-  | {k: "note-stop"; at: number; id: string};
+  /**
+   * A ranged note covers the text between its `note-start` and the
+   * `note-end` with the same id. A start or end whose partner is not in the
+   * document is inert and tints nothing. A split note gets a complete range
+   * on each side, both pointing at the same note goal.
+   */
+  | {k: "note-start" | "note-end"; at: number; id: string; goal: string};
 
 export interface DocRichText {
   s: string;
@@ -474,10 +478,6 @@ function readEmbed(value: unknown, s: string, path: string): DocEmbed {
       const offset = at(["k", "at", "id", "goal"]);
       const id = expectNonEmptyString(object, "id", path);
       return {k, at: offset, id, goal: expectGoalId(object, "goal", path)};
-    }
-    case "note-stop": {
-      const offset = at(["k", "at", "id"]);
-      return {k, at: offset, id: expectNonEmptyString(object, "id", path)};
     }
     default:
       return invalid(`${path}/k`, "unknown embed kind");
