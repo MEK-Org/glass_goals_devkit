@@ -118,7 +118,7 @@ add("plain-paragraph", "One unstyled paragraph.", doc([p("Hello, world.")]));
 }
 
 {
-  const s = "Ref page time hl note range stop";
+  const s = "Ref page time hl note range";
   add(
     "every-embed",
     "Each embed kind once, with optional fields present and absent.",
@@ -137,7 +137,6 @@ add("plain-paragraph", "One unstyled paragraph.", doc([p("Hello, world.")]));
           {k: "note", at: at(s, "note") + 4, goal: "note-goal"},
           {k: "note-start", at: at(s, "range"), id: "n1", goal: "range-goal"},
           {k: "note-end", at: at(s, "range") + 5, id: "n1", goal: "range-goal"},
-          {k: "note-stop", at: at(s, "stop") + 4, id: "n2"},
         ],
       }),
     ]),
@@ -290,7 +289,7 @@ add(
         ],
         embeds: [
           {k: "note", at: grin.b, goal: "g-emoji"},
-          {k: "note-stop", at: s.length, id: "n-end"},
+          {k: "ref", at: s.length, path: "gg://g-end/comp"},
         ],
       }),
       p("Line one\nline two\ttabbed \u0001 control \u001f end \"quoted\" back\\slash"),
@@ -298,6 +297,15 @@ add(
     ]),
   );
 }
+
+add(
+  "unpaired-note-start",
+  "A note-start whose note-end is not in the document is still valid; it tints nothing.",
+  doc([
+    p("Cut here", {embeds: [{k: "note-start", at: 4, id: "n-open", goal: "g-open"}]}),
+    p("Ends alone", {embeds: [{k: "note-end", at: 4, id: "n-other", goal: "g-other"}]}),
+  ]),
+);
 
 const rawCases = [];
 const addRaw = (name, description, raw, canonicalDoc) =>
@@ -433,6 +441,7 @@ bad("embed-unknown-key", para({s: "abc", embeds: [{k: "hl-end", at: 0, id: "x", 
 bad("embed-ul-start-removed", para({s: "abc", embeds: [{k: "ul-start", at: 0}]}), "invalid", "/blocks/0/text/embeds/0/k");
 bad("embed-ul-end-removed", para({s: "abc", embeds: [{k: "ul-end", at: 3}]}), "invalid", "/blocks/0/text/embeds/0/k");
 bad("embed-footnote-removed", para({s: "abc", embeds: [{k: "footnote", at: 3, goal: "g", label: "1"}]}), "invalid", "/blocks/0/text/embeds/0/k");
+bad("embed-note-stop-removed", para({s: "abc", embeds: [{k: "note-stop", at: 3, id: "n"}]}), "invalid", "/blocks/0/text/embeds/0/k");
 bad("embed-note-with-label", para({s: "abc", embeds: [{k: "note", at: 3, goal: "g", label: "1"}]}), "invalid", "/blocks/0/text/embeds/0");
 bad("embed-ref-legacy-path", para({s: "abc", embeds: [{k: "ref", at: 0, path: "gg://goal"}]}), "invalid", "/blocks/0/text/embeds/0/path");
 bad("embed-highlight-empty-id", para({s: "abc", embeds: [{k: "hl-start", at: 0, id: ""}]}), "invalid", "/blocks/0/text/embeds/0/id");

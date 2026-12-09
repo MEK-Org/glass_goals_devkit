@@ -384,7 +384,7 @@
           {
             "t": "paragraph",
             "text": {
-              "s": "Ref page time hl note range stop",
+              "s": "Ref page time hl note range",
               "embeds": [
                 {
                   "k": "ref",
@@ -456,18 +456,13 @@
                   "at": 27,
                   "id": "n1",
                   "goal": "range-goal"
-                },
-                {
-                  "k": "note-stop",
-                  "at": 32,
-                  "id": "n2"
                 }
               ]
             }
           }
         ]
       },
-      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Ref page time hl note range stop\",\"embeds\":[{\"k\":\"ref\",\"at\":0,\"path\":\"gg://goal-r/comp\"},{\"k\":\"ref\",\"at\":3,\"path\":\"gg://goal-r/citation\",\"summary\":\"Summary\"},{\"k\":\"page\",\"at\":4,\"source\":\"gg://a/asset-1\",\"pdfPage\":2},{\"k\":\"page\",\"at\":4,\"source\":\"gg://a/asset-1\",\"pdfPage\":3,\"page\":\"iv\",\"inline\":true},{\"k\":\"page\",\"at\":8,\"source\":\"gg://cite\",\"page\":\"17\"},{\"k\":\"timestamp\",\"at\":9,\"source\":\"gg://a/video\",\"time\":12.25},{\"k\":\"timestamp\",\"at\":13,\"source\":\"gg://a/video\",\"time\":0,\"inline\":true},{\"k\":\"hl-start\",\"at\":14,\"id\":\"hl1\"},{\"k\":\"hl-end\",\"at\":16,\"id\":\"hl1\"},{\"k\":\"note\",\"at\":21,\"goal\":\"note-goal\"},{\"k\":\"note-start\",\"at\":22,\"id\":\"n1\",\"goal\":\"range-goal\"},{\"k\":\"note-end\",\"at\":27,\"id\":\"n1\",\"goal\":\"range-goal\"},{\"k\":\"note-stop\",\"at\":32,\"id\":\"n2\"}]}}]}"
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Ref page time hl note range\",\"embeds\":[{\"k\":\"ref\",\"at\":0,\"path\":\"gg://goal-r/comp\"},{\"k\":\"ref\",\"at\":3,\"path\":\"gg://goal-r/citation\",\"summary\":\"Summary\"},{\"k\":\"page\",\"at\":4,\"source\":\"gg://a/asset-1\",\"pdfPage\":2},{\"k\":\"page\",\"at\":4,\"source\":\"gg://a/asset-1\",\"pdfPage\":3,\"page\":\"iv\",\"inline\":true},{\"k\":\"page\",\"at\":8,\"source\":\"gg://cite\",\"page\":\"17\"},{\"k\":\"timestamp\",\"at\":9,\"source\":\"gg://a/video\",\"time\":12.25},{\"k\":\"timestamp\",\"at\":13,\"source\":\"gg://a/video\",\"time\":0,\"inline\":true},{\"k\":\"hl-start\",\"at\":14,\"id\":\"hl1\"},{\"k\":\"hl-end\",\"at\":16,\"id\":\"hl1\"},{\"k\":\"note\",\"at\":21,\"goal\":\"note-goal\"},{\"k\":\"note-start\",\"at\":22,\"id\":\"n1\",\"goal\":\"range-goal\"},{\"k\":\"note-end\",\"at\":27,\"id\":\"n1\",\"goal\":\"range-goal\"}]}}]}"
     },
     {
       "name": "marks-with-leading-and-trailing-spaces",
@@ -853,9 +848,9 @@
                   "goal": "g-emoji"
                 },
                 {
-                  "k": "note-stop",
+                  "k": "ref",
                   "at": 32,
-                  "id": "n-end"
+                  "path": "gg://g-end/comp"
                 }
               ]
             }
@@ -872,7 +867,46 @@
           }
         ]
       },
-      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Emoji 😀 and 👩‍⚖️ judge, café́.\",\"marks\":[{\"k\":\"bold\",\"a\":6,\"b\":8},{\"k\":\"italics\",\"a\":13,\"b\":18},{\"k\":\"underline\",\"a\":6,\"b\":32}],\"embeds\":[{\"k\":\"note\",\"at\":8,\"goal\":\"g-emoji\"},{\"k\":\"note-stop\",\"at\":32,\"id\":\"n-end\"}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Line one\\nline two\\ttabbed \\u0001 control \\u001f end \\\"quoted\\\" back\\\\slash\"}},{\"t\":\"code\",\"text\":\"\\t\\u0000\\b\\f\\r\\n  /\"}]}"
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Emoji 😀 and 👩‍⚖️ judge, café́.\",\"marks\":[{\"k\":\"bold\",\"a\":6,\"b\":8},{\"k\":\"italics\",\"a\":13,\"b\":18},{\"k\":\"underline\",\"a\":6,\"b\":32}],\"embeds\":[{\"k\":\"note\",\"at\":8,\"goal\":\"g-emoji\"},{\"k\":\"ref\",\"at\":32,\"path\":\"gg://g-end/comp\"}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Line one\\nline two\\ttabbed \\u0001 control \\u001f end \\\"quoted\\\" back\\\\slash\"}},{\"t\":\"code\",\"text\":\"\\t\\u0000\\b\\f\\r\\n  /\"}]}"
+    },
+    {
+      "name": "unpaired-note-start",
+      "description": "A note-start whose note-end is not in the document is still valid; it tints nothing.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Cut here",
+              "embeds": [
+                {
+                  "k": "note-start",
+                  "at": 4,
+                  "id": "n-open",
+                  "goal": "g-open"
+                }
+              ]
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Ends alone",
+              "embeds": [
+                {
+                  "k": "note-end",
+                  "at": 4,
+                  "id": "n-other",
+                  "goal": "g-other"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Cut here\",\"embeds\":[{\"k\":\"note-start\",\"at\":4,\"id\":\"n-open\",\"goal\":\"g-open\"}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Ends alone\",\"embeds\":[{\"k\":\"note-end\",\"at\":4,\"id\":\"n-other\",\"goal\":\"g-other\"}]}}]}"
     }
   ],
   "rawCases": [

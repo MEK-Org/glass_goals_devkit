@@ -331,6 +331,12 @@
       "path": "/blocks/0/text/embeds/0/k"
     },
     {
+      "name": "embed-note-stop-removed",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"note-stop\",\"at\":3,\"id\":\"n\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/k"
+    },
+    {
       "name": "embed-note-with-label",
       "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"note\",\"at\":3,\"goal\":\"g\",\"label\":\"1\"}]}}]}",
       "error": "invalid",
