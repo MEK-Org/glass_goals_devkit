@@ -135,6 +135,47 @@ void main() {
       );
     });
 
+    test('encodes pdf, video and audio blocks with their ranges', () {
+      const document = BlockTreeDocument([
+        DocPdf('gg://a/x.pdf', startPage: 2),
+        DocVideo('gg://a/v.mp4',
+            alt: 'Clip', startTime: 34.454, endTime: 69.42),
+        DocAudio('gg://a/a.mp3', startTime: 0, endTime: 5),
+      ]);
+      const expected = '{"format":"gg-doc","v":1,"blocks":['
+          '{"t":"pdf","url":"gg://a/x.pdf","startPage":2},'
+          '{"t":"video","url":"gg://a/v.mp4","alt":"Clip",'
+          '"startTime":34.454,"endTime":69.42},'
+          '{"t":"audio","url":"gg://a/a.mp3","startTime":0,"endTime":5}]}';
+      expect(document.encode(), expected);
+      expect(tryDecodeBlockTreeDocument(expected), document);
+    });
+
+    test('refuses to encode infinite or out-of-range seconds', () {
+      for (final (blocks, path) in [
+        (
+          const [DocTimestamp(source: 'gg://a/v', time: double.infinity)],
+          '/blocks/0/time'
+        ),
+        (
+          const [
+            DocVideo('gg://a/v.mp4', startTime: 1, endTime: double.infinity)
+          ],
+          '/blocks/0/endTime'
+        ),
+        (const [DocAudio('gg://a/a.mp3', startTime: 1e300)], '/blocks/0/startTime'),
+        (const [DocVideo('gg://a/v.mp4', startTime: 3, endTime: 2)], '/blocks/0/endTime'),
+        (const [DocPdf('gg://a/x.pdf', startPage: 3, endPage: 2)], '/blocks/0/endPage'),
+      ]) {
+        expect(
+          () => encodeBlocks(blocks),
+          throwsA(isA<InvalidBlockTreeDocumentException>()
+              .having((e) => e.path, 'path', path)),
+          reason: path,
+        );
+      }
+    });
+
     test('parse rejects values that are not gg-docs', () {
       expect(
         () => parseBlockTreeDocument(const {'blocks': []}),

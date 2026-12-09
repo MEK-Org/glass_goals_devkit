@@ -28,6 +28,12 @@ const g: BlockTreeDocument | null = tryDecodeBlockTreeDocument(encodeBlocks(bloc
 const h: boolean = isBlockTreeDocument("# Markdown");
 const i: string = new InvalidBlockTreeDocumentError("/blocks", "reason").path;
 const j: number = new UnsupportedBlockTreeDocumentVersionError(2).version;
+const media: DocBlock[] = [
+  { t: "pdf", url: "gg://a/x.pdf", startPage: 1, endPage: 2 },
+  { t: "video", url: "gg://a/v.mp4", startTime: 1.5, endTime: 3 },
+  { t: "audio", url: "gg://a/a.mp3", alt: "Argument" },
+];
+const k: string = encodeBlocks(media);
 INNER_EOF
 
 cat << 'INNER_EOF' > tsconfig.json

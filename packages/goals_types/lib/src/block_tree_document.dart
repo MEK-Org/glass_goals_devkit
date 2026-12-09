@@ -229,6 +229,72 @@ final class DocImage extends DocBlock {
   List<Object?> get props => [url, alt];
 }
 
+/// A PDF, drawn from page [startPage] to page [endPage] (1-based, inclusive).
+/// A null bound runs to that end of the document.
+final class DocPdf extends DocBlock {
+  final String url;
+  final String? alt;
+  final int? startPage;
+  final int? endPage;
+  const DocPdf(this.url, {this.alt, this.startPage, this.endPage});
+
+  @override
+  Map<String, Object?> toJson() => {
+        't': 'pdf',
+        'url': url,
+        if (alt != null) 'alt': alt,
+        if (startPage != null) 'startPage': startPage,
+        if (endPage != null) 'endPage': endPage,
+      };
+
+  @override
+  List<Object?> get props => [url, alt, startPage, endPage];
+}
+
+/// A video, played from [startTime] to [endTime] seconds. A null bound runs
+/// to that end of the video.
+final class DocVideo extends DocBlock {
+  final String url;
+  final String? alt;
+  final double? startTime;
+  final double? endTime;
+  const DocVideo(this.url, {this.alt, this.startTime, this.endTime});
+
+  @override
+  Map<String, Object?> toJson() =>
+      _clipJson('video', url, alt, startTime, endTime);
+
+  @override
+  List<Object?> get props => [url, alt, startTime, endTime];
+}
+
+/// An audio recording, played from [startTime] to [endTime] seconds. A null
+/// bound runs to that end of the recording.
+final class DocAudio extends DocBlock {
+  final String url;
+  final String? alt;
+  final double? startTime;
+  final double? endTime;
+  const DocAudio(this.url, {this.alt, this.startTime, this.endTime});
+
+  @override
+  Map<String, Object?> toJson() =>
+      _clipJson('audio', url, alt, startTime, endTime);
+
+  @override
+  List<Object?> get props => [url, alt, startTime, endTime];
+}
+
+Map<String, Object?> _clipJson(String t, String url, String? alt,
+        double? startTime, double? endTime) =>
+    {
+      't': t,
+      'url': url,
+      if (alt != null) 'alt': alt,
+      if (startTime != null) 'startTime': _jsonSeconds(startTime),
+      if (endTime != null) 'endTime': _jsonSeconds(endTime),
+    };
+
 /// A block-level page break. An asset series (`gg://a/…`) has a [pdfPage]
 /// and may name a printed [page]; a citation series has only a [page].
 final class DocPageBreak extends DocBlock implements DocListChild {
@@ -413,27 +479,8 @@ final class DocHighlightEnd extends DocEmbed {
   List<Object?> get props => [at, id];
 }
 
-final class DocUnderlineStart extends DocEmbed {
-  const DocUnderlineStart(super.at);
-
-  @override
-  Map<String, Object?> toJson() => {'k': 'ul-start', 'at': at};
-
-  @override
-  List<Object?> get props => [at];
-}
-
-final class DocUnderlineEnd extends DocEmbed {
-  const DocUnderlineEnd(super.at);
-
-  @override
-  Map<String, Object?> toJson() => {'k': 'ul-end', 'at': at};
-
-  @override
-  List<Object?> get props => [at];
-}
-
-/// A note covering no text.
+/// A note covering no text. A footnote is a note too: its kind and label live
+/// on the note goal (`DocNoteLogEntry`), not in the document.
 final class DocNotePoint extends DocEmbed {
   final String goal;
   const DocNotePoint(super.at, this.goal);
@@ -483,27 +530,18 @@ final class DocNoteStop extends DocEmbed {
   List<Object?> get props => [at, id];
 }
 
-final class DocFootnote extends DocEmbed {
-  final String goal;
-  final String label;
-  const DocFootnote(super.at, {required this.goal, required this.label});
-
-  @override
-  Map<String, Object?> toJson() =>
-      {'k': 'footnote', 'at': at, 'goal': goal, 'label': label};
-
-  @override
-  List<Object?> get props => [at, goal, label];
-}
-
 // ------------------------------------------------------------ validation
 
 const _maxSafeInteger = 9007199254740991;
 
 /// Seconds as JSON writes them on the JS side: whole values without a
-/// fraction, so both languages encode the same bytes.
-num _jsonSeconds(double seconds) =>
-    seconds == seconds.truncateToDouble() ? seconds.toInt() : seconds;
+/// fraction, so both languages encode the same bytes. A value too large to be
+/// an integer (or not finite) is left as it is for validation to reject.
+num _jsonSeconds(double seconds) => seconds.isFinite &&
+        seconds.abs() <= _maxSafeInteger &&
+        seconds == seconds.truncateToDouble()
+    ? seconds.toInt()
+    : seconds;
 
 Never _invalid(String path, String reason) =>
     throw InvalidBlockTreeDocumentException(path, reason);
@@ -730,10 +768,6 @@ DocEmbed _readEmbed(Object? value, String s, String path) {
     case 'hl-end':
       final offset = at(['k', 'at', 'id']);
       return DocHighlightEnd(offset, _expectNonEmptyString(object, 'id', path));
-    case 'ul-start':
-      return DocUnderlineStart(at(['k', 'at']));
-    case 'ul-end':
-      return DocUnderlineEnd(at(['k', 'at']));
     case 'note':
       final offset = at(['k', 'at', 'goal']);
       return DocNotePoint(offset, _expectGoalId(object, 'goal', path));
@@ -750,11 +784,6 @@ DocEmbed _readEmbed(Object? value, String s, String path) {
     case 'note-stop':
       final offset = at(['k', 'at', 'id']);
       return DocNoteStop(offset, _expectNonEmptyString(object, 'id', path));
-    case 'footnote':
-      final offset = at(['k', 'at', 'goal', 'label']);
-      final goal = _expectGoalId(object, 'goal', path);
-      return DocFootnote(offset,
-          goal: goal, label: _expectNonEmptyString(object, 'label', path));
     default:
       _invalid('$path/k', 'unknown embed kind');
   }
@@ -807,6 +836,40 @@ DocTimestamp _readTimestamp(_Json object, String path) {
   final source = _readTimestampSource(object, path);
   return DocTimestamp(
       source: source, time: _expectSeconds(object, 'time', path));
+}
+
+DocPdf _readPdf(_Json object, String path) {
+  _expectKeys(object, ['t', 'url', 'alt', 'startPage', 'endPage'], path);
+  final url = _expectNonEmptyString(object, 'url', path);
+  final alt = _optionalNonEmptyString(object, 'alt', path);
+  final startPage = object.containsKey('startPage')
+      ? _expectInteger(object, 'startPage', path, 1)
+      : null;
+  final endPage = object.containsKey('endPage')
+      ? _expectInteger(object, 'endPage', path, 1)
+      : null;
+  if (startPage != null && endPage != null && endPage < startPage) {
+    _invalid('$path/endPage', 'expected endPage >= startPage');
+  }
+  return DocPdf(url, alt: alt, startPage: startPage, endPage: endPage);
+}
+
+/// The fields a video and an audio block share.
+({String url, String? alt, double? startTime, double? endTime}) _readClip(
+    _Json object, String path) {
+  _expectKeys(object, ['t', 'url', 'alt', 'startTime', 'endTime'], path);
+  final url = _expectNonEmptyString(object, 'url', path);
+  final alt = _optionalNonEmptyString(object, 'alt', path);
+  final startTime = object.containsKey('startTime')
+      ? _expectSeconds(object, 'startTime', path)
+      : null;
+  final endTime = object.containsKey('endTime')
+      ? _expectSeconds(object, 'endTime', path)
+      : null;
+  if (endTime != null && endTime <= (startTime ?? 0)) {
+    _invalid('$path/endTime', 'expected endTime after startTime');
+  }
+  return (url: url, alt: alt, startTime: startTime, endTime: endTime);
 }
 
 DocListChild _readListChild(Object? value, String path) {
@@ -889,6 +952,16 @@ DocBlock _readBlock(Object? value, String path) {
       _expectKeys(object, ['t', 'url', 'alt'], path);
       final url = _expectNonEmptyString(object, 'url', path);
       return DocImage(url, alt: _optionalNonEmptyString(object, 'alt', path));
+    case 'pdf':
+      return _readPdf(object, path);
+    case 'video':
+      final clip = _readClip(object, path);
+      return DocVideo(clip.url,
+          alt: clip.alt, startTime: clip.startTime, endTime: clip.endTime);
+    case 'audio':
+      final clip = _readClip(object, path);
+      return DocAudio(clip.url,
+          alt: clip.alt, startTime: clip.startTime, endTime: clip.endTime);
     case 'page':
       return _readPageBreak(object, path);
     case 'timestamp':

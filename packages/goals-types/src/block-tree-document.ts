@@ -59,11 +59,14 @@ export type DocEmbed =
     }
   | {k: "timestamp"; at: number; source: string; time: number; inline?: true}
   | {k: "hl-start" | "hl-end"; at: number; id: string}
-  | {k: "ul-start" | "ul-end"; at: number}
+  /**
+   * A note covering no text. A footnote is a note too: its kind and label
+   * live on the note goal (`DocNoteLogEntry`), not in the document.
+   */
   | {k: "note"; at: number; goal: string}
   | {k: "note-start" | "note-end"; at: number; id: string; goal: string}
-  | {k: "note-stop"; at: number; id: string}
-  | {k: "footnote"; at: number; goal: string; label: string};
+  /** Where a note's tint stops after its end moved away with the text. */
+  | {k: "note-stop"; at: number; id: string};
 
 export interface DocRichText {
   s: string;
@@ -113,6 +116,39 @@ export interface DocImage {
   url: string;
   alt?: string;
 }
+/**
+ * A PDF, drawn from page [startPage] to page [endPage] (1-based, inclusive).
+ * A missing bound runs to that end of the document.
+ */
+export interface DocPdf {
+  t: "pdf";
+  url: string;
+  alt?: string;
+  startPage?: number;
+  endPage?: number;
+}
+/**
+ * A video, played from [startTime] to [endTime] seconds. A missing bound runs
+ * to that end of the video.
+ */
+export interface DocVideo {
+  t: "video";
+  url: string;
+  alt?: string;
+  startTime?: number;
+  endTime?: number;
+}
+/**
+ * An audio recording, played from [startTime] to [endTime] seconds. A missing
+ * bound runs to that end of the recording.
+ */
+export interface DocAudio {
+  t: "audio";
+  url: string;
+  alt?: string;
+  startTime?: number;
+  endTime?: number;
+}
 export interface DocPageBreak {
   t: "page";
   source: string;
@@ -139,6 +175,9 @@ export type DocBlock =
   | DocRule
   | DocTable
   | DocImage
+  | DocPdf
+  | DocVideo
+  | DocAudio
   | DocPageBreak
   | DocTimestamp
   | DocRef;
@@ -426,9 +465,6 @@ function readEmbed(value: unknown, s: string, path: string): DocEmbed {
       const offset = at(["k", "at", "id"]);
       return {k, at: offset, id: expectNonEmptyString(object, "id", path)};
     }
-    case "ul-start":
-    case "ul-end":
-      return {k, at: at(["k", "at"])};
     case "note": {
       const offset = at(["k", "at", "goal"]);
       return {k, at: offset, goal: expectGoalId(object, "goal", path)};
@@ -442,11 +478,6 @@ function readEmbed(value: unknown, s: string, path: string): DocEmbed {
     case "note-stop": {
       const offset = at(["k", "at", "id"]);
       return {k, at: offset, id: expectNonEmptyString(object, "id", path)};
-    }
-    case "footnote": {
-      const offset = at(["k", "at", "goal", "label"]);
-      const goal = expectGoalId(object, "goal", path);
-      return {k, at: offset, goal, label: expectNonEmptyString(object, "label", path)};
     }
     default:
       return invalid(`${path}/k`, "unknown embed kind");
@@ -496,6 +527,55 @@ function readTimestamp(object: JsonObject, path: string): DocTimestamp {
   expectKeys(object, ["t", "source", "time"], path);
   const source = readTimestampSource(object, path);
   return {t: "timestamp", source, time: expectSeconds(object, "time", path)};
+}
+
+/** The `url` and optional `alt` every media block starts with. */
+function readMediaSource(object: JsonObject, path: string): {url: string; alt?: string} {
+  const url = expectNonEmptyString(object, "url", path);
+  const alt = optionalNonEmptyString(object, "alt", path);
+  return {url, ...(alt === undefined ? {} : {alt})};
+}
+
+function readPdf(object: JsonObject, path: string): DocPdf {
+  expectKeys(object, ["t", "url", "alt", "startPage", "endPage"], path);
+  const source = readMediaSource(object, path);
+  const startPage = has(object, "startPage")
+    ? expectInteger(object, "startPage", path, 1)
+    : undefined;
+  const endPage = has(object, "endPage")
+    ? expectInteger(object, "endPage", path, 1)
+    : undefined;
+  if (startPage !== undefined && endPage !== undefined && endPage < startPage) {
+    invalid(`${path}/endPage`, "expected endPage >= startPage");
+  }
+  return {
+    t: "pdf",
+    ...source,
+    ...(startPage === undefined ? {} : {startPage}),
+    ...(endPage === undefined ? {} : {endPage}),
+  };
+}
+
+function readClip<T extends "video" | "audio">(
+  t: T,
+  object: JsonObject,
+  path: string,
+): {t: T; url: string; alt?: string; startTime?: number; endTime?: number} {
+  expectKeys(object, ["t", "url", "alt", "startTime", "endTime"], path);
+  const source = readMediaSource(object, path);
+  const startTime = has(object, "startTime")
+    ? expectSeconds(object, "startTime", path)
+    : undefined;
+  const endTime = has(object, "endTime") ? expectSeconds(object, "endTime", path) : undefined;
+  if (endTime !== undefined && endTime <= (startTime ?? 0)) {
+    invalid(`${path}/endTime`, "expected endTime after startTime");
+  }
+  return {
+    t,
+    ...source,
+    ...(startTime === undefined ? {} : {startTime}),
+    ...(endTime === undefined ? {} : {endTime}),
+  };
 }
 
 function readListChild(value: unknown, path: string): DocListChild {
@@ -571,6 +651,12 @@ function readBlock(value: unknown, path: string): DocBlock {
       const alt = optionalNonEmptyString(object, "alt", path);
       return {t: "image", url, ...(alt === undefined ? {} : {alt})};
     }
+    case "pdf":
+      return readPdf(object, path);
+    case "video":
+      return readClip("video", object, path);
+    case "audio":
+      return readClip("audio", object, path);
     case "page":
       return readPageBreak(object, path);
     case "timestamp":

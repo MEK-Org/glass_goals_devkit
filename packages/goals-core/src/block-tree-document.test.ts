@@ -122,6 +122,29 @@ describe("Block-Tree Document v1 encoder", () => {
     );
   });
 
+  it("encodes pdf, video and audio blocks with their ranges", () => {
+    expect(
+      encodeBlocks([
+        {t: "pdf", url: "gg://a/x.pdf", startPage: 2, endPage: undefined},
+        {t: "video", url: "gg://a/v.mp4", alt: "Clip", startTime: 34.454, endTime: 69.42},
+        {t: "audio", url: "gg://a/a.mp3", endTime: 5},
+      ]),
+    ).toBe(
+      '{"format":"gg-doc","v":1,"blocks":[' +
+        '{"t":"pdf","url":"gg://a/x.pdf","startPage":2},' +
+        '{"t":"video","url":"gg://a/v.mp4","alt":"Clip","startTime":34.454,"endTime":69.42},' +
+        '{"t":"audio","url":"gg://a/a.mp3","endTime":5}]}',
+    );
+  });
+
+  it("refuses to encode an infinite clip bound", () => {
+    const error = thrown(() =>
+      encodeBlocks([{t: "video", url: "gg://a/v.mp4", startTime: 1, endTime: Infinity}]),
+    );
+    expect(error).toBeInstanceOf(InvalidBlockTreeDocumentError);
+    expect((error as InvalidBlockTreeDocumentError).path).toBe("/blocks/0/endTime");
+  });
+
   it("ignores inherited properties", () => {
     const inherited = Object.create({format: "gg-doc", v: 1, blocks: []});
     const error = thrown(() => parseBlockTreeDocument(inherited));
