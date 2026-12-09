@@ -1,0 +1,857 @@
+{
+  "cases": [
+    {
+      "name": "empty-document",
+      "description": "A document with no blocks.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": []
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[]}"
+    },
+    {
+      "name": "plain-paragraph",
+      "description": "One unstyled paragraph.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Hello, world."
+            }
+          }
+        ]
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Hello, world.\"}}]}"
+    },
+    {
+      "name": "every-block-type",
+      "description": "Each block type once, with every optional field both present and absent.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "heading",
+            "level": 1,
+            "text": {
+              "s": "Top heading"
+            }
+          },
+          {
+            "t": "heading",
+            "level": 6,
+            "text": {
+              "s": "Smallest heading"
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "A paragraph."
+            }
+          },
+          {
+            "t": "quote",
+            "blocks": [
+              {
+                "t": "paragraph",
+                "text": {
+                  "s": "Quoted paragraph."
+                }
+              }
+            ]
+          },
+          {
+            "t": "quote",
+            "blocks": []
+          },
+          {
+            "t": "list",
+            "ordered": false,
+            "items": [
+              {
+                "blocks": [
+                  {
+                    "t": "paragraph",
+                    "text": {
+                      "s": "Bullet"
+                    }
+                  }
+                ]
+              },
+              {
+                "blocks": []
+              }
+            ]
+          },
+          {
+            "t": "list",
+            "ordered": true,
+            "items": [
+              {
+                "blocks": [
+                  {
+                    "t": "paragraph",
+                    "text": {
+                      "s": "One"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "t": "list",
+            "ordered": true,
+            "start": 3,
+            "items": [
+              {
+                "blocks": [
+                  {
+                    "t": "paragraph",
+                    "text": {
+                      "s": "Three"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "t": "list",
+            "ordered": false,
+            "items": []
+          },
+          {
+            "t": "code",
+            "text": "const x = 1;\nreturn x;",
+            "lang": "dart"
+          },
+          {
+            "t": "code",
+            "text": ""
+          },
+          {
+            "t": "hr"
+          },
+          {
+            "t": "table",
+            "header": [
+              {
+                "s": "Case"
+              },
+              {
+                "s": "Year",
+                "marks": [
+                  {
+                    "k": "bold",
+                    "a": 0,
+                    "b": 4
+                  }
+                ]
+              }
+            ],
+            "rows": [
+              [
+                {
+                  "s": "Marbury"
+                },
+                {
+                  "s": "1803"
+                }
+              ],
+              [
+                {
+                  "s": ""
+                },
+                {
+                  "s": "1819"
+                }
+              ]
+            ]
+          },
+          {
+            "t": "table",
+            "header": [
+              {
+                "s": "Only header"
+              }
+            ],
+            "rows": []
+          },
+          {
+            "t": "image",
+            "url": "https://example.com/a.png",
+            "alt": "Alt text"
+          },
+          {
+            "t": "image",
+            "url": "gg://a/asset-image"
+          },
+          {
+            "t": "page",
+            "source": "gg://a/asset-1",
+            "pdfPage": 12,
+            "page": "154"
+          },
+          {
+            "t": "page",
+            "source": "gg://a/asset-1",
+            "pdfPage": 13
+          },
+          {
+            "t": "page",
+            "source": "gg://citation-goal",
+            "page": "xii"
+          },
+          {
+            "t": "timestamp",
+            "source": "gg://a/video-1",
+            "time": 0
+          },
+          {
+            "t": "timestamp",
+            "source": "gg://a/video-1",
+            "time": 3723.5
+          },
+          {
+            "t": "ref",
+            "path": "gg://goal-a/comp"
+          },
+          {
+            "t": "ref",
+            "path": "gg://parent/goal-b/name"
+          },
+          {
+            "t": "ref",
+            "path": "gg://goal-c/item",
+            "summary": "Short summary note"
+          },
+          {
+            "t": "ref",
+            "path": "gg://root/mid/goal-d/tree"
+          },
+          {
+            "t": "ref",
+            "path": "gg://case-goal/citation"
+          }
+        ]
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"heading\",\"level\":1,\"text\":{\"s\":\"Top heading\"}},{\"t\":\"heading\",\"level\":6,\"text\":{\"s\":\"Smallest heading\"}},{\"t\":\"paragraph\",\"text\":{\"s\":\"A paragraph.\"}},{\"t\":\"quote\",\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Quoted paragraph.\"}}]},{\"t\":\"quote\",\"blocks\":[]},{\"t\":\"list\",\"ordered\":false,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Bullet\"}}]},{\"blocks\":[]}]},{\"t\":\"list\",\"ordered\":true,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"One\"}}]}]},{\"t\":\"list\",\"ordered\":true,\"start\":3,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Three\"}}]}]},{\"t\":\"list\",\"ordered\":false,\"items\":[]},{\"t\":\"code\",\"text\":\"const x = 1;\\nreturn x;\",\"lang\":\"dart\"},{\"t\":\"code\",\"text\":\"\"},{\"t\":\"hr\"},{\"t\":\"table\",\"header\":[{\"s\":\"Case\"},{\"s\":\"Year\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":4}]}],\"rows\":[[{\"s\":\"Marbury\"},{\"s\":\"1803\"}],[{\"s\":\"\"},{\"s\":\"1819\"}]]},{\"t\":\"table\",\"header\":[{\"s\":\"Only header\"}],\"rows\":[]},{\"t\":\"image\",\"url\":\"https://example.com/a.png\",\"alt\":\"Alt text\"},{\"t\":\"image\",\"url\":\"gg://a/asset-image\"},{\"t\":\"page\",\"source\":\"gg://a/asset-1\",\"pdfPage\":12,\"page\":\"154\"},{\"t\":\"page\",\"source\":\"gg://a/asset-1\",\"pdfPage\":13},{\"t\":\"page\",\"source\":\"gg://citation-goal\",\"page\":\"xii\"},{\"t\":\"timestamp\",\"source\":\"gg://a/video-1\",\"time\":0},{\"t\":\"timestamp\",\"source\":\"gg://a/video-1\",\"time\":3723.5},{\"t\":\"ref\",\"path\":\"gg://goal-a/comp\"},{\"t\":\"ref\",\"path\":\"gg://parent/goal-b/name\"},{\"t\":\"ref\",\"path\":\"gg://goal-c/item\",\"summary\":\"Short summary note\"},{\"t\":\"ref\",\"path\":\"gg://root/mid/goal-d/tree\"},{\"t\":\"ref\",\"path\":\"gg://case-goal/citation\"}]}"
+    },
+    {
+      "name": "every-mark",
+      "description": "Each mark kind once, plus overlapping marks.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Bold italic struck code under external goal",
+              "marks": [
+                {
+                  "k": "bold",
+                  "a": 0,
+                  "b": 4
+                },
+                {
+                  "k": "italics",
+                  "a": 5,
+                  "b": 11
+                },
+                {
+                  "k": "strikethrough",
+                  "a": 12,
+                  "b": 18
+                },
+                {
+                  "k": "code",
+                  "a": 19,
+                  "b": 23
+                },
+                {
+                  "k": "underline",
+                  "a": 24,
+                  "b": 29
+                },
+                {
+                  "k": "link",
+                  "a": 30,
+                  "b": 38,
+                  "href": "https://example.com/x?y=1#z"
+                },
+                {
+                  "k": "link",
+                  "a": 39,
+                  "b": 43,
+                  "href": "gg://linked-goal"
+                },
+                {
+                  "k": "bold",
+                  "a": 0,
+                  "b": 43
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Bold italic struck code under external goal\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":4},{\"k\":\"italics\",\"a\":5,\"b\":11},{\"k\":\"strikethrough\",\"a\":12,\"b\":18},{\"k\":\"code\",\"a\":19,\"b\":23},{\"k\":\"underline\",\"a\":24,\"b\":29},{\"k\":\"link\",\"a\":30,\"b\":38,\"href\":\"https://example.com/x?y=1#z\"},{\"k\":\"link\",\"a\":39,\"b\":43,\"href\":\"gg://linked-goal\"},{\"k\":\"bold\",\"a\":0,\"b\":43}]}}]}"
+    },
+    {
+      "name": "every-embed",
+      "description": "Each embed kind once, with optional fields present and absent.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Ref page time hl ul note range stop foot",
+              "embeds": [
+                {
+                  "k": "ref",
+                  "at": 0,
+                  "path": "gg://goal-r/comp"
+                },
+                {
+                  "k": "ref",
+                  "at": 3,
+                  "path": "gg://goal-r/citation",
+                  "summary": "Summary"
+                },
+                {
+                  "k": "page",
+                  "at": 4,
+                  "source": "gg://a/asset-1",
+                  "pdfPage": 2
+                },
+                {
+                  "k": "page",
+                  "at": 4,
+                  "source": "gg://a/asset-1",
+                  "pdfPage": 3,
+                  "page": "iv",
+                  "inline": true
+                },
+                {
+                  "k": "page",
+                  "at": 8,
+                  "source": "gg://cite",
+                  "page": "17"
+                },
+                {
+                  "k": "timestamp",
+                  "at": 9,
+                  "source": "gg://a/video",
+                  "time": 12.25
+                },
+                {
+                  "k": "timestamp",
+                  "at": 13,
+                  "source": "gg://a/video",
+                  "time": 0,
+                  "inline": true
+                },
+                {
+                  "k": "hl-start",
+                  "at": 14,
+                  "id": "hl1"
+                },
+                {
+                  "k": "hl-end",
+                  "at": 16,
+                  "id": "hl1"
+                },
+                {
+                  "k": "ul-start",
+                  "at": 17
+                },
+                {
+                  "k": "ul-end",
+                  "at": 19
+                },
+                {
+                  "k": "note",
+                  "at": 24,
+                  "goal": "note-goal"
+                },
+                {
+                  "k": "note-start",
+                  "at": 25,
+                  "id": "n1",
+                  "goal": "range-goal"
+                },
+                {
+                  "k": "note-end",
+                  "at": 30,
+                  "id": "n1",
+                  "goal": "range-goal"
+                },
+                {
+                  "k": "note-stop",
+                  "at": 35,
+                  "id": "n2"
+                },
+                {
+                  "k": "footnote",
+                  "at": 40,
+                  "goal": "foot-goal",
+                  "label": "1"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Ref page time hl ul note range stop foot\",\"embeds\":[{\"k\":\"ref\",\"at\":0,\"path\":\"gg://goal-r/comp\"},{\"k\":\"ref\",\"at\":3,\"path\":\"gg://goal-r/citation\",\"summary\":\"Summary\"},{\"k\":\"page\",\"at\":4,\"source\":\"gg://a/asset-1\",\"pdfPage\":2},{\"k\":\"page\",\"at\":4,\"source\":\"gg://a/asset-1\",\"pdfPage\":3,\"page\":\"iv\",\"inline\":true},{\"k\":\"page\",\"at\":8,\"source\":\"gg://cite\",\"page\":\"17\"},{\"k\":\"timestamp\",\"at\":9,\"source\":\"gg://a/video\",\"time\":12.25},{\"k\":\"timestamp\",\"at\":13,\"source\":\"gg://a/video\",\"time\":0,\"inline\":true},{\"k\":\"hl-start\",\"at\":14,\"id\":\"hl1\"},{\"k\":\"hl-end\",\"at\":16,\"id\":\"hl1\"},{\"k\":\"ul-start\",\"at\":17},{\"k\":\"ul-end\",\"at\":19},{\"k\":\"note\",\"at\":24,\"goal\":\"note-goal\"},{\"k\":\"note-start\",\"at\":25,\"id\":\"n1\",\"goal\":\"range-goal\"},{\"k\":\"note-end\",\"at\":30,\"id\":\"n1\",\"goal\":\"range-goal\"},{\"k\":\"note-stop\",\"at\":35,\"id\":\"n2\"},{\"k\":\"footnote\",\"at\":40,\"goal\":\"foot-goal\",\"label\":\"1\"}]}}]}"
+    },
+    {
+      "name": "marks-with-leading-and-trailing-spaces",
+      "description": "Bold and italic ranges that start or end on spaces keep them exactly.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "  leading bold, trailing italic  , both   ",
+              "marks": [
+                {
+                  "k": "bold",
+                  "a": 0,
+                  "b": 14
+                },
+                {
+                  "k": "italics",
+                  "a": 16,
+                  "b": 33
+                },
+                {
+                  "k": "bold",
+                  "a": 35,
+                  "b": 42
+                },
+                {
+                  "k": "italics",
+                  "a": 35,
+                  "b": 42
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"  leading bold, trailing italic  , both   \",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":14},{\"k\":\"italics\",\"a\":16,\"b\":33},{\"k\":\"bold\",\"a\":35,\"b\":42},{\"k\":\"italics\",\"a\":35,\"b\":42}]}}]}"
+    },
+    {
+      "name": "multi-embed-same-offset-order",
+      "description": "Several embeds at one offset keep their array order.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Holding.",
+              "embeds": [
+                {
+                  "k": "note-end",
+                  "at": 8,
+                  "id": "n1",
+                  "goal": "g-note"
+                },
+                {
+                  "k": "footnote",
+                  "at": 8,
+                  "goal": "g-foot",
+                  "label": "2"
+                },
+                {
+                  "k": "page",
+                  "at": 8,
+                  "source": "gg://a/asset",
+                  "pdfPage": 9
+                },
+                {
+                  "k": "hl-end",
+                  "at": 8,
+                  "id": "h"
+                }
+              ]
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Holding.",
+              "embeds": [
+                {
+                  "k": "hl-end",
+                  "at": 8,
+                  "id": "h"
+                },
+                {
+                  "k": "page",
+                  "at": 8,
+                  "source": "gg://a/asset",
+                  "pdfPage": 9
+                },
+                {
+                  "k": "footnote",
+                  "at": 8,
+                  "goal": "g-foot",
+                  "label": "2"
+                },
+                {
+                  "k": "note-end",
+                  "at": 8,
+                  "id": "n1",
+                  "goal": "g-note"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Holding.\",\"embeds\":[{\"k\":\"note-end\",\"at\":8,\"id\":\"n1\",\"goal\":\"g-note\"},{\"k\":\"footnote\",\"at\":8,\"goal\":\"g-foot\",\"label\":\"2\"},{\"k\":\"page\",\"at\":8,\"source\":\"gg://a/asset\",\"pdfPage\":9},{\"k\":\"hl-end\",\"at\":8,\"id\":\"h\"}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Holding.\",\"embeds\":[{\"k\":\"hl-end\",\"at\":8,\"id\":\"h\"},{\"k\":\"page\",\"at\":8,\"source\":\"gg://a/asset\",\"pdfPage\":9},{\"k\":\"footnote\",\"at\":8,\"goal\":\"g-foot\",\"label\":\"2\"},{\"k\":\"note-end\",\"at\":8,\"id\":\"n1\",\"goal\":\"g-note\"}]}}]}"
+    },
+    {
+      "name": "literal-markdown-characters",
+      "description": "Text that looks like Markdown or a directive is plain text.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "**not bold** _not italic_ ~~no~~ `no code` [no link](gg://x) :gg-page{v=1 source=\"gg://a/x\" pdfPage=1} \\* | a | b | <b>html</b> &amp;"
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "# not a heading"
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "- not a list item\n1. not ordered\n> not a quote\n---"
+            }
+          },
+          {
+            "t": "heading",
+            "level": 2,
+            "text": {
+              "s": "## still the heading's text"
+            }
+          },
+          {
+            "t": "code",
+            "text": "**literal** inside code\n```\nfence"
+          },
+          {
+            "t": "table",
+            "header": [
+              {
+                "s": "a | b"
+              }
+            ],
+            "rows": [
+              [
+                {
+                  "s": "\\|"
+                }
+              ]
+            ]
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[]}"
+            }
+          }
+        ]
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"**not bold** _not italic_ ~~no~~ `no code` [no link](gg://x) :gg-page{v=1 source=\\\"gg://a/x\\\" pdfPage=1} \\\\* | a | b | <b>html</b> &amp;\"}},{\"t\":\"paragraph\",\"text\":{\"s\":\"# not a heading\"}},{\"t\":\"paragraph\",\"text\":{\"s\":\"- not a list item\\n1. not ordered\\n> not a quote\\n---\"}},{\"t\":\"heading\",\"level\":2,\"text\":{\"s\":\"## still the heading's text\"}},{\"t\":\"code\",\"text\":\"**literal** inside code\\n```\\nfence\"},{\"t\":\"table\",\"header\":[{\"s\":\"a | b\"}],\"rows\":[[{\"s\":\"\\\\|\"}]]},{\"t\":\"paragraph\",\"text\":{\"s\":\"{\\\"format\\\":\\\"gg-doc\\\",\\\"v\\\":1,\\\"blocks\\\":[]}\"}}]}"
+    },
+    {
+      "name": "nested-containers",
+      "description": "Quote inside a list item, list inside a quote, multi-block items around page and timestamp boundaries.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "list",
+            "ordered": true,
+            "start": 4,
+            "items": [
+              {
+                "blocks": [
+                  {
+                    "t": "paragraph",
+                    "text": {
+                      "s": "First item."
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "page",
+                "source": "gg://a/opinion",
+                "pdfPage": 154,
+                "page": "154"
+              },
+              {
+                "blocks": [
+                  {
+                    "t": "paragraph",
+                    "text": {
+                      "s": "Second item, first paragraph."
+                    }
+                  },
+                  {
+                    "t": "paragraph",
+                    "text": {
+                      "s": "Second item, second paragraph."
+                    }
+                  },
+                  {
+                    "t": "quote",
+                    "blocks": [
+                      {
+                        "t": "paragraph",
+                        "text": {
+                          "s": "Quoted inside the item."
+                        }
+                      },
+                      {
+                        "t": "list",
+                        "ordered": false,
+                        "items": [
+                          {
+                            "blocks": [
+                              {
+                                "t": "paragraph",
+                                "text": {
+                                  "s": "Bullet in a quote in an item."
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "t": "page",
+                            "source": "gg://cite",
+                            "page": "155"
+                          },
+                          {
+                            "blocks": [
+                              {
+                                "t": "ref",
+                                "path": "gg://g-bullet/comp"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "ref",
+                    "path": "gg://g-item/tree"
+                  }
+                ]
+              },
+              {
+                "t": "timestamp",
+                "source": "gg://a/lecture",
+                "time": 61
+              },
+              {
+                "blocks": [
+                  {
+                    "t": "paragraph",
+                    "text": {
+                      "s": "Third item."
+                    }
+                  },
+                  {
+                    "t": "list",
+                    "ordered": true,
+                    "items": [
+                      {
+                        "blocks": [
+                          {
+                            "t": "paragraph",
+                            "text": {
+                              "s": "Nested ordered."
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "t": "quote",
+            "blocks": [
+              {
+                "t": "paragraph",
+                "text": {
+                  "s": "A quote holding a list."
+                }
+              },
+              {
+                "t": "page",
+                "source": "gg://a/opinion",
+                "pdfPage": 155
+              },
+              {
+                "t": "list",
+                "ordered": false,
+                "items": [
+                  {
+                    "blocks": [
+                      {
+                        "t": "quote",
+                        "blocks": [
+                          {
+                            "t": "paragraph",
+                            "text": {
+                              "s": "Quote in a list in a quote."
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "quote",
+                "blocks": [
+                  {
+                    "t": "quote",
+                    "blocks": [
+                      {
+                        "t": "paragraph",
+                        "text": {
+                          "s": "Three quotes deep."
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"list\",\"ordered\":true,\"start\":4,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"First item.\"}}]},{\"t\":\"page\",\"source\":\"gg://a/opinion\",\"pdfPage\":154,\"page\":\"154\"},{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Second item, first paragraph.\"}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Second item, second paragraph.\"}},{\"t\":\"quote\",\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Quoted inside the item.\"}},{\"t\":\"list\",\"ordered\":false,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Bullet in a quote in an item.\"}}]},{\"t\":\"page\",\"source\":\"gg://cite\",\"page\":\"155\"},{\"blocks\":[{\"t\":\"ref\",\"path\":\"gg://g-bullet/comp\"}]}]}]},{\"t\":\"ref\",\"path\":\"gg://g-item/tree\"}]},{\"t\":\"timestamp\",\"source\":\"gg://a/lecture\",\"time\":61},{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Third item.\"}},{\"t\":\"list\",\"ordered\":true,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Nested ordered.\"}}]}]}]}]},{\"t\":\"quote\",\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"A quote holding a list.\"}},{\"t\":\"page\",\"source\":\"gg://a/opinion\",\"pdfPage\":155},{\"t\":\"list\",\"ordered\":false,\"items\":[{\"blocks\":[{\"t\":\"quote\",\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Quote in a list in a quote.\"}}]}]}]},{\"t\":\"quote\",\"blocks\":[{\"t\":\"quote\",\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Three quotes deep.\"}}]}]}]}]}"
+    },
+    {
+      "name": "utf16-offsets",
+      "description": "Offsets count UTF-16 code units: surrogate pairs, ZWJ sequences and combining marks.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Emoji 😀 and 👩‍⚖️ judge, café́.",
+              "marks": [
+                {
+                  "k": "bold",
+                  "a": 6,
+                  "b": 8
+                },
+                {
+                  "k": "italics",
+                  "a": 13,
+                  "b": 18
+                },
+                {
+                  "k": "underline",
+                  "a": 6,
+                  "b": 32
+                }
+              ],
+              "embeds": [
+                {
+                  "k": "note",
+                  "at": 8,
+                  "goal": "g-emoji"
+                },
+                {
+                  "k": "footnote",
+                  "at": 32,
+                  "goal": "g-end",
+                  "label": "*a*"
+                }
+              ]
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Line one\nline two\ttabbed \u0001 control \u001f end \"quoted\" back\\slash"
+            }
+          },
+          {
+            "t": "code",
+            "text": "\t\u0000\b\f\r\n  /"
+          }
+        ]
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Emoji 😀 and 👩‍⚖️ judge, café́.\",\"marks\":[{\"k\":\"bold\",\"a\":6,\"b\":8},{\"k\":\"italics\",\"a\":13,\"b\":18},{\"k\":\"underline\",\"a\":6,\"b\":32}],\"embeds\":[{\"k\":\"note\",\"at\":8,\"goal\":\"g-emoji\"},{\"k\":\"footnote\",\"at\":32,\"goal\":\"g-end\",\"label\":\"*a*\"}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Line one\\nline two\\ttabbed \\u0001 control \\u001f end \\\"quoted\\\" back\\\\slash\"}},{\"t\":\"code\",\"text\":\"\\t\\u0000\\b\\f\\r\\n  /\"}]}"
+    }
+  ],
+  "rawCases": [
+    {
+      "name": "whitespace-and-key-order",
+      "description": "Insignificant whitespace and key order do not matter; output is canonical.",
+      "raw": "\n  {\"blocks\": [ {\"text\": {\"marks\": [{\"b\": 4, \"k\": \"bold\", \"a\": 0}], \"s\": \"Bold text\"}, \"t\": \"paragraph\"} ],\n \"v\": 1, \"format\": \"gg-doc\"}\n",
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Bold text\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":4}]}}]}"
+    },
+    {
+      "name": "empty-marks-and-embeds-omitted",
+      "description": "Empty marks and embeds arrays are dropped from the canonical form.",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\",\"marks\":[],\"embeds\":[]}}]}",
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"}}]}"
+    },
+    {
+      "name": "whole-number-floats",
+      "description": "Whole numbers written with a fraction or exponent are integers.",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1.0,\"blocks\":[{\"t\":\"heading\",\"level\":2.0,\"text\":{\"s\":\"Title\",\"marks\":[{\"k\":\"bold\",\"a\":0.0,\"b\":5e0}]}},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":12.0},{\"t\":\"list\",\"ordered\":true,\"start\":1E1,\"items\":[]}]}",
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"heading\",\"level\":2,\"text\":{\"s\":\"Title\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":5}]}},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":12},{\"t\":\"list\",\"ordered\":true,\"start\":10,\"items\":[]}]}"
+    },
+    {
+      "name": "fractional-seconds",
+      "description": "Fractional seconds keep the shortest round-trip decimal.",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":0.1},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":12.50},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":-0}]}",
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":0.1},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":12.5},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":0}]}"
+    },
+    {
+      "name": "escaped-strings",
+      "description": "JSON string escapes decode to the same text.",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"\\u0041\\ud83d\\ude00\\/x\",\"marks\":[{\"k\":\"bold\",\"a\":1,\"b\":3}]}}]}",
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"A😀/x\",\"marks\":[{\"k\":\"bold\",\"a\":1,\"b\":3}]}}]}"
+    }
+  ]
+}

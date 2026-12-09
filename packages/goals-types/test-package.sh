@@ -20,6 +20,14 @@ let c: WireReadingAssignmentLogEntry | undefined;
 let d: WireSyllabusParseResultLogEntry | undefined;
 let e: WireClassMapping | undefined;
 let f: WireDocNoteLogEntry | undefined;
+
+import { BlockTreeDocument, DocBlock, InvalidBlockTreeDocumentError, UnsupportedBlockTreeDocumentVersionError, encodeBlocks, isBlockTreeDocument, tryDecodeBlockTreeDocument } from "@thkp-eng/goals-types";
+
+const blocks: DocBlock[] = [{ t: "paragraph", text: { s: "x", marks: [{ k: "bold", a: 0, b: 1 }] } }];
+const g: BlockTreeDocument | null = tryDecodeBlockTreeDocument(encodeBlocks(blocks));
+const h: boolean = isBlockTreeDocument("# Markdown");
+const i: string = new InvalidBlockTreeDocumentError("/blocks", "reason").path;
+const j: number = new UnsupportedBlockTreeDocumentVersionError(2).version;
 INNER_EOF
 
 cat << 'INNER_EOF' > tsconfig.json
