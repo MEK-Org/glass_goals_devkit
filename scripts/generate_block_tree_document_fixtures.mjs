@@ -68,6 +68,19 @@ add("plain-paragraph", "One unstyled paragraph.", doc([p("Hello, world.")]));
       {t: "table", header: [{s: "Only header"}], rows: []},
       {t: "image", url: "https://example.com/a.png", alt: "Alt text"},
       {t: "image", url: "gg://a/asset-image"},
+      {t: "pdf", url: "gg://a/opinion.pdf", alt: "Opinion", startPage: 3, endPage: 7},
+      {t: "pdf", url: "gg://a/opinion.pdf", startPage: 2},
+      {t: "pdf", url: "https://example.com/brief.pdf", endPage: 4},
+      {t: "pdf", url: "gg://a/single.pdf", startPage: 5, endPage: 5},
+      {t: "pdf", url: "gg://a/whole.pdf"},
+      {t: "video", url: "gg://a/lecture.mp4", alt: "Lecture", startTime: 34.454, endTime: 69.42},
+      {t: "video", url: "gg://a/lecture.mp4", startTime: 0, endTime: 10},
+      {t: "video", url: "gg://a/lecture.mp4", startTime: 61},
+      {t: "video", url: "gg://a/lecture.mp4", endTime: 0.5},
+      {t: "video", url: "https://example.com/clip.webm"},
+      {t: "audio", url: "gg://a/argument.mp3", alt: "Oral argument", startTime: 120, endTime: 185.25},
+      {t: "audio", url: "gg://a/argument.mp3", startTime: 3600},
+      {t: "audio", url: "gg://a/memo.wav"},
       {t: "page", source: "gg://a/asset-1", pdfPage: 12, page: "154"},
       {t: "page", source: "gg://a/asset-1", pdfPage: 13},
       {t: "page", source: "gg://citation-goal", page: "xii"},
@@ -105,7 +118,7 @@ add("plain-paragraph", "One unstyled paragraph.", doc([p("Hello, world.")]));
 }
 
 {
-  const s = "Ref page time hl ul note range stop foot";
+  const s = "Ref page time hl note range stop";
   add(
     "every-embed",
     "Each embed kind once, with optional fields present and absent.",
@@ -121,13 +134,10 @@ add("plain-paragraph", "One unstyled paragraph.", doc([p("Hello, world.")]));
           {k: "timestamp", at: 13, source: "gg://a/video", time: 0, inline: true},
           {k: "hl-start", at: 14, id: "hl1"},
           {k: "hl-end", at: 16, id: "hl1"},
-          {k: "ul-start", at: 17},
-          {k: "ul-end", at: 19},
           {k: "note", at: at(s, "note") + 4, goal: "note-goal"},
           {k: "note-start", at: at(s, "range"), id: "n1", goal: "range-goal"},
           {k: "note-end", at: at(s, "range") + 5, id: "n1", goal: "range-goal"},
           {k: "note-stop", at: at(s, "stop") + 4, id: "n2"},
-          {k: "footnote", at: s.length, goal: "foot-goal", label: "1"},
         ],
       }),
     ]),
@@ -164,7 +174,7 @@ add("plain-paragraph", "One unstyled paragraph.", doc([p("Hello, world.")]));
       p(s, {
         embeds: [
           {k: "note-end", at: end, id: "n1", goal: "g-note"},
-          {k: "footnote", at: end, goal: "g-foot", label: "2"},
+          {k: "note", at: end, goal: "g-foot"},
           {k: "page", at: end, source: "gg://a/asset", pdfPage: 9},
           {k: "hl-end", at: end, id: "h"},
         ],
@@ -173,7 +183,7 @@ add("plain-paragraph", "One unstyled paragraph.", doc([p("Hello, world.")]));
         embeds: [
           {k: "hl-end", at: end, id: "h"},
           {k: "page", at: end, source: "gg://a/asset", pdfPage: 9},
-          {k: "footnote", at: end, goal: "g-foot", label: "2"},
+          {k: "note", at: end, goal: "g-foot"},
           {k: "note-end", at: end, id: "n1", goal: "g-note"},
         ],
       }),
@@ -280,7 +290,7 @@ add(
         ],
         embeds: [
           {k: "note", at: grin.b, goal: "g-emoji"},
-          {k: "footnote", at: s.length, goal: "g-end", label: "*a*"},
+          {k: "note-stop", at: s.length, id: "n-end"},
         ],
       }),
       p("Line one\nline two\ttabbed \u0001 control \u001f end \"quoted\" back\\slash"),
@@ -309,22 +319,28 @@ addRaw(
   "whole-number-floats",
   "Whole numbers written with a fraction or exponent are integers.",
   '{"format":"gg-doc","v":1.0,"blocks":[{"t":"heading","level":2.0,"text":{"s":"Title","marks":[{"k":"bold","a":0.0,"b":5e0}]}},' +
-    '{"t":"timestamp","source":"gg://a/v","time":12.0},{"t":"list","ordered":true,"start":1E1,"items":[]}]}',
+    '{"t":"timestamp","source":"gg://a/v","time":12.0},{"t":"list","ordered":true,"start":1E1,"items":[]},' +
+    '{"t":"pdf","url":"gg://a/p.pdf","startPage":2.0,"endPage":3e0},{"t":"video","url":"gg://a/v.mp4","startTime":1.0,"endTime":2E0}]}',
   doc([
     {t: "heading", level: 2, text: {s: "Title", marks: [{k: "bold", a: 0, b: 5}]}},
     {t: "timestamp", source: "gg://a/v", time: 12},
     {t: "list", ordered: true, start: 10, items: []},
+    {t: "pdf", url: "gg://a/p.pdf", startPage: 2, endPage: 3},
+    {t: "video", url: "gg://a/v.mp4", startTime: 1, endTime: 2},
   ]),
 );
 addRaw(
   "fractional-seconds",
   "Fractional seconds keep the shortest round-trip decimal.",
   '{"format":"gg-doc","v":1,"blocks":[{"t":"timestamp","source":"gg://a/v","time":0.1},' +
-    '{"t":"timestamp","source":"gg://a/v","time":12.50},{"t":"timestamp","source":"gg://a/v","time":-0}]}',
+    '{"t":"timestamp","source":"gg://a/v","time":12.50},{"t":"timestamp","source":"gg://a/v","time":-0},' +
+    '{"t":"audio","url":"gg://a/a.mp3","startTime":-0,"endTime":0.30},{"t":"video","url":"gg://a/v.mp4","startTime":34.4540}]}',
   doc([
     {t: "timestamp", source: "gg://a/v", time: 0.1},
     {t: "timestamp", source: "gg://a/v", time: 12.5},
     {t: "timestamp", source: "gg://a/v", time: 0},
+    {t: "audio", url: "gg://a/a.mp3", startTime: 0, endTime: 0.3},
+    {t: "video", url: "gg://a/v.mp4", startTime: 34.454},
   ]),
 );
 addRaw(
@@ -332,6 +348,17 @@ addRaw(
   "JSON string escapes decode to the same text.",
   '{"format":"gg-doc","v":1,"blocks":[{"t":"paragraph","text":{"s":"\\u0041\\ud83d\\ude00\\/x","marks":[{"k":"bold","a":1,"b":3}]}}]}',
   doc([p("A😀/x", {marks: [{k: "bold", a: 1, b: 3}]})]),
+);
+
+addRaw(
+  "key-order-media",
+  "Media block keys in any order encode in schema order.",
+  '{"format":"gg-doc","v":1,"blocks":[{"endPage":9,"alt":"Brief","startPage":1,"url":"gg://a/b.pdf","t":"pdf"},' +
+    '{"endTime":5,"t":"audio","url":"gg://a/a.mp3"}]}',
+  doc([
+    {t: "pdf", url: "gg://a/b.pdf", alt: "Brief", startPage: 1, endPage: 9},
+    {t: "audio", url: "gg://a/a.mp3", endTime: 5},
+  ]),
 );
 
 // -------------------------------------------------------------- invalid
@@ -395,17 +422,22 @@ bad("mark-bold-with-href", para({s: "abc", marks: [{k: "bold", a: 0, b: 1, href:
 bad("mark-splits-surrogate-pair", para({s: "a😀b", marks: [{k: "bold", a: 0, b: 2}]}), "invalid", "/blocks/0/text/marks/0/b");
 bad("marks-not-array", para({s: "abc", marks: {}}), "invalid", "/blocks/0/text/marks");
 bad("text-unpaired-surrogate", '{"format":"gg-doc","v":1,"blocks":[{"t":"paragraph","text":{"s":"a\\ud83db"}}]}', "invalid", "/blocks/0/text/s");
-bad("embed-past-text", para({s: "abc", embeds: [{k: "ul-start", at: 4}]}), "invalid", "/blocks/0/text/embeds/0/at");
-bad("embed-negative", para({s: "abc", embeds: [{k: "ul-start", at: -1}]}), "invalid", "/blocks/0/text/embeds/0/at");
+bad("embed-past-text", para({s: "abc", embeds: [{k: "hl-start", at: 4, id: "h"}]}), "invalid", "/blocks/0/text/embeds/0/at");
+bad("embed-negative", para({s: "abc", embeds: [{k: "hl-start", at: -1, id: "h"}]}), "invalid", "/blocks/0/text/embeds/0/at");
 bad("embed-unknown-kind", para({s: "abc", embeds: [{k: "widget", at: 0}]}), "invalid", "/blocks/0/text/embeds/0/k");
-bad("embed-out-of-order", para({s: "abc", embeds: [{k: "ul-start", at: 2}, {k: "ul-end", at: 1}]}), "invalid", "/blocks/0/text/embeds/1/at");
+bad("embed-out-of-order", para({s: "abc", embeds: [{k: "hl-start", at: 2, id: "h"}, {k: "hl-end", at: 1, id: "h"}]}), "invalid", "/blocks/0/text/embeds/1/at");
 bad("embed-splits-surrogate-pair", para({s: "😀", embeds: [{k: "note", at: 1, goal: "g"}]}), "invalid", "/blocks/0/text/embeds/0/at");
-bad("embed-unknown-key", para({s: "abc", embeds: [{k: "ul-end", at: 0, id: "x"}]}), "invalid", "/blocks/0/text/embeds/0");
+bad("embed-unknown-key", para({s: "abc", embeds: [{k: "hl-end", at: 0, id: "x", goal: "g"}]}), "invalid", "/blocks/0/text/embeds/0");
+// Underline is only the underline mark; a footnote is a note whose kind and
+// label live on the note goal (DocNoteLogEntry), not in the document.
+bad("embed-ul-start-removed", para({s: "abc", embeds: [{k: "ul-start", at: 0}]}), "invalid", "/blocks/0/text/embeds/0/k");
+bad("embed-ul-end-removed", para({s: "abc", embeds: [{k: "ul-end", at: 3}]}), "invalid", "/blocks/0/text/embeds/0/k");
+bad("embed-footnote-removed", para({s: "abc", embeds: [{k: "footnote", at: 3, goal: "g", label: "1"}]}), "invalid", "/blocks/0/text/embeds/0/k");
+bad("embed-note-with-label", para({s: "abc", embeds: [{k: "note", at: 3, goal: "g", label: "1"}]}), "invalid", "/blocks/0/text/embeds/0");
 bad("embed-ref-legacy-path", para({s: "abc", embeds: [{k: "ref", at: 0, path: "gg://goal"}]}), "invalid", "/blocks/0/text/embeds/0/path");
 bad("embed-highlight-empty-id", para({s: "abc", embeds: [{k: "hl-start", at: 0, id: ""}]}), "invalid", "/blocks/0/text/embeds/0/id");
 bad("embed-note-goal-url", para({s: "abc", embeds: [{k: "note", at: 0, goal: "gg://g"}]}), "invalid", "/blocks/0/text/embeds/0/goal");
 bad("embed-note-start-missing-goal", para({s: "abc", embeds: [{k: "note-start", at: 0, id: "n"}]}), "invalid", "/blocks/0/text/embeds/0/goal");
-bad("embed-footnote-empty-label", para({s: "abc", embeds: [{k: "footnote", at: 0, goal: "g", label: ""}]}), "invalid", "/blocks/0/text/embeds/0/label");
 bad("embed-page-inline-false", para({s: "abc", embeds: [{k: "page", at: 0, source: "gg://a/x", pdfPage: 1, inline: false}]}), "invalid", "/blocks/0/text/embeds/0/inline");
 bad("embed-timestamp-negative", para({s: "abc", embeds: [{k: "timestamp", at: 0, source: "gg://a/v", time: -1}]}), "invalid", "/blocks/0/text/embeds/0/time");
 bad("list-start-on-unordered", env([{t: "list", ordered: false, start: 2, items: []}]), "invalid", "/blocks/0/start");
@@ -435,6 +467,30 @@ bad("code-null-lang", env([{t: "code", text: "x", lang: null}]), "invalid", "/bl
 bad("hr-unknown-key", env([{t: "hr", style: "dashed"}]), "invalid", "/blocks/0");
 bad("image-empty-alt", env([{t: "image", url: "https://x/y.png", alt: ""}]), "invalid", "/blocks/0/alt");
 bad("image-missing-url", env([{t: "image"}]), "invalid", "/blocks/0/url");
+bad("image-with-page-range", env([{t: "image", url: "gg://a/x.png", startPage: 1}]), "invalid", "/blocks/0");
+bad("pdf-missing-url", env([{t: "pdf", startPage: 1}]), "invalid", "/blocks/0/url");
+bad("pdf-empty-url", env([{t: "pdf", url: ""}]), "invalid", "/blocks/0/url");
+bad("pdf-empty-alt", env([{t: "pdf", url: "gg://a/x.pdf", alt: ""}]), "invalid", "/blocks/0/alt");
+bad("pdf-start-page-zero", env([{t: "pdf", url: "gg://a/x.pdf", startPage: 0}]), "invalid", "/blocks/0/startPage");
+bad("pdf-end-page-zero", env([{t: "pdf", url: "gg://a/x.pdf", endPage: 0}]), "invalid", "/blocks/0/endPage");
+bad("pdf-start-page-fraction", '{"format":"gg-doc","v":1,"blocks":[{"t":"pdf","url":"gg://a/x.pdf","startPage":1.5}]}', "invalid", "/blocks/0/startPage");
+bad("pdf-start-page-string", env([{t: "pdf", url: "gg://a/x.pdf", startPage: "2"}]), "invalid", "/blocks/0/startPage");
+bad("pdf-end-before-start", env([{t: "pdf", url: "gg://a/x.pdf", startPage: 5, endPage: 4}]), "invalid", "/blocks/0/endPage");
+bad("pdf-with-time-range", env([{t: "pdf", url: "gg://a/x.pdf", startTime: 1}]), "invalid", "/blocks/0");
+bad("video-missing-url", env([{t: "video"}]), "invalid", "/blocks/0/url");
+bad("video-empty-alt", env([{t: "video", url: "gg://a/v.mp4", alt: ""}]), "invalid", "/blocks/0/alt");
+bad("video-negative-start", env([{t: "video", url: "gg://a/v.mp4", startTime: -1}]), "invalid", "/blocks/0/startTime");
+bad("video-string-end", env([{t: "video", url: "gg://a/v.mp4", endTime: "9"}]), "invalid", "/blocks/0/endTime");
+bad("video-end-equals-start", env([{t: "video", url: "gg://a/v.mp4", startTime: 4, endTime: 4}]), "invalid", "/blocks/0/endTime");
+bad("video-end-before-start", env([{t: "video", url: "gg://a/v.mp4", startTime: 4, endTime: 3.5}]), "invalid", "/blocks/0/endTime");
+bad("video-end-zero", env([{t: "video", url: "gg://a/v.mp4", endTime: 0}]), "invalid", "/blocks/0/endTime");
+bad("video-start-too-large", '{"format":"gg-doc","v":1,"blocks":[{"t":"video","url":"gg://a/v.mp4","startTime":1e300}]}', "invalid", "/blocks/0/startTime");
+bad("video-with-page-range", env([{t: "video", url: "gg://a/v.mp4", startPage: 1}]), "invalid", "/blocks/0");
+bad("audio-missing-url", env([{t: "audio", alt: "x"}]), "invalid", "/blocks/0/url");
+bad("audio-null-alt", env([{t: "audio", url: "gg://a/a.mp3", alt: null}]), "invalid", "/blocks/0/alt");
+bad("audio-end-before-start", env([{t: "audio", url: "gg://a/a.mp3", startTime: 10, endTime: 2}]), "invalid", "/blocks/0/endTime");
+bad("audio-with-page-range", env([{t: "audio", url: "gg://a/a.mp3", endPage: 2}]), "invalid", "/blocks/0");
+bad("media-in-list-items", env([{t: "list", ordered: false, items: [{t: "video", url: "gg://a/v.mp4"}]}]), "invalid", "/blocks/0/items/0/t");
 bad("table-empty-header", env([{t: "table", header: [], rows: []}]), "invalid", "/blocks/0/header");
 bad("table-ragged-row", env([{t: "table", header: [{s: "a"}, {s: "b"}], rows: [[{s: "1"}]]}]), "invalid", "/blocks/0/rows/0");
 bad("table-bad-cell", env([{t: "table", header: [{s: "a"}], rows: [[{s: "1", marks: [{k: "bold", a: 0, b: 2}]}]]}]), "invalid", "/blocks/0/rows/0/0/marks/0/b");

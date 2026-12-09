@@ -193,6 +193,76 @@
             "url": "gg://a/asset-image"
           },
           {
+            "t": "pdf",
+            "url": "gg://a/opinion.pdf",
+            "alt": "Opinion",
+            "startPage": 3,
+            "endPage": 7
+          },
+          {
+            "t": "pdf",
+            "url": "gg://a/opinion.pdf",
+            "startPage": 2
+          },
+          {
+            "t": "pdf",
+            "url": "https://example.com/brief.pdf",
+            "endPage": 4
+          },
+          {
+            "t": "pdf",
+            "url": "gg://a/single.pdf",
+            "startPage": 5,
+            "endPage": 5
+          },
+          {
+            "t": "pdf",
+            "url": "gg://a/whole.pdf"
+          },
+          {
+            "t": "video",
+            "url": "gg://a/lecture.mp4",
+            "alt": "Lecture",
+            "startTime": 34.454,
+            "endTime": 69.42
+          },
+          {
+            "t": "video",
+            "url": "gg://a/lecture.mp4",
+            "startTime": 0,
+            "endTime": 10
+          },
+          {
+            "t": "video",
+            "url": "gg://a/lecture.mp4",
+            "startTime": 61
+          },
+          {
+            "t": "video",
+            "url": "gg://a/lecture.mp4",
+            "endTime": 0.5
+          },
+          {
+            "t": "video",
+            "url": "https://example.com/clip.webm"
+          },
+          {
+            "t": "audio",
+            "url": "gg://a/argument.mp3",
+            "alt": "Oral argument",
+            "startTime": 120,
+            "endTime": 185.25
+          },
+          {
+            "t": "audio",
+            "url": "gg://a/argument.mp3",
+            "startTime": 3600
+          },
+          {
+            "t": "audio",
+            "url": "gg://a/memo.wav"
+          },
+          {
             "t": "page",
             "source": "gg://a/asset-1",
             "pdfPage": 12,
@@ -241,7 +311,7 @@
           }
         ]
       },
-      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"heading\",\"level\":1,\"text\":{\"s\":\"Top heading\"}},{\"t\":\"heading\",\"level\":6,\"text\":{\"s\":\"Smallest heading\"}},{\"t\":\"paragraph\",\"text\":{\"s\":\"A paragraph.\"}},{\"t\":\"quote\",\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Quoted paragraph.\"}}]},{\"t\":\"quote\",\"blocks\":[]},{\"t\":\"list\",\"ordered\":false,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Bullet\"}}]},{\"blocks\":[]}]},{\"t\":\"list\",\"ordered\":true,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"One\"}}]}]},{\"t\":\"list\",\"ordered\":true,\"start\":3,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Three\"}}]}]},{\"t\":\"list\",\"ordered\":false,\"items\":[]},{\"t\":\"code\",\"text\":\"const x = 1;\\nreturn x;\",\"lang\":\"dart\"},{\"t\":\"code\",\"text\":\"\"},{\"t\":\"hr\"},{\"t\":\"table\",\"header\":[{\"s\":\"Case\"},{\"s\":\"Year\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":4}]}],\"rows\":[[{\"s\":\"Marbury\"},{\"s\":\"1803\"}],[{\"s\":\"\"},{\"s\":\"1819\"}]]},{\"t\":\"table\",\"header\":[{\"s\":\"Only header\"}],\"rows\":[]},{\"t\":\"image\",\"url\":\"https://example.com/a.png\",\"alt\":\"Alt text\"},{\"t\":\"image\",\"url\":\"gg://a/asset-image\"},{\"t\":\"page\",\"source\":\"gg://a/asset-1\",\"pdfPage\":12,\"page\":\"154\"},{\"t\":\"page\",\"source\":\"gg://a/asset-1\",\"pdfPage\":13},{\"t\":\"page\",\"source\":\"gg://citation-goal\",\"page\":\"xii\"},{\"t\":\"timestamp\",\"source\":\"gg://a/video-1\",\"time\":0},{\"t\":\"timestamp\",\"source\":\"gg://a/video-1\",\"time\":3723.5},{\"t\":\"ref\",\"path\":\"gg://goal-a/comp\"},{\"t\":\"ref\",\"path\":\"gg://parent/goal-b/name\"},{\"t\":\"ref\",\"path\":\"gg://goal-c/item\",\"summary\":\"Short summary note\"},{\"t\":\"ref\",\"path\":\"gg://root/mid/goal-d/tree\"},{\"t\":\"ref\",\"path\":\"gg://case-goal/citation\"}]}"
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"heading\",\"level\":1,\"text\":{\"s\":\"Top heading\"}},{\"t\":\"heading\",\"level\":6,\"text\":{\"s\":\"Smallest heading\"}},{\"t\":\"paragraph\",\"text\":{\"s\":\"A paragraph.\"}},{\"t\":\"quote\",\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Quoted paragraph.\"}}]},{\"t\":\"quote\",\"blocks\":[]},{\"t\":\"list\",\"ordered\":false,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Bullet\"}}]},{\"blocks\":[]}]},{\"t\":\"list\",\"ordered\":true,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"One\"}}]}]},{\"t\":\"list\",\"ordered\":true,\"start\":3,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Three\"}}]}]},{\"t\":\"list\",\"ordered\":false,\"items\":[]},{\"t\":\"code\",\"text\":\"const x = 1;\\nreturn x;\",\"lang\":\"dart\"},{\"t\":\"code\",\"text\":\"\"},{\"t\":\"hr\"},{\"t\":\"table\",\"header\":[{\"s\":\"Case\"},{\"s\":\"Year\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":4}]}],\"rows\":[[{\"s\":\"Marbury\"},{\"s\":\"1803\"}],[{\"s\":\"\"},{\"s\":\"1819\"}]]},{\"t\":\"table\",\"header\":[{\"s\":\"Only header\"}],\"rows\":[]},{\"t\":\"image\",\"url\":\"https://example.com/a.png\",\"alt\":\"Alt text\"},{\"t\":\"image\",\"url\":\"gg://a/asset-image\"},{\"t\":\"pdf\",\"url\":\"gg://a/opinion.pdf\",\"alt\":\"Opinion\",\"startPage\":3,\"endPage\":7},{\"t\":\"pdf\",\"url\":\"gg://a/opinion.pdf\",\"startPage\":2},{\"t\":\"pdf\",\"url\":\"https://example.com/brief.pdf\",\"endPage\":4},{\"t\":\"pdf\",\"url\":\"gg://a/single.pdf\",\"startPage\":5,\"endPage\":5},{\"t\":\"pdf\",\"url\":\"gg://a/whole.pdf\"},{\"t\":\"video\",\"url\":\"gg://a/lecture.mp4\",\"alt\":\"Lecture\",\"startTime\":34.454,\"endTime\":69.42},{\"t\":\"video\",\"url\":\"gg://a/lecture.mp4\",\"startTime\":0,\"endTime\":10},{\"t\":\"video\",\"url\":\"gg://a/lecture.mp4\",\"startTime\":61},{\"t\":\"video\",\"url\":\"gg://a/lecture.mp4\",\"endTime\":0.5},{\"t\":\"video\",\"url\":\"https://example.com/clip.webm\"},{\"t\":\"audio\",\"url\":\"gg://a/argument.mp3\",\"alt\":\"Oral argument\",\"startTime\":120,\"endTime\":185.25},{\"t\":\"audio\",\"url\":\"gg://a/argument.mp3\",\"startTime\":3600},{\"t\":\"audio\",\"url\":\"gg://a/memo.wav\"},{\"t\":\"page\",\"source\":\"gg://a/asset-1\",\"pdfPage\":12,\"page\":\"154\"},{\"t\":\"page\",\"source\":\"gg://a/asset-1\",\"pdfPage\":13},{\"t\":\"page\",\"source\":\"gg://citation-goal\",\"page\":\"xii\"},{\"t\":\"timestamp\",\"source\":\"gg://a/video-1\",\"time\":0},{\"t\":\"timestamp\",\"source\":\"gg://a/video-1\",\"time\":3723.5},{\"t\":\"ref\",\"path\":\"gg://goal-a/comp\"},{\"t\":\"ref\",\"path\":\"gg://parent/goal-b/name\"},{\"t\":\"ref\",\"path\":\"gg://goal-c/item\",\"summary\":\"Short summary note\"},{\"t\":\"ref\",\"path\":\"gg://root/mid/goal-d/tree\"},{\"t\":\"ref\",\"path\":\"gg://case-goal/citation\"}]}"
     },
     {
       "name": "every-mark",
@@ -314,7 +384,7 @@
           {
             "t": "paragraph",
             "text": {
-              "s": "Ref page time hl ul note range stop foot",
+              "s": "Ref page time hl note range stop",
               "embeds": [
                 {
                   "k": "ref",
@@ -371,47 +441,33 @@
                   "id": "hl1"
                 },
                 {
-                  "k": "ul-start",
-                  "at": 17
-                },
-                {
-                  "k": "ul-end",
-                  "at": 19
-                },
-                {
                   "k": "note",
-                  "at": 24,
+                  "at": 21,
                   "goal": "note-goal"
                 },
                 {
                   "k": "note-start",
-                  "at": 25,
+                  "at": 22,
                   "id": "n1",
                   "goal": "range-goal"
                 },
                 {
                   "k": "note-end",
-                  "at": 30,
+                  "at": 27,
                   "id": "n1",
                   "goal": "range-goal"
                 },
                 {
                   "k": "note-stop",
-                  "at": 35,
+                  "at": 32,
                   "id": "n2"
-                },
-                {
-                  "k": "footnote",
-                  "at": 40,
-                  "goal": "foot-goal",
-                  "label": "1"
                 }
               ]
             }
           }
         ]
       },
-      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Ref page time hl ul note range stop foot\",\"embeds\":[{\"k\":\"ref\",\"at\":0,\"path\":\"gg://goal-r/comp\"},{\"k\":\"ref\",\"at\":3,\"path\":\"gg://goal-r/citation\",\"summary\":\"Summary\"},{\"k\":\"page\",\"at\":4,\"source\":\"gg://a/asset-1\",\"pdfPage\":2},{\"k\":\"page\",\"at\":4,\"source\":\"gg://a/asset-1\",\"pdfPage\":3,\"page\":\"iv\",\"inline\":true},{\"k\":\"page\",\"at\":8,\"source\":\"gg://cite\",\"page\":\"17\"},{\"k\":\"timestamp\",\"at\":9,\"source\":\"gg://a/video\",\"time\":12.25},{\"k\":\"timestamp\",\"at\":13,\"source\":\"gg://a/video\",\"time\":0,\"inline\":true},{\"k\":\"hl-start\",\"at\":14,\"id\":\"hl1\"},{\"k\":\"hl-end\",\"at\":16,\"id\":\"hl1\"},{\"k\":\"ul-start\",\"at\":17},{\"k\":\"ul-end\",\"at\":19},{\"k\":\"note\",\"at\":24,\"goal\":\"note-goal\"},{\"k\":\"note-start\",\"at\":25,\"id\":\"n1\",\"goal\":\"range-goal\"},{\"k\":\"note-end\",\"at\":30,\"id\":\"n1\",\"goal\":\"range-goal\"},{\"k\":\"note-stop\",\"at\":35,\"id\":\"n2\"},{\"k\":\"footnote\",\"at\":40,\"goal\":\"foot-goal\",\"label\":\"1\"}]}}]}"
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Ref page time hl note range stop\",\"embeds\":[{\"k\":\"ref\",\"at\":0,\"path\":\"gg://goal-r/comp\"},{\"k\":\"ref\",\"at\":3,\"path\":\"gg://goal-r/citation\",\"summary\":\"Summary\"},{\"k\":\"page\",\"at\":4,\"source\":\"gg://a/asset-1\",\"pdfPage\":2},{\"k\":\"page\",\"at\":4,\"source\":\"gg://a/asset-1\",\"pdfPage\":3,\"page\":\"iv\",\"inline\":true},{\"k\":\"page\",\"at\":8,\"source\":\"gg://cite\",\"page\":\"17\"},{\"k\":\"timestamp\",\"at\":9,\"source\":\"gg://a/video\",\"time\":12.25},{\"k\":\"timestamp\",\"at\":13,\"source\":\"gg://a/video\",\"time\":0,\"inline\":true},{\"k\":\"hl-start\",\"at\":14,\"id\":\"hl1\"},{\"k\":\"hl-end\",\"at\":16,\"id\":\"hl1\"},{\"k\":\"note\",\"at\":21,\"goal\":\"note-goal\"},{\"k\":\"note-start\",\"at\":22,\"id\":\"n1\",\"goal\":\"range-goal\"},{\"k\":\"note-end\",\"at\":27,\"id\":\"n1\",\"goal\":\"range-goal\"},{\"k\":\"note-stop\",\"at\":32,\"id\":\"n2\"}]}}]}"
     },
     {
       "name": "marks-with-leading-and-trailing-spaces",
@@ -471,10 +527,9 @@
                   "goal": "g-note"
                 },
                 {
-                  "k": "footnote",
+                  "k": "note",
                   "at": 8,
-                  "goal": "g-foot",
-                  "label": "2"
+                  "goal": "g-foot"
                 },
                 {
                   "k": "page",
@@ -507,10 +562,9 @@
                   "pdfPage": 9
                 },
                 {
-                  "k": "footnote",
+                  "k": "note",
                   "at": 8,
-                  "goal": "g-foot",
-                  "label": "2"
+                  "goal": "g-foot"
                 },
                 {
                   "k": "note-end",
@@ -523,7 +577,7 @@
           }
         ]
       },
-      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Holding.\",\"embeds\":[{\"k\":\"note-end\",\"at\":8,\"id\":\"n1\",\"goal\":\"g-note\"},{\"k\":\"footnote\",\"at\":8,\"goal\":\"g-foot\",\"label\":\"2\"},{\"k\":\"page\",\"at\":8,\"source\":\"gg://a/asset\",\"pdfPage\":9},{\"k\":\"hl-end\",\"at\":8,\"id\":\"h\"}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Holding.\",\"embeds\":[{\"k\":\"hl-end\",\"at\":8,\"id\":\"h\"},{\"k\":\"page\",\"at\":8,\"source\":\"gg://a/asset\",\"pdfPage\":9},{\"k\":\"footnote\",\"at\":8,\"goal\":\"g-foot\",\"label\":\"2\"},{\"k\":\"note-end\",\"at\":8,\"id\":\"n1\",\"goal\":\"g-note\"}]}}]}"
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Holding.\",\"embeds\":[{\"k\":\"note-end\",\"at\":8,\"id\":\"n1\",\"goal\":\"g-note\"},{\"k\":\"note\",\"at\":8,\"goal\":\"g-foot\"},{\"k\":\"page\",\"at\":8,\"source\":\"gg://a/asset\",\"pdfPage\":9},{\"k\":\"hl-end\",\"at\":8,\"id\":\"h\"}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Holding.\",\"embeds\":[{\"k\":\"hl-end\",\"at\":8,\"id\":\"h\"},{\"k\":\"page\",\"at\":8,\"source\":\"gg://a/asset\",\"pdfPage\":9},{\"k\":\"note\",\"at\":8,\"goal\":\"g-foot\"},{\"k\":\"note-end\",\"at\":8,\"id\":\"n1\",\"goal\":\"g-note\"}]}}]}"
     },
     {
       "name": "literal-markdown-characters",
@@ -799,10 +853,9 @@
                   "goal": "g-emoji"
                 },
                 {
-                  "k": "footnote",
+                  "k": "note-stop",
                   "at": 32,
-                  "goal": "g-end",
-                  "label": "*a*"
+                  "id": "n-end"
                 }
               ]
             }
@@ -819,7 +872,7 @@
           }
         ]
       },
-      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Emoji 😀 and 👩‍⚖️ judge, café́.\",\"marks\":[{\"k\":\"bold\",\"a\":6,\"b\":8},{\"k\":\"italics\",\"a\":13,\"b\":18},{\"k\":\"underline\",\"a\":6,\"b\":32}],\"embeds\":[{\"k\":\"note\",\"at\":8,\"goal\":\"g-emoji\"},{\"k\":\"footnote\",\"at\":32,\"goal\":\"g-end\",\"label\":\"*a*\"}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Line one\\nline two\\ttabbed \\u0001 control \\u001f end \\\"quoted\\\" back\\\\slash\"}},{\"t\":\"code\",\"text\":\"\\t\\u0000\\b\\f\\r\\n  /\"}]}"
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Emoji 😀 and 👩‍⚖️ judge, café́.\",\"marks\":[{\"k\":\"bold\",\"a\":6,\"b\":8},{\"k\":\"italics\",\"a\":13,\"b\":18},{\"k\":\"underline\",\"a\":6,\"b\":32}],\"embeds\":[{\"k\":\"note\",\"at\":8,\"goal\":\"g-emoji\"},{\"k\":\"note-stop\",\"at\":32,\"id\":\"n-end\"}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Line one\\nline two\\ttabbed \\u0001 control \\u001f end \\\"quoted\\\" back\\\\slash\"}},{\"t\":\"code\",\"text\":\"\\t\\u0000\\b\\f\\r\\n  /\"}]}"
     }
   ],
   "rawCases": [
@@ -838,20 +891,26 @@
     {
       "name": "whole-number-floats",
       "description": "Whole numbers written with a fraction or exponent are integers.",
-      "raw": "{\"format\":\"gg-doc\",\"v\":1.0,\"blocks\":[{\"t\":\"heading\",\"level\":2.0,\"text\":{\"s\":\"Title\",\"marks\":[{\"k\":\"bold\",\"a\":0.0,\"b\":5e0}]}},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":12.0},{\"t\":\"list\",\"ordered\":true,\"start\":1E1,\"items\":[]}]}",
-      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"heading\",\"level\":2,\"text\":{\"s\":\"Title\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":5}]}},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":12},{\"t\":\"list\",\"ordered\":true,\"start\":10,\"items\":[]}]}"
+      "raw": "{\"format\":\"gg-doc\",\"v\":1.0,\"blocks\":[{\"t\":\"heading\",\"level\":2.0,\"text\":{\"s\":\"Title\",\"marks\":[{\"k\":\"bold\",\"a\":0.0,\"b\":5e0}]}},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":12.0},{\"t\":\"list\",\"ordered\":true,\"start\":1E1,\"items\":[]},{\"t\":\"pdf\",\"url\":\"gg://a/p.pdf\",\"startPage\":2.0,\"endPage\":3e0},{\"t\":\"video\",\"url\":\"gg://a/v.mp4\",\"startTime\":1.0,\"endTime\":2E0}]}",
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"heading\",\"level\":2,\"text\":{\"s\":\"Title\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":5}]}},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":12},{\"t\":\"list\",\"ordered\":true,\"start\":10,\"items\":[]},{\"t\":\"pdf\",\"url\":\"gg://a/p.pdf\",\"startPage\":2,\"endPage\":3},{\"t\":\"video\",\"url\":\"gg://a/v.mp4\",\"startTime\":1,\"endTime\":2}]}"
     },
     {
       "name": "fractional-seconds",
       "description": "Fractional seconds keep the shortest round-trip decimal.",
-      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":0.1},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":12.50},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":-0}]}",
-      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":0.1},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":12.5},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":0}]}"
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":0.1},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":12.50},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":-0},{\"t\":\"audio\",\"url\":\"gg://a/a.mp3\",\"startTime\":-0,\"endTime\":0.30},{\"t\":\"video\",\"url\":\"gg://a/v.mp4\",\"startTime\":34.4540}]}",
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":0.1},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":12.5},{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":0},{\"t\":\"audio\",\"url\":\"gg://a/a.mp3\",\"startTime\":0,\"endTime\":0.3},{\"t\":\"video\",\"url\":\"gg://a/v.mp4\",\"startTime\":34.454}]}"
     },
     {
       "name": "escaped-strings",
       "description": "JSON string escapes decode to the same text.",
       "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"\\u0041\\ud83d\\ude00\\/x\",\"marks\":[{\"k\":\"bold\",\"a\":1,\"b\":3}]}}]}",
       "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"A😀/x\",\"marks\":[{\"k\":\"bold\",\"a\":1,\"b\":3}]}}]}"
+    },
+    {
+      "name": "key-order-media",
+      "description": "Media block keys in any order encode in schema order.",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"endPage\":9,\"alt\":\"Brief\",\"startPage\":1,\"url\":\"gg://a/b.pdf\",\"t\":\"pdf\"},{\"endTime\":5,\"t\":\"audio\",\"url\":\"gg://a/a.mp3\"}]}",
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"pdf\",\"url\":\"gg://a/b.pdf\",\"alt\":\"Brief\",\"startPage\":1,\"endPage\":9},{\"t\":\"audio\",\"url\":\"gg://a/a.mp3\",\"endTime\":5}]}"
     }
   ]
 }

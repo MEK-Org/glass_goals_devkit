@@ -91,7 +91,7 @@ void main() {
           ],
           embeds: [
             DocTimestampEmbed(6, source: 'gg://a/video', time: 12, inline: true),
-            DocFootnote(6, goal: 'g1', label: '1'),
+            DocNotePoint(6, 'g1'),
           ],
         )),
         DocList(ordered: true, start: 3, items: [
@@ -109,7 +109,7 @@ void main() {
           '"embeds":['
           '{"k":"timestamp","at":6,"source":"gg://a/video","time":12,'
           '"inline":true},'
-          '{"k":"footnote","at":6,"goal":"g1","label":"1"}]}},'
+          '{"k":"note","at":6,"goal":"g1"}]}},'
           '{"t":"list","ordered":true,"start":3,"items":['
           '{"blocks":[{"t":"paragraph","text":{"s":"three"}}]},'
           '{"t":"page","source":"gg://a/pdf","pdfPage":4},'
