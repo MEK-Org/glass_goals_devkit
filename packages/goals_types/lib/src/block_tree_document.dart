@@ -108,13 +108,20 @@ sealed class DocListChild {
 
 final class DocParagraph extends DocBlock {
   final DocRichText text;
-  const DocParagraph(this.text);
+
+  /// Whole-paragraph indentation level, at least 1. Omitted when unindented.
+  final int? indent;
+  const DocParagraph(this.text, {this.indent});
 
   @override
-  Map<String, Object?> toJson() => {'t': 'paragraph', 'text': text.toJson()};
+  Map<String, Object?> toJson() => {
+        't': 'paragraph',
+        'text': text.toJson(),
+        if (indent != null) 'indent': indent,
+      };
 
   @override
-  List<Object?> get props => [text];
+  List<Object?> get props => [text, indent];
 }
 
 final class DocHeading extends DocBlock {
@@ -785,7 +792,10 @@ DocBlock _readBlock(Object? value, String path) {
   final object = value as _Json;
   switch (object['t']) {
     case 'paragraph':
-      return DocParagraph(_readRichText(object['text'], '$path/text'));
+      return DocParagraph(
+        _readRichText(object['text'], '$path/text'),
+        indent: _optionalInt(object['indent']),
+      );
     case 'heading':
       return DocHeading(
           level: _int(object['level']),

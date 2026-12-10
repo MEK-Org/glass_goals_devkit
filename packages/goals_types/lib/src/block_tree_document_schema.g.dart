@@ -80,6 +80,11 @@ const String blockTreeDocumentSchemaJson = r'''
               },
               "text": {
                 "$ref": "#/$defs/richText"
+              },
+              "indent": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
               }
             },
             "required": [

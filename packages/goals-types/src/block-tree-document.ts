@@ -85,6 +85,7 @@ export interface DocRichText {
 export interface DocParagraph {
   t: "paragraph";
   text: DocRichText;
+  indent?: number;
 }
 export interface DocHeading {
   t: "heading";
@@ -434,7 +435,11 @@ function checkClip(clip: {startTime?: number; endTime?: number}, ctx: Ctx) {
 }
 
 const block = z.discriminatedUnion("t", [
-  z.strictObject({t: z.literal("paragraph"), text: richText}),
+  z.strictObject({
+    t: z.literal("paragraph"),
+    text: richText,
+    indent: integer(1).optional(),
+  }),
   z.strictObject({t: z.literal("heading"), level: integer(1, 6), text: richText}),
   z.strictObject({t: z.literal("quote"), blocks: blockList}),
   z
