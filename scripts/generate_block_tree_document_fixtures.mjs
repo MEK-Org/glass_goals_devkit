@@ -1,0 +1,616 @@
+// Generates the shared Block-Tree Document v1 fixtures in
+// packages/goals_types/test/fixtures/block_tree_document_v1, read by the Dart
+// tests (goals_types, goals_core) and the TypeScript tests (goals-core).
+//
+//   node scripts/generate_block_tree_document_fixtures.mjs [outDir]
+//
+// Every doc below is written by hand in canonical key order; `canonical` is
+// plain JSON.stringify of it, independent of either codec under test.
+import {writeFileSync, mkdirSync} from "node:fs";
+import {dirname, join} from "node:path";
+import {fileURLToPath} from "node:url";
+
+const out =
+  process.argv[2] ??
+  join(
+    dirname(fileURLToPath(import.meta.url)),
+    "../packages/goals_types/test/fixtures/block_tree_document_v1",
+  );
+mkdirSync(out, {recursive: true});
+
+const doc = (blocks) => ({format: "gg-doc", v: 1, blocks});
+const p = (s, extra = {}) => ({t: "paragraph", text: {s, ...extra}});
+const range = (s, sub, from = 0) => {
+  const a = s.indexOf(sub, from);
+  if (a < 0) throw new Error(`${sub} not in ${s}`);
+  return {a, b: a + sub.length};
+};
+const at = (s, sub) => {
+  const i = s.indexOf(sub);
+  if (i < 0) throw new Error(`${sub} not in ${s}`);
+  return i;
+};
+
+// ---------------------------------------------------------------- valid
+const valid = [];
+const add = (name, description, d) =>
+  valid.push({name, description, doc: d, canonical: JSON.stringify(d)});
+
+add("empty-document", "A document with no blocks.", doc([]));
+
+add("plain-paragraph", "One unstyled paragraph.", doc([p("Hello, world.")]));
+add("indented-paragraphs", "Paragraph indentation survives at the root and inside quote and list containers.", doc([
+  {...p("Root"), indent: 1},
+  {t: "quote", blocks: [{...p("Quoted"), indent: 2}]},
+  {t: "list", ordered: false, items: [{blocks: [{...p("Listed"), indent: 3}]}]},
+]));
+
+{
+  add(
+    "every-block-type",
+    "Each block type once, with every optional field both present and absent.",
+    doc([
+      {t: "heading", level: 1, text: {s: "Top heading"}},
+      {t: "heading", level: 6, text: {s: "Smallest heading"}},
+      p("A paragraph."),
+      {t: "quote", blocks: [p("Quoted paragraph.")]},
+      {t: "quote", blocks: []},
+      {t: "list", ordered: false, items: [{blocks: [p("Bullet")]}, {blocks: []}]},
+      {t: "list", ordered: true, items: [{blocks: [p("One")]}]},
+      {t: "list", ordered: true, start: 3, items: [{blocks: [p("Three")]}]},
+      {t: "list", ordered: false, items: []},
+      {t: "code", text: "const x = 1;\nreturn x;", lang: "dart"},
+      {t: "code", text: ""},
+      {t: "hr"},
+      {
+        t: "table",
+        header: [{s: "Case"}, {s: "Year", marks: [{k: "bold", a: 0, b: 4}]}],
+        rows: [
+          [{s: "Marbury"}, {s: "1803"}],
+          [{s: ""}, {s: "1819"}],
+        ],
+      },
+      {t: "table", header: [{s: "Only header"}], rows: []},
+      {t: "image", url: "https://example.com/a.png", alt: "Alt text"},
+      {t: "image", url: "gg://a/asset-image"},
+      {t: "pdf", url: "gg://a/opinion.pdf", alt: "Opinion", startPage: 3, endPage: 7},
+      {t: "pdf", url: "gg://a/opinion.pdf", startPage: 2},
+      {t: "pdf", url: "https://example.com/brief.pdf", endPage: 4},
+      {t: "pdf", url: "gg://a/single.pdf", startPage: 5, endPage: 5},
+      {t: "pdf", url: "gg://a/whole.pdf"},
+      {t: "video", url: "gg://a/lecture.mp4", alt: "Lecture", startTime: 34.454, endTime: 69.42},
+      {t: "video", url: "gg://a/lecture.mp4", startTime: 0, endTime: 10},
+      {t: "video", url: "gg://a/lecture.mp4", startTime: 61},
+      {t: "video", url: "gg://a/lecture.mp4", endTime: 0.5},
+      {t: "video", url: "https://example.com/clip.webm"},
+      {t: "audio", url: "gg://a/argument.mp3", alt: "Oral argument", startTime: 120, endTime: 185.25},
+      {t: "audio", url: "gg://a/argument.mp3", startTime: 3600},
+      {t: "audio", url: "gg://a/memo.wav"},
+      {t: "page", source: "gg://a/asset-1", pdfPage: 12, page: "154"},
+      {t: "page", source: "gg://a/asset-1", pdfPage: 13},
+      {t: "page", source: "gg://citation-goal", page: "xii"},
+      {t: "timestamp", source: "gg://a/video-1", time: 0},
+      {t: "timestamp", source: "gg://a/video-1", time: 3723.5},
+      {t: "ref", path: "gg://goal-a/comp"},
+      {t: "ref", path: "gg://parent/goal-b/name"},
+      {t: "ref", path: "gg://goal-c/item", summary: "Short summary note"},
+      {t: "ref", path: "gg://root/mid/goal-d/tree"},
+      {t: "ref", path: "gg://case-goal/citation"},
+    ]),
+  );
+}
+
+{
+  const s = "Bold italic struck code under external goal";
+  add(
+    "every-mark",
+    "Each mark kind once, plus overlapping marks.",
+    doc([
+      p(s, {
+        marks: [
+          {k: "bold", ...range(s, "Bold")},
+          {k: "italics", ...range(s, "italic")},
+          {k: "strikethrough", ...range(s, "struck")},
+          {k: "code", ...range(s, "code")},
+          {k: "underline", ...range(s, "under")},
+          {k: "link", ...range(s, "external"), href: "https://example.com/x?y=1#z"},
+          {k: "link", ...range(s, "goal"), href: "gg://linked-goal"},
+          {k: "bold", a: 0, b: s.length},
+        ],
+      }),
+    ]),
+  );
+}
+
+{
+  const s = "Ref page time hl note range";
+  add(
+    "every-embed",
+    "Each embed kind once, with optional fields present and absent.",
+    doc([
+      p(s, {
+        embeds: [
+          {k: "ref", at: 0, path: "gg://goal-r/comp"},
+          {k: "ref", at: 3, path: "gg://goal-r/citation", summary: "Summary"},
+          {k: "page", at: 4, source: "gg://a/asset-1", pdfPage: 2},
+          {k: "page", at: 4, source: "gg://a/asset-1", pdfPage: 3, page: "iv", inline: true},
+          {k: "page", at: 8, source: "gg://cite", page: "17"},
+          {k: "timestamp", at: 9, source: "gg://a/video", time: 12.25},
+          {k: "timestamp", at: 13, source: "gg://a/video", time: 0, inline: true},
+          {k: "hl-start", at: 14, id: "hl1"},
+          {k: "hl-end", at: 16, id: "hl1"},
+          {k: "note", at: at(s, "note") + 4, goal: "note-goal"},
+          {k: "note-start", at: at(s, "range"), id: "n1", goal: "range-goal"},
+          {k: "note-end", at: at(s, "range") + 5, id: "n1", goal: "range-goal"},
+        ],
+      }),
+    ]),
+  );
+}
+
+{
+  const s = "  leading bold, trailing italic  , both   ";
+  const bold = range(s, "  leading bold");
+  const italic = range(s, "trailing italic  ");
+  add(
+    "marks-with-leading-and-trailing-spaces",
+    "Bold and italic ranges that start or end on spaces keep them exactly.",
+    doc([
+      p(s, {
+        marks: [
+          {k: "bold", ...bold},
+          {k: "italics", ...italic},
+          {k: "bold", a: s.length - 7, b: s.length},
+          {k: "italics", a: s.length - 7, b: s.length},
+        ],
+      }),
+    ]),
+  );
+}
+
+{
+  const s = "Holding.";
+  const end = s.length;
+  add(
+    "multi-embed-same-offset-order",
+    "Several embeds at one offset keep their array order.",
+    doc([
+      p(s, {
+        embeds: [
+          {k: "note-end", at: end, id: "n1", goal: "g-note"},
+          {k: "note", at: end, goal: "g-foot"},
+          {k: "page", at: end, source: "gg://a/asset", pdfPage: 9},
+          {k: "hl-end", at: end, id: "h"},
+        ],
+      }),
+      p(s, {
+        embeds: [
+          {k: "hl-end", at: end, id: "h"},
+          {k: "page", at: end, source: "gg://a/asset", pdfPage: 9},
+          {k: "note", at: end, goal: "g-foot"},
+          {k: "note-end", at: end, id: "n1", goal: "g-note"},
+        ],
+      }),
+    ]),
+  );
+}
+
+add(
+  "literal-markdown-characters",
+  "Text that looks like Markdown or a directive is plain text.",
+  doc([
+    p(
+      "**not bold** _not italic_ ~~no~~ `no code` [no link](gg://x) " +
+        ":gg-page{v=1 source=\"gg://a/x\" pdfPage=1} \\* | a | b | <b>html</b> &amp;",
+    ),
+    p("# not a heading"),
+    p("- not a list item\n1. not ordered\n> not a quote\n---"),
+    {t: "heading", level: 2, text: {s: "## still the heading's text"}},
+    {t: "code", text: "**literal** inside code\n```\nfence"},
+    {t: "table", header: [{s: "a | b"}], rows: [[{s: "\\|"}]]},
+    p("{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[]}"),
+  ]),
+);
+
+{
+  add(
+    "nested-containers",
+    "Quote inside a list item, list inside a quote, multi-block items around page and timestamp boundaries.",
+    doc([
+      {
+        t: "list",
+        ordered: true,
+        start: 4,
+        items: [
+          {blocks: [p("First item.")]},
+          {t: "page", source: "gg://a/opinion", pdfPage: 154, page: "154"},
+          {
+            blocks: [
+              p("Second item, first paragraph."),
+              p("Second item, second paragraph."),
+              {
+                t: "quote",
+                blocks: [
+                  p("Quoted inside the item."),
+                  {
+                    t: "list",
+                    ordered: false,
+                    items: [
+                      {blocks: [p("Bullet in a quote in an item.")]},
+                      {t: "page", source: "gg://cite", page: "155"},
+                      {blocks: [{t: "ref", path: "gg://g-bullet/comp"}]},
+                    ],
+                  },
+                ],
+              },
+              {t: "ref", path: "gg://g-item/tree"},
+            ],
+          },
+          {t: "timestamp", source: "gg://a/lecture", time: 61},
+          {
+            blocks: [
+              p("Third item."),
+              {
+                t: "list",
+                ordered: true,
+                items: [{blocks: [p("Nested ordered.")]}],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        t: "quote",
+        blocks: [
+          p("A quote holding a list."),
+          {t: "page", source: "gg://a/opinion", pdfPage: 155},
+          {
+            t: "list",
+            ordered: false,
+            items: [
+              {blocks: [{t: "quote", blocks: [p("Quote in a list in a quote.")]}]},
+            ],
+          },
+          {t: "quote", blocks: [{t: "quote", blocks: [p("Three quotes deep.")]}]},
+        ],
+      },
+    ]),
+  );
+}
+
+{
+  const s = "Emoji 😀 and 👩‍⚖️ judge, café́.";
+  const grin = range(s, "😀");
+  const judge = range(s, "👩‍⚖️");
+  add(
+    "utf16-offsets",
+    "Offsets count UTF-16 code units: surrogate pairs, ZWJ sequences and combining marks.",
+    doc([
+      p(s, {
+        marks: [
+          {k: "bold", ...grin},
+          {k: "italics", ...judge},
+          {k: "underline", a: grin.a, b: s.length},
+        ],
+        embeds: [
+          {k: "note", at: grin.b, goal: "g-emoji"},
+          {k: "ref", at: s.length, path: "gg://g-end/comp"},
+        ],
+      }),
+      p("Line one\nline two\ttabbed \u0001 control \u001f end \"quoted\" back\\slash"),
+      {t: "code", text: "\t\u0000\b\f\r\n\u007f  /"},
+    ]),
+  );
+}
+
+add(
+  "unpaired-note-start",
+  "A note-start whose note-end is not in the document is still valid; it tints nothing.",
+  doc([
+    p("Cut here", {embeds: [{k: "note-start", at: 4, id: "n-open", goal: "g-open"}]}),
+    p("Ends alone", {embeds: [{k: "note-end", at: 4, id: "n-other", goal: "g-other"}]}),
+  ]),
+);
+
+const rawCases = [];
+const addRaw = (name, description, raw, canonicalDoc) =>
+  rawCases.push({name, description, raw, canonical: JSON.stringify(canonicalDoc)});
+
+addRaw(
+  "whitespace-and-key-order",
+  "Insignificant whitespace and key order do not matter; output is canonical.",
+  '\n  {"blocks": [ {"text": {"marks": [{"b": 4, "k": "bold", "a": 0}], "s": "Bold text"}, "t": "paragraph"} ],\n "v": 1, "format": "gg-doc"}\n',
+  doc([p("Bold text", {marks: [{k: "bold", a: 0, b: 4}]})]),
+);
+addRaw(
+  "empty-marks-and-embeds-omitted",
+  "Empty marks and embeds arrays are dropped from the canonical form.",
+  '{"format":"gg-doc","v":1,"blocks":[{"t":"paragraph","text":{"s":"x","marks":[],"embeds":[]}}]}',
+  doc([p("x")]),
+);
+addRaw(
+  "whole-number-floats",
+  "Whole numbers written with a fraction or exponent are integers.",
+  '{"format":"gg-doc","v":1.0,"blocks":[{"t":"heading","level":2.0,"text":{"s":"Title","marks":[{"k":"bold","a":0.0,"b":5e0}]}},' +
+    '{"t":"timestamp","source":"gg://a/v","time":12.0},{"t":"list","ordered":true,"start":1E1,"items":[]},' +
+    '{"t":"pdf","url":"gg://a/p.pdf","startPage":2.0,"endPage":3e0},{"t":"video","url":"gg://a/v.mp4","startTime":1.0,"endTime":2E0}]}',
+  doc([
+    {t: "heading", level: 2, text: {s: "Title", marks: [{k: "bold", a: 0, b: 5}]}},
+    {t: "timestamp", source: "gg://a/v", time: 12},
+    {t: "list", ordered: true, start: 10, items: []},
+    {t: "pdf", url: "gg://a/p.pdf", startPage: 2, endPage: 3},
+    {t: "video", url: "gg://a/v.mp4", startTime: 1, endTime: 2},
+  ]),
+);
+addRaw(
+  "fractional-seconds",
+  "Fractional seconds keep the shortest round-trip decimal.",
+  '{"format":"gg-doc","v":1,"blocks":[{"t":"timestamp","source":"gg://a/v","time":0.1},' +
+    '{"t":"timestamp","source":"gg://a/v","time":12.50},{"t":"timestamp","source":"gg://a/v","time":-0},' +
+    '{"t":"audio","url":"gg://a/a.mp3","startTime":-0,"endTime":0.30},{"t":"video","url":"gg://a/v.mp4","startTime":34.4540}]}',
+  doc([
+    {t: "timestamp", source: "gg://a/v", time: 0.1},
+    {t: "timestamp", source: "gg://a/v", time: 12.5},
+    {t: "timestamp", source: "gg://a/v", time: 0},
+    {t: "audio", url: "gg://a/a.mp3", startTime: 0, endTime: 0.3},
+    {t: "video", url: "gg://a/v.mp4", startTime: 34.454},
+  ]),
+);
+addRaw(
+  "escaped-strings",
+  "JSON string escapes decode to the same text.",
+  '{"format":"gg-doc","v":1,"blocks":[{"t":"paragraph","text":{"s":"\\u0041\\ud83d\\ude00\\/x","marks":[{"k":"bold","a":1,"b":3}]}}]}',
+  doc([p("A😀/x", {marks: [{k: "bold", a: 1, b: 3}]})]),
+);
+
+addRaw(
+  "key-order-media",
+  "Media block keys in any order encode in schema order.",
+  '{"format":"gg-doc","v":1,"blocks":[{"endPage":9,"alt":"Brief","startPage":1,"url":"gg://a/b.pdf","t":"pdf"},' +
+    '{"endTime":5,"t":"audio","url":"gg://a/a.mp3"}]}',
+  doc([
+    {t: "pdf", url: "gg://a/b.pdf", alt: "Brief", startPage: 1, endPage: 9},
+    {t: "audio", url: "gg://a/a.mp3", endTime: 5},
+  ]),
+);
+
+// -------------------------------------------------------------- invalid
+const invalidCases = [];
+const bad = (name, raw, error, path) =>
+  invalidCases.push({name, raw, error, ...(path === undefined ? {} : {path})});
+const env = (blocks) => JSON.stringify(doc(blocks));
+const para = (text) => env([{t: "paragraph", text}]);
+
+// Not a gg-doc: read as legacy Markdown.
+bad("empty-string", "", "notGgDoc");
+bad("plain-markdown", "# Heading\n\nSome **bold** text.", "notGgDoc");
+bad("prose-starting-with-brace", "{curly} braces in prose", "notGgDoc");
+bad("malformed-json", '{"format":"gg-doc","v":1,"blocks":[', "notGgDoc");
+bad("json-then-text", env([]) + "\n\nMore Markdown after the JSON.", "notGgDoc");
+bad("empty-object", "{}", "notGgDoc");
+bad("literal-json-snippet", '{"name": "example", "v": 1, "blocks": []}', "notGgDoc");
+bad("missing-format", '{"v":1,"blocks":[]}', "notGgDoc");
+bad("other-format", '{"format":"markdown","v":1,"blocks":[]}', "notGgDoc");
+bad("format-case-differs", '{"format":"GG-DOC","v":1,"blocks":[]}', "notGgDoc");
+bad("format-not-string", '{"format":1,"v":1,"blocks":[]}', "notGgDoc");
+bad("json-array", '[{"format":"gg-doc","v":1,"blocks":[]}]', "notGgDoc");
+bad("json-string", '"{\\"format\\":\\"gg-doc\\"}"', "notGgDoc");
+bad("leading-text", 'x{"format":"gg-doc","v":1,"blocks":[]}', "notGgDoc");
+
+// A newer gg-doc: a typed error, never Markdown.
+bad("version-2", '{"format":"gg-doc","v":2,"blocks":[]}', "unsupportedVersion");
+bad("version-2-new-shape", '{"format":"gg-doc","v":2,"sections":[{"x":1}]}', "unsupportedVersion");
+bad("version-2-whole-float", '{"format":"gg-doc","v":2.0,"blocks":[]}', "unsupportedVersion");
+bad("version-99", '{"format":"gg-doc","v":99,"blocks":[{"t":"future"}]}', "unsupportedVersion");
+
+// A gg-doc that breaks the v1 schema.
+bad("version-missing", '{"format":"gg-doc","blocks":[]}', "invalid", "/v");
+bad("version-zero", '{"format":"gg-doc","v":0,"blocks":[]}', "invalid", "/v");
+bad("version-negative", '{"format":"gg-doc","v":-1,"blocks":[]}', "invalid", "/v");
+bad("version-string", '{"format":"gg-doc","v":"1","blocks":[]}', "invalid", "/v");
+bad("version-fraction", '{"format":"gg-doc","v":1.5,"blocks":[]}', "invalid", "/v");
+bad("version-null", '{"format":"gg-doc","v":null,"blocks":[]}', "invalid", "/v");
+bad("blocks-missing", '{"format":"gg-doc","v":1}', "invalid", "/blocks");
+bad("blocks-not-array", '{"format":"gg-doc","v":1,"blocks":{}}', "invalid", "/blocks");
+bad("envelope-unknown-key", '{"format":"gg-doc","v":1,"blocks":[],"meta":{}}', "invalid", "");
+bad("block-not-object", env(["text"]), "invalid", "/blocks/0");
+bad("block-missing-type", env([{text: {s: "x"}}]), "invalid", "/blocks/0/t");
+bad("block-unknown-type", env([p("ok"), {t: "callout", text: {s: "x"}}]), "invalid", "/blocks/1/t");
+bad("block-unknown-key", env([{t: "paragraph", text: {s: "x"}, style: "x"}]), "invalid", "/blocks/0");
+bad("paragraph-missing-text", env([{t: "paragraph"}]), "invalid", "/blocks/0/text");
+for (const [name, indent] of [["zero", 0], ["negative", -1], ["fraction", 1.5], ["string", "1"], ["unsafe", 9007199254740992]]) {
+  bad(`paragraph-indent-${name}`, env([{...p("x"), indent}]), "invalid", "/blocks/0/indent");
+}
+bad("paragraph-indent-nested-zero", env([{t: "quote", blocks: [{...p("x"), indent: 0}]}]), "invalid", "/blocks/0/blocks/0/indent");
+bad("text-missing-s", para({marks: []}), "invalid", "/blocks/0/text/s");
+bad("text-unknown-key", para({s: "x", style: {}}), "invalid", "/blocks/0/text");
+bad("heading-level-zero", env([{t: "heading", level: 0, text: {s: "x"}}]), "invalid", "/blocks/0/level");
+bad("heading-level-seven", env([{t: "heading", level: 7, text: {s: "x"}}]), "invalid", "/blocks/0/level");
+bad("heading-level-fraction", '{"format":"gg-doc","v":1,"blocks":[{"t":"heading","level":2.5,"text":{"s":"x"}}]}', "invalid", "/blocks/0/level");
+bad("mark-end-past-text", para({s: "abc", marks: [{k: "bold", a: 1, b: 4}]}), "invalid", "/blocks/0/text/marks/0/b");
+bad("mark-empty-range", para({s: "abc", marks: [{k: "bold", a: 2, b: 2}]}), "invalid", "/blocks/0/text/marks/0/b");
+bad("mark-reversed", para({s: "abc", marks: [{k: "bold", a: 2, b: 1}]}), "invalid", "/blocks/0/text/marks/0/b");
+bad("mark-negative-start", para({s: "abc", marks: [{k: "italics", a: -1, b: 1}]}), "invalid", "/blocks/0/text/marks/0/a");
+bad("mark-fractional-offset", '{"format":"gg-doc","v":1,"blocks":[{"t":"paragraph","text":{"s":"abc","marks":[{"k":"bold","a":0.5,"b":2}]}}]}', "invalid", "/blocks/0/text/marks/0/a");
+bad("mark-unknown-kind", para({s: "abc", marks: [{k: "highlight", a: 0, b: 1}]}), "invalid", "/blocks/0/text/marks/0/k");
+bad("mark-link-without-href", para({s: "abc", marks: [{k: "link", a: 0, b: 1}]}), "invalid", "/blocks/0/text/marks/0/href");
+bad("mark-link-empty-href", para({s: "abc", marks: [{k: "link", a: 0, b: 1, href: ""}]}), "invalid", "/blocks/0/text/marks/0/href");
+bad("mark-bold-with-href", para({s: "abc", marks: [{k: "bold", a: 0, b: 1, href: "x"}]}), "invalid", "/blocks/0/text/marks/0");
+bad("mark-splits-surrogate-pair", para({s: "a😀b", marks: [{k: "bold", a: 0, b: 2}]}), "invalid", "/blocks/0/text/marks/0/b");
+bad("marks-not-array", para({s: "abc", marks: {}}), "invalid", "/blocks/0/text/marks");
+bad("text-unpaired-surrogate", '{"format":"gg-doc","v":1,"blocks":[{"t":"paragraph","text":{"s":"a\\ud83db"}}]}', "invalid", "/blocks/0/text/s");
+bad("embed-past-text", para({s: "abc", embeds: [{k: "hl-start", at: 4, id: "h"}]}), "invalid", "/blocks/0/text/embeds/0/at");
+bad("embed-negative", para({s: "abc", embeds: [{k: "hl-start", at: -1, id: "h"}]}), "invalid", "/blocks/0/text/embeds/0/at");
+bad("embed-unknown-kind", para({s: "abc", embeds: [{k: "widget", at: 0}]}), "invalid", "/blocks/0/text/embeds/0/k");
+bad("embed-out-of-order", para({s: "abc", embeds: [{k: "hl-start", at: 2, id: "h"}, {k: "hl-end", at: 1, id: "h"}]}), "invalid", "/blocks/0/text/embeds/1/at");
+bad("embed-splits-surrogate-pair", para({s: "😀", embeds: [{k: "note", at: 1, goal: "g"}]}), "invalid", "/blocks/0/text/embeds/0/at");
+bad("embed-unknown-key", para({s: "abc", embeds: [{k: "hl-end", at: 0, id: "x", goal: "g"}]}), "invalid", "/blocks/0/text/embeds/0");
+// Underline is only the underline mark; a footnote is a note whose kind and
+// label live on the note goal (DocNoteLogEntry), not in the document.
+bad("embed-ul-start-removed", para({s: "abc", embeds: [{k: "ul-start", at: 0}]}), "invalid", "/blocks/0/text/embeds/0/k");
+bad("embed-ul-end-removed", para({s: "abc", embeds: [{k: "ul-end", at: 3}]}), "invalid", "/blocks/0/text/embeds/0/k");
+bad("embed-footnote-removed", para({s: "abc", embeds: [{k: "footnote", at: 3, goal: "g", label: "1"}]}), "invalid", "/blocks/0/text/embeds/0/k");
+bad("embed-note-stop-removed", para({s: "abc", embeds: [{k: "note-stop", at: 3, id: "n"}]}), "invalid", "/blocks/0/text/embeds/0/k");
+bad("embed-note-with-label", para({s: "abc", embeds: [{k: "note", at: 3, goal: "g", label: "1"}]}), "invalid", "/blocks/0/text/embeds/0");
+bad("embed-ref-legacy-path", para({s: "abc", embeds: [{k: "ref", at: 0, path: "gg://goal"}]}), "invalid", "/blocks/0/text/embeds/0/path");
+bad("embed-highlight-empty-id", para({s: "abc", embeds: [{k: "hl-start", at: 0, id: ""}]}), "invalid", "/blocks/0/text/embeds/0/id");
+bad("embed-note-goal-url", para({s: "abc", embeds: [{k: "note", at: 0, goal: "gg://g"}]}), "invalid", "/blocks/0/text/embeds/0/goal");
+bad("embed-note-start-missing-goal", para({s: "abc", embeds: [{k: "note-start", at: 0, id: "n"}]}), "invalid", "/blocks/0/text/embeds/0/goal");
+bad("embed-page-inline-false", para({s: "abc", embeds: [{k: "page", at: 0, source: "gg://a/x", pdfPage: 1, inline: false}]}), "invalid", "/blocks/0/text/embeds/0/inline");
+bad("embed-timestamp-negative", para({s: "abc", embeds: [{k: "timestamp", at: 0, source: "gg://a/v", time: -1}]}), "invalid", "/blocks/0/text/embeds/0/time");
+bad("list-start-on-unordered", env([{t: "list", ordered: false, start: 2, items: []}]), "invalid", "/blocks/0/start");
+bad("list-start-zero", env([{t: "list", ordered: true, start: 0, items: []}]), "invalid", "/blocks/0/start");
+bad("list-missing-ordered", env([{t: "list", items: []}]), "invalid", "/blocks/0/ordered");
+bad("list-child-paragraph", env([{t: "list", ordered: false, items: [p("not an item")]}]), "invalid", "/blocks/0/items/0/t");
+bad("list-item-unknown-key", env([{t: "list", ordered: false, items: [{blocks: [], checked: true}]}]), "invalid", "/blocks/0/items/0");
+bad("list-item-missing-blocks", env([{t: "list", ordered: false, items: [{}]}]), "invalid", "/blocks/0/items/0/blocks");
+bad("page-citation-with-pdf-page", env([{t: "page", source: "gg://cite", pdfPage: 3, page: "3"}]), "invalid", "/blocks/0/pdfPage");
+bad("page-citation-missing-page", env([{t: "page", source: "gg://cite"}]), "invalid", "/blocks/0/page");
+bad("page-asset-missing-pdf-page", env([{t: "page", source: "gg://a/asset", page: "3"}]), "invalid", "/blocks/0/pdfPage");
+bad("page-asset-pdf-page-zero", env([{t: "page", source: "gg://a/asset", pdfPage: 0}]), "invalid", "/blocks/0/pdfPage");
+bad("page-asset-empty-id", env([{t: "page", source: "gg://a/", pdfPage: 1}]), "invalid", "/blocks/0/source");
+bad("page-empty-source", env([{t: "page", source: "", page: "1"}]), "invalid", "/blocks/0/source");
+bad("page-empty-printed-page", env([{t: "page", source: "gg://a/asset", pdfPage: 1, page: ""}]), "invalid", "/blocks/0/page");
+bad("timestamp-not-video-source", env([{t: "timestamp", source: "gg://cite", time: 1}]), "invalid", "/blocks/0/source");
+bad("timestamp-negative", env([{t: "timestamp", source: "gg://a/v", time: -0.5}]), "invalid", "/blocks/0/time");
+bad("timestamp-string-time", env([{t: "timestamp", source: "gg://a/v", time: "1"}]), "invalid", "/blocks/0/time");
+bad("timestamp-too-large", '{"format":"gg-doc","v":1,"blocks":[{"t":"timestamp","source":"gg://a/v","time":1e300}]}', "invalid", "/blocks/0/time");
+bad("ref-without-kind", env([{t: "ref", path: "gg://goal"}]), "invalid", "/blocks/0/path");
+bad("ref-unknown-kind", env([{t: "ref", path: "gg://goal/contents"}]), "invalid", "/blocks/0/path");
+bad("ref-not-goal-url", env([{t: "ref", path: "https://example.com/comp"}]), "invalid", "/blocks/0/path");
+bad("ref-empty-segment", env([{t: "ref", path: "gg://a//comp"}]), "invalid", "/blocks/0/path");
+bad("ref-empty-summary", env([{t: "ref", path: "gg://g/comp", summary: ""}]), "invalid", "/blocks/0/summary");
+bad("code-empty-lang", env([{t: "code", text: "x", lang: ""}]), "invalid", "/blocks/0/lang");
+bad("code-null-lang", env([{t: "code", text: "x", lang: null}]), "invalid", "/blocks/0/lang");
+bad("hr-unknown-key", env([{t: "hr", style: "dashed"}]), "invalid", "/blocks/0");
+bad("image-empty-alt", env([{t: "image", url: "https://x/y.png", alt: ""}]), "invalid", "/blocks/0/alt");
+bad("image-missing-url", env([{t: "image"}]), "invalid", "/blocks/0/url");
+bad("image-with-page-range", env([{t: "image", url: "gg://a/x.png", startPage: 1}]), "invalid", "/blocks/0");
+bad("pdf-missing-url", env([{t: "pdf", startPage: 1}]), "invalid", "/blocks/0/url");
+bad("pdf-empty-url", env([{t: "pdf", url: ""}]), "invalid", "/blocks/0/url");
+bad("pdf-empty-alt", env([{t: "pdf", url: "gg://a/x.pdf", alt: ""}]), "invalid", "/blocks/0/alt");
+bad("pdf-start-page-zero", env([{t: "pdf", url: "gg://a/x.pdf", startPage: 0}]), "invalid", "/blocks/0/startPage");
+bad("pdf-end-page-zero", env([{t: "pdf", url: "gg://a/x.pdf", endPage: 0}]), "invalid", "/blocks/0/endPage");
+bad("pdf-start-page-fraction", '{"format":"gg-doc","v":1,"blocks":[{"t":"pdf","url":"gg://a/x.pdf","startPage":1.5}]}', "invalid", "/blocks/0/startPage");
+bad("pdf-start-page-string", env([{t: "pdf", url: "gg://a/x.pdf", startPage: "2"}]), "invalid", "/blocks/0/startPage");
+bad("pdf-end-before-start", env([{t: "pdf", url: "gg://a/x.pdf", startPage: 5, endPage: 4}]), "invalid", "/blocks/0/endPage");
+bad("pdf-with-time-range", env([{t: "pdf", url: "gg://a/x.pdf", startTime: 1}]), "invalid", "/blocks/0");
+bad("video-missing-url", env([{t: "video"}]), "invalid", "/blocks/0/url");
+bad("video-empty-alt", env([{t: "video", url: "gg://a/v.mp4", alt: ""}]), "invalid", "/blocks/0/alt");
+bad("video-negative-start", env([{t: "video", url: "gg://a/v.mp4", startTime: -1}]), "invalid", "/blocks/0/startTime");
+bad("video-string-end", env([{t: "video", url: "gg://a/v.mp4", endTime: "9"}]), "invalid", "/blocks/0/endTime");
+bad("video-end-equals-start", env([{t: "video", url: "gg://a/v.mp4", startTime: 4, endTime: 4}]), "invalid", "/blocks/0/endTime");
+bad("video-end-before-start", env([{t: "video", url: "gg://a/v.mp4", startTime: 4, endTime: 3.5}]), "invalid", "/blocks/0/endTime");
+bad("video-end-zero", env([{t: "video", url: "gg://a/v.mp4", endTime: 0}]), "invalid", "/blocks/0/endTime");
+bad("video-start-too-large", '{"format":"gg-doc","v":1,"blocks":[{"t":"video","url":"gg://a/v.mp4","startTime":1e300}]}', "invalid", "/blocks/0/startTime");
+bad("video-with-page-range", env([{t: "video", url: "gg://a/v.mp4", startPage: 1}]), "invalid", "/blocks/0");
+bad("audio-missing-url", env([{t: "audio", alt: "x"}]), "invalid", "/blocks/0/url");
+bad("audio-null-alt", env([{t: "audio", url: "gg://a/a.mp3", alt: null}]), "invalid", "/blocks/0/alt");
+bad("audio-end-before-start", env([{t: "audio", url: "gg://a/a.mp3", startTime: 10, endTime: 2}]), "invalid", "/blocks/0/endTime");
+bad("audio-with-page-range", env([{t: "audio", url: "gg://a/a.mp3", endPage: 2}]), "invalid", "/blocks/0");
+bad("media-in-list-items", env([{t: "list", ordered: false, items: [{t: "video", url: "gg://a/v.mp4"}]}]), "invalid", "/blocks/0/items/0/t");
+bad("table-empty-header", env([{t: "table", header: [], rows: []}]), "invalid", "/blocks/0/header");
+bad("table-ragged-row", env([{t: "table", header: [{s: "a"}, {s: "b"}], rows: [[{s: "1"}]]}]), "invalid", "/blocks/0/rows/0");
+bad("table-bad-cell", env([{t: "table", header: [{s: "a"}], rows: [[{s: "1", marks: [{k: "bold", a: 0, b: 2}]}]]}]), "invalid", "/blocks/0/rows/0/0/marks/0/b");
+bad(
+  "deeply-nested-mark",
+  env([
+    {
+      t: "quote",
+      blocks: [
+        {
+          t: "list",
+          ordered: false,
+          items: [
+            {blocks: [p("fine")]},
+            {blocks: [p("bad", {marks: [{k: "bold", a: 0, b: 9}]})]},
+          ],
+        },
+      ],
+    },
+  ]),
+  "invalid",
+  "/blocks/0/blocks/0/items/1/blocks/0/text/marks/0/b",
+);
+
+// ---------------------------------------------------------------- merge
+const mergeCases = [];
+const merge = (name, description, docs, expected, extra = {}) =>
+  mergeCases.push({name, description, docs, ...extra, ...(expected === undefined ? {} : {expected})});
+
+const jsonA = env([p("From A.", {marks: [{k: "bold", a: 5, b: 6}]})]);
+const jsonB = env([
+  {t: "heading", level: 2, text: {s: "From B"}},
+  {t: "list", ordered: true, items: [{blocks: [p("B item")]}]},
+]);
+const jsonEmpty = env([]);
+
+merge("markdown-markdown", "All legacy Markdown keeps the existing trim and blank-line join.",
+  ["First doc  ", "  Second doc"], "First doc\n\nSecond doc");
+merge("markdown-three-with-gap", "Goals without a document are skipped.",
+  ["Old", null, "New"], "Old\n\nNew");
+merge("markdown-whitespace-only-member", "A whitespace-only Markdown document still joins as before.",
+  ["a", "   ", "b"], "a\n\n\n\nb");
+merge("markdown-json-snippet", "Markdown that starts with a JSON object is not a gg-doc.",
+  ['{"a": 1}', "text"], '{"a": 1}\n\ntext');
+merge("json-json", "Two gg-docs concatenate their blocks into one gg-doc.",
+  [jsonA, jsonB],
+  env([
+    p("From A.", {marks: [{k: "bold", a: 5, b: 6}]}),
+    {t: "heading", level: 2, text: {s: "From B"}},
+    {t: "list", ordered: true, items: [{blocks: [p("B item")]}]},
+  ]));
+merge("json-json-empty-and-noncanonical", "An empty gg-doc adds no blocks; output is canonical.",
+  ['  {"blocks":[{"text":{"s":"Only"},"t":"paragraph"}],"v":1,"format":"gg-doc"}\n', jsonEmpty],
+  env([p("Only")]));
+merge("json-only-empties", "Combining empty gg-docs gives an empty gg-doc.",
+  [jsonEmpty, jsonEmpty], jsonEmpty, {delta: false});
+merge("json-then-markdown-fallback", "Mixed: Markdown becomes literal paragraphs split on blank lines.",
+  [jsonA, "Para one\nline two\n\n\n  Indented para\r\n\r\nThird **not bold**  "],
+  env([
+    p("From A.", {marks: [{k: "bold", a: 5, b: 6}]}),
+    p("Para one\nline two"),
+    p("  Indented para"),
+    p("Third **not bold**"),
+  ]));
+merge("markdown-then-json-fallback", "Mixed with the Markdown survivor first.",
+  ["# Old heading\n\n- item", null, jsonB],
+  env([
+    p("# Old heading"),
+    p("- item"),
+    {t: "heading", level: 2, text: {s: "From B"}},
+    {t: "list", ordered: true, items: [{blocks: [p("B item")]}]},
+  ]));
+merge("mixed-whitespace-markdown-skipped", "A whitespace-only Markdown document adds no blocks to a gg-doc.",
+  [jsonA, " \n\t "],
+  env([p("From A.", {marks: [{k: "bold", a: 5, b: 6}]})]),
+  {delta: false});
+merge("mixed-with-converter", "A legacyToBlocks converter supplies rich blocks for Markdown.",
+  ["# Old heading\n\n- item  ", jsonA],
+  env([
+    {t: "heading", level: 1, text: {s: "Old heading"}},
+    {t: "list", ordered: false, items: [{blocks: [p("item")]}]},
+    p("From A.", {marks: [{k: "bold", a: 5, b: 6}]}),
+  ]),
+  {
+    legacyBlocks: {
+      "# Old heading\n\n- item": [
+        {t: "heading", level: 1, text: {s: "Old heading"}},
+        {t: "list", ordered: false, items: [{blocks: [p("item")]}]},
+      ],
+    },
+  });
+merge("mixed-converter-invalid-output", "Blocks from a converter are validated before storing.",
+  [jsonA, "Markdown"], undefined,
+  {error: "invalid", legacyBlocks: {Markdown: [{t: "heading", level: 9, text: {s: "x"}}]}});
+merge("json-unsupported-version", "A newer gg-doc stops the merge rather than corrupt it.",
+  [jsonA, '{"format":"gg-doc","v":2,"blocks":[]}'], undefined, {error: "unsupportedVersion"});
+merge("json-invalid", "A malformed gg-doc stops the merge rather than corrupt it.",
+  ['{"format":"gg-doc","v":1,"blocks":[{"t":"nope"}]}', "Markdown"], undefined, {error: "invalid"});
+
+const write = (file, value) =>
+  writeFileSync(join(out, file), JSON.stringify(value, null, 2) + "\n");
+write("valid.json", {cases: valid, rawCases});
+write("invalid.json", {cases: invalidCases});
+write("merge.json", {cases: mergeCases});
+console.log(valid.length, rawCases.length, invalidCases.length, mergeCases.length);

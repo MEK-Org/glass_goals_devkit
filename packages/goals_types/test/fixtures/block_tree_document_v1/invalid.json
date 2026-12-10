@@ -1,0 +1,748 @@
+{
+  "cases": [
+    {
+      "name": "empty-string",
+      "raw": "",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "plain-markdown",
+      "raw": "# Heading\n\nSome **bold** text.",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "prose-starting-with-brace",
+      "raw": "{curly} braces in prose",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "malformed-json",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "json-then-text",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[]}\n\nMore Markdown after the JSON.",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "empty-object",
+      "raw": "{}",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "literal-json-snippet",
+      "raw": "{\"name\": \"example\", \"v\": 1, \"blocks\": []}",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "missing-format",
+      "raw": "{\"v\":1,\"blocks\":[]}",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "other-format",
+      "raw": "{\"format\":\"markdown\",\"v\":1,\"blocks\":[]}",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "format-case-differs",
+      "raw": "{\"format\":\"GG-DOC\",\"v\":1,\"blocks\":[]}",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "format-not-string",
+      "raw": "{\"format\":1,\"v\":1,\"blocks\":[]}",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "json-array",
+      "raw": "[{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[]}]",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "json-string",
+      "raw": "\"{\\\"format\\\":\\\"gg-doc\\\"}\"",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "leading-text",
+      "raw": "x{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[]}",
+      "error": "notGgDoc"
+    },
+    {
+      "name": "version-2",
+      "raw": "{\"format\":\"gg-doc\",\"v\":2,\"blocks\":[]}",
+      "error": "unsupportedVersion"
+    },
+    {
+      "name": "version-2-new-shape",
+      "raw": "{\"format\":\"gg-doc\",\"v\":2,\"sections\":[{\"x\":1}]}",
+      "error": "unsupportedVersion"
+    },
+    {
+      "name": "version-2-whole-float",
+      "raw": "{\"format\":\"gg-doc\",\"v\":2.0,\"blocks\":[]}",
+      "error": "unsupportedVersion"
+    },
+    {
+      "name": "version-99",
+      "raw": "{\"format\":\"gg-doc\",\"v\":99,\"blocks\":[{\"t\":\"future\"}]}",
+      "error": "unsupportedVersion"
+    },
+    {
+      "name": "version-missing",
+      "raw": "{\"format\":\"gg-doc\",\"blocks\":[]}",
+      "error": "invalid",
+      "path": "/v"
+    },
+    {
+      "name": "version-zero",
+      "raw": "{\"format\":\"gg-doc\",\"v\":0,\"blocks\":[]}",
+      "error": "invalid",
+      "path": "/v"
+    },
+    {
+      "name": "version-negative",
+      "raw": "{\"format\":\"gg-doc\",\"v\":-1,\"blocks\":[]}",
+      "error": "invalid",
+      "path": "/v"
+    },
+    {
+      "name": "version-string",
+      "raw": "{\"format\":\"gg-doc\",\"v\":\"1\",\"blocks\":[]}",
+      "error": "invalid",
+      "path": "/v"
+    },
+    {
+      "name": "version-fraction",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1.5,\"blocks\":[]}",
+      "error": "invalid",
+      "path": "/v"
+    },
+    {
+      "name": "version-null",
+      "raw": "{\"format\":\"gg-doc\",\"v\":null,\"blocks\":[]}",
+      "error": "invalid",
+      "path": "/v"
+    },
+    {
+      "name": "blocks-missing",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1}",
+      "error": "invalid",
+      "path": "/blocks"
+    },
+    {
+      "name": "blocks-not-array",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":{}}",
+      "error": "invalid",
+      "path": "/blocks"
+    },
+    {
+      "name": "envelope-unknown-key",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[],\"meta\":{}}",
+      "error": "invalid",
+      "path": ""
+    },
+    {
+      "name": "block-not-object",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[\"text\"]}",
+      "error": "invalid",
+      "path": "/blocks/0"
+    },
+    {
+      "name": "block-missing-type",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"text\":{\"s\":\"x\"}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/t"
+    },
+    {
+      "name": "block-unknown-type",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"ok\"}},{\"t\":\"callout\",\"text\":{\"s\":\"x\"}}]}",
+      "error": "invalid",
+      "path": "/blocks/1/t"
+    },
+    {
+      "name": "block-unknown-key",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"style\":\"x\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0"
+    },
+    {
+      "name": "paragraph-missing-text",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text"
+    },
+    {
+      "name": "paragraph-indent-zero",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"indent\":0}]}",
+      "error": "invalid",
+      "path": "/blocks/0/indent"
+    },
+    {
+      "name": "paragraph-indent-negative",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"indent\":-1}]}",
+      "error": "invalid",
+      "path": "/blocks/0/indent"
+    },
+    {
+      "name": "paragraph-indent-fraction",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"indent\":1.5}]}",
+      "error": "invalid",
+      "path": "/blocks/0/indent"
+    },
+    {
+      "name": "paragraph-indent-string",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"indent\":\"1\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/indent"
+    },
+    {
+      "name": "paragraph-indent-unsafe",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"indent\":9007199254740992}]}",
+      "error": "invalid",
+      "path": "/blocks/0/indent"
+    },
+    {
+      "name": "paragraph-indent-nested-zero",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"quote\",\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"indent\":0}]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/blocks/0/indent"
+    },
+    {
+      "name": "text-missing-s",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"marks\":[]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/s"
+    },
+    {
+      "name": "text-unknown-key",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\",\"style\":{}}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text"
+    },
+    {
+      "name": "heading-level-zero",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"heading\",\"level\":0,\"text\":{\"s\":\"x\"}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/level"
+    },
+    {
+      "name": "heading-level-seven",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"heading\",\"level\":7,\"text\":{\"s\":\"x\"}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/level"
+    },
+    {
+      "name": "heading-level-fraction",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"heading\",\"level\":2.5,\"text\":{\"s\":\"x\"}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/level"
+    },
+    {
+      "name": "mark-end-past-text",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"bold\",\"a\":1,\"b\":4}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/b"
+    },
+    {
+      "name": "mark-empty-range",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"bold\",\"a\":2,\"b\":2}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/b"
+    },
+    {
+      "name": "mark-reversed",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"bold\",\"a\":2,\"b\":1}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/b"
+    },
+    {
+      "name": "mark-negative-start",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"italics\",\"a\":-1,\"b\":1}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/a"
+    },
+    {
+      "name": "mark-fractional-offset",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"bold\",\"a\":0.5,\"b\":2}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/a"
+    },
+    {
+      "name": "mark-unknown-kind",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"highlight\",\"a\":0,\"b\":1}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/k"
+    },
+    {
+      "name": "mark-link-without-href",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"link\",\"a\":0,\"b\":1}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/href"
+    },
+    {
+      "name": "mark-link-empty-href",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"link\",\"a\":0,\"b\":1,\"href\":\"\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/href"
+    },
+    {
+      "name": "mark-bold-with-href",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":1,\"href\":\"x\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0"
+    },
+    {
+      "name": "mark-splits-surrogate-pair",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"a😀b\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":2}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/b"
+    },
+    {
+      "name": "marks-not-array",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":{}}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks"
+    },
+    {
+      "name": "text-unpaired-surrogate",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"a\\ud83db\"}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/s"
+    },
+    {
+      "name": "embed-past-text",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"hl-start\",\"at\":4,\"id\":\"h\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/at"
+    },
+    {
+      "name": "embed-negative",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"hl-start\",\"at\":-1,\"id\":\"h\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/at"
+    },
+    {
+      "name": "embed-unknown-kind",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"widget\",\"at\":0}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/k"
+    },
+    {
+      "name": "embed-out-of-order",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"hl-start\",\"at\":2,\"id\":\"h\"},{\"k\":\"hl-end\",\"at\":1,\"id\":\"h\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/1/at"
+    },
+    {
+      "name": "embed-splits-surrogate-pair",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"😀\",\"embeds\":[{\"k\":\"note\",\"at\":1,\"goal\":\"g\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/at"
+    },
+    {
+      "name": "embed-unknown-key",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"hl-end\",\"at\":0,\"id\":\"x\",\"goal\":\"g\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0"
+    },
+    {
+      "name": "embed-ul-start-removed",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"ul-start\",\"at\":0}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/k"
+    },
+    {
+      "name": "embed-ul-end-removed",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"ul-end\",\"at\":3}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/k"
+    },
+    {
+      "name": "embed-footnote-removed",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"footnote\",\"at\":3,\"goal\":\"g\",\"label\":\"1\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/k"
+    },
+    {
+      "name": "embed-note-stop-removed",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"note-stop\",\"at\":3,\"id\":\"n\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/k"
+    },
+    {
+      "name": "embed-note-with-label",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"note\",\"at\":3,\"goal\":\"g\",\"label\":\"1\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0"
+    },
+    {
+      "name": "embed-ref-legacy-path",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"ref\",\"at\":0,\"path\":\"gg://goal\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/path"
+    },
+    {
+      "name": "embed-highlight-empty-id",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"hl-start\",\"at\":0,\"id\":\"\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/id"
+    },
+    {
+      "name": "embed-note-goal-url",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"note\",\"at\":0,\"goal\":\"gg://g\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/goal"
+    },
+    {
+      "name": "embed-note-start-missing-goal",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"note-start\",\"at\":0,\"id\":\"n\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/goal"
+    },
+    {
+      "name": "embed-page-inline-false",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"page\",\"at\":0,\"source\":\"gg://a/x\",\"pdfPage\":1,\"inline\":false}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/inline"
+    },
+    {
+      "name": "embed-timestamp-negative",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"embeds\":[{\"k\":\"timestamp\",\"at\":0,\"source\":\"gg://a/v\",\"time\":-1}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/embeds/0/time"
+    },
+    {
+      "name": "list-start-on-unordered",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"list\",\"ordered\":false,\"start\":2,\"items\":[]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/start"
+    },
+    {
+      "name": "list-start-zero",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"list\",\"ordered\":true,\"start\":0,\"items\":[]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/start"
+    },
+    {
+      "name": "list-missing-ordered",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"list\",\"items\":[]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/ordered"
+    },
+    {
+      "name": "list-child-paragraph",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"list\",\"ordered\":false,\"items\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"not an item\"}}]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/items/0/t"
+    },
+    {
+      "name": "list-item-unknown-key",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"list\",\"ordered\":false,\"items\":[{\"blocks\":[],\"checked\":true}]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/items/0"
+    },
+    {
+      "name": "list-item-missing-blocks",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"list\",\"ordered\":false,\"items\":[{}]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/items/0/blocks"
+    },
+    {
+      "name": "page-citation-with-pdf-page",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"page\",\"source\":\"gg://cite\",\"pdfPage\":3,\"page\":\"3\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/pdfPage"
+    },
+    {
+      "name": "page-citation-missing-page",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"page\",\"source\":\"gg://cite\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/page"
+    },
+    {
+      "name": "page-asset-missing-pdf-page",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"page\",\"source\":\"gg://a/asset\",\"page\":\"3\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/pdfPage"
+    },
+    {
+      "name": "page-asset-pdf-page-zero",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"page\",\"source\":\"gg://a/asset\",\"pdfPage\":0}]}",
+      "error": "invalid",
+      "path": "/blocks/0/pdfPage"
+    },
+    {
+      "name": "page-asset-empty-id",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"page\",\"source\":\"gg://a/\",\"pdfPage\":1}]}",
+      "error": "invalid",
+      "path": "/blocks/0/source"
+    },
+    {
+      "name": "page-empty-source",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"page\",\"source\":\"\",\"page\":\"1\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/source"
+    },
+    {
+      "name": "page-empty-printed-page",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"page\",\"source\":\"gg://a/asset\",\"pdfPage\":1,\"page\":\"\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/page"
+    },
+    {
+      "name": "timestamp-not-video-source",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"timestamp\",\"source\":\"gg://cite\",\"time\":1}]}",
+      "error": "invalid",
+      "path": "/blocks/0/source"
+    },
+    {
+      "name": "timestamp-negative",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":-0.5}]}",
+      "error": "invalid",
+      "path": "/blocks/0/time"
+    },
+    {
+      "name": "timestamp-string-time",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":\"1\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/time"
+    },
+    {
+      "name": "timestamp-too-large",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"timestamp\",\"source\":\"gg://a/v\",\"time\":1e300}]}",
+      "error": "invalid",
+      "path": "/blocks/0/time"
+    },
+    {
+      "name": "ref-without-kind",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"ref\",\"path\":\"gg://goal\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/path"
+    },
+    {
+      "name": "ref-unknown-kind",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"ref\",\"path\":\"gg://goal/contents\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/path"
+    },
+    {
+      "name": "ref-not-goal-url",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"ref\",\"path\":\"https://example.com/comp\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/path"
+    },
+    {
+      "name": "ref-empty-segment",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"ref\",\"path\":\"gg://a//comp\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/path"
+    },
+    {
+      "name": "ref-empty-summary",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"ref\",\"path\":\"gg://g/comp\",\"summary\":\"\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/summary"
+    },
+    {
+      "name": "code-empty-lang",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"code\",\"text\":\"x\",\"lang\":\"\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/lang"
+    },
+    {
+      "name": "code-null-lang",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"code\",\"text\":\"x\",\"lang\":null}]}",
+      "error": "invalid",
+      "path": "/blocks/0/lang"
+    },
+    {
+      "name": "hr-unknown-key",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"hr\",\"style\":\"dashed\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0"
+    },
+    {
+      "name": "image-empty-alt",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"image\",\"url\":\"https://x/y.png\",\"alt\":\"\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/alt"
+    },
+    {
+      "name": "image-missing-url",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"image\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/url"
+    },
+    {
+      "name": "image-with-page-range",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"image\",\"url\":\"gg://a/x.png\",\"startPage\":1}]}",
+      "error": "invalid",
+      "path": "/blocks/0"
+    },
+    {
+      "name": "pdf-missing-url",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"pdf\",\"startPage\":1}]}",
+      "error": "invalid",
+      "path": "/blocks/0/url"
+    },
+    {
+      "name": "pdf-empty-url",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"pdf\",\"url\":\"\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/url"
+    },
+    {
+      "name": "pdf-empty-alt",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"pdf\",\"url\":\"gg://a/x.pdf\",\"alt\":\"\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/alt"
+    },
+    {
+      "name": "pdf-start-page-zero",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"pdf\",\"url\":\"gg://a/x.pdf\",\"startPage\":0}]}",
+      "error": "invalid",
+      "path": "/blocks/0/startPage"
+    },
+    {
+      "name": "pdf-end-page-zero",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"pdf\",\"url\":\"gg://a/x.pdf\",\"endPage\":0}]}",
+      "error": "invalid",
+      "path": "/blocks/0/endPage"
+    },
+    {
+      "name": "pdf-start-page-fraction",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"pdf\",\"url\":\"gg://a/x.pdf\",\"startPage\":1.5}]}",
+      "error": "invalid",
+      "path": "/blocks/0/startPage"
+    },
+    {
+      "name": "pdf-start-page-string",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"pdf\",\"url\":\"gg://a/x.pdf\",\"startPage\":\"2\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/startPage"
+    },
+    {
+      "name": "pdf-end-before-start",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"pdf\",\"url\":\"gg://a/x.pdf\",\"startPage\":5,\"endPage\":4}]}",
+      "error": "invalid",
+      "path": "/blocks/0/endPage"
+    },
+    {
+      "name": "pdf-with-time-range",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"pdf\",\"url\":\"gg://a/x.pdf\",\"startTime\":1}]}",
+      "error": "invalid",
+      "path": "/blocks/0"
+    },
+    {
+      "name": "video-missing-url",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"video\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/url"
+    },
+    {
+      "name": "video-empty-alt",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"video\",\"url\":\"gg://a/v.mp4\",\"alt\":\"\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/alt"
+    },
+    {
+      "name": "video-negative-start",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"video\",\"url\":\"gg://a/v.mp4\",\"startTime\":-1}]}",
+      "error": "invalid",
+      "path": "/blocks/0/startTime"
+    },
+    {
+      "name": "video-string-end",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"video\",\"url\":\"gg://a/v.mp4\",\"endTime\":\"9\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/endTime"
+    },
+    {
+      "name": "video-end-equals-start",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"video\",\"url\":\"gg://a/v.mp4\",\"startTime\":4,\"endTime\":4}]}",
+      "error": "invalid",
+      "path": "/blocks/0/endTime"
+    },
+    {
+      "name": "video-end-before-start",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"video\",\"url\":\"gg://a/v.mp4\",\"startTime\":4,\"endTime\":3.5}]}",
+      "error": "invalid",
+      "path": "/blocks/0/endTime"
+    },
+    {
+      "name": "video-end-zero",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"video\",\"url\":\"gg://a/v.mp4\",\"endTime\":0}]}",
+      "error": "invalid",
+      "path": "/blocks/0/endTime"
+    },
+    {
+      "name": "video-start-too-large",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"video\",\"url\":\"gg://a/v.mp4\",\"startTime\":1e300}]}",
+      "error": "invalid",
+      "path": "/blocks/0/startTime"
+    },
+    {
+      "name": "video-with-page-range",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"video\",\"url\":\"gg://a/v.mp4\",\"startPage\":1}]}",
+      "error": "invalid",
+      "path": "/blocks/0"
+    },
+    {
+      "name": "audio-missing-url",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"audio\",\"alt\":\"x\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/url"
+    },
+    {
+      "name": "audio-null-alt",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"audio\",\"url\":\"gg://a/a.mp3\",\"alt\":null}]}",
+      "error": "invalid",
+      "path": "/blocks/0/alt"
+    },
+    {
+      "name": "audio-end-before-start",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"audio\",\"url\":\"gg://a/a.mp3\",\"startTime\":10,\"endTime\":2}]}",
+      "error": "invalid",
+      "path": "/blocks/0/endTime"
+    },
+    {
+      "name": "audio-with-page-range",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"audio\",\"url\":\"gg://a/a.mp3\",\"endPage\":2}]}",
+      "error": "invalid",
+      "path": "/blocks/0"
+    },
+    {
+      "name": "media-in-list-items",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"list\",\"ordered\":false,\"items\":[{\"t\":\"video\",\"url\":\"gg://a/v.mp4\"}]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/items/0/t"
+    },
+    {
+      "name": "table-empty-header",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"table\",\"header\":[],\"rows\":[]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/header"
+    },
+    {
+      "name": "table-ragged-row",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"table\",\"header\":[{\"s\":\"a\"},{\"s\":\"b\"}],\"rows\":[[{\"s\":\"1\"}]]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/rows/0"
+    },
+    {
+      "name": "table-bad-cell",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"table\",\"header\":[{\"s\":\"a\"}],\"rows\":[[{\"s\":\"1\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":2}]}]]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/rows/0/0/marks/0/b"
+    },
+    {
+      "name": "deeply-nested-mark",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"quote\",\"blocks\":[{\"t\":\"list\",\"ordered\":false,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"fine\"}}]},{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"bad\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":9}]}}]}]}]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/blocks/0/items/1/blocks/0/text/marks/0/b"
+    }
+  ]
+}

@@ -1,0 +1,173 @@
+{
+  "cases": [
+    {
+      "name": "markdown-markdown",
+      "description": "All legacy Markdown keeps the existing trim and blank-line join.",
+      "docs": [
+        "First doc  ",
+        "  Second doc"
+      ],
+      "expected": "First doc\n\nSecond doc"
+    },
+    {
+      "name": "markdown-three-with-gap",
+      "description": "Goals without a document are skipped.",
+      "docs": [
+        "Old",
+        null,
+        "New"
+      ],
+      "expected": "Old\n\nNew"
+    },
+    {
+      "name": "markdown-whitespace-only-member",
+      "description": "A whitespace-only Markdown document still joins as before.",
+      "docs": [
+        "a",
+        "   ",
+        "b"
+      ],
+      "expected": "a\n\n\n\nb"
+    },
+    {
+      "name": "markdown-json-snippet",
+      "description": "Markdown that starts with a JSON object is not a gg-doc.",
+      "docs": [
+        "{\"a\": 1}",
+        "text"
+      ],
+      "expected": "{\"a\": 1}\n\ntext"
+    },
+    {
+      "name": "json-json",
+      "description": "Two gg-docs concatenate their blocks into one gg-doc.",
+      "docs": [
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}}]}",
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"heading\",\"level\":2,\"text\":{\"s\":\"From B\"}},{\"t\":\"list\",\"ordered\":true,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"B item\"}}]}]}]}"
+      ],
+      "expected": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}},{\"t\":\"heading\",\"level\":2,\"text\":{\"s\":\"From B\"}},{\"t\":\"list\",\"ordered\":true,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"B item\"}}]}]}]}"
+    },
+    {
+      "name": "json-json-empty-and-noncanonical",
+      "description": "An empty gg-doc adds no blocks; output is canonical.",
+      "docs": [
+        "  {\"blocks\":[{\"text\":{\"s\":\"Only\"},\"t\":\"paragraph\"}],\"v\":1,\"format\":\"gg-doc\"}\n",
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[]}"
+      ],
+      "expected": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Only\"}}]}"
+    },
+    {
+      "name": "json-only-empties",
+      "description": "Combining empty gg-docs gives an empty gg-doc.",
+      "docs": [
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[]}",
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[]}"
+      ],
+      "delta": false,
+      "expected": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[]}"
+    },
+    {
+      "name": "json-then-markdown-fallback",
+      "description": "Mixed: Markdown becomes literal paragraphs split on blank lines.",
+      "docs": [
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}}]}",
+        "Para one\nline two\n\n\n  Indented para\r\n\r\nThird **not bold**  "
+      ],
+      "expected": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Para one\\nline two\"}},{\"t\":\"paragraph\",\"text\":{\"s\":\"  Indented para\"}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Third **not bold**\"}}]}"
+    },
+    {
+      "name": "markdown-then-json-fallback",
+      "description": "Mixed with the Markdown survivor first.",
+      "docs": [
+        "# Old heading\n\n- item",
+        null,
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"heading\",\"level\":2,\"text\":{\"s\":\"From B\"}},{\"t\":\"list\",\"ordered\":true,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"B item\"}}]}]}]}"
+      ],
+      "expected": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"# Old heading\"}},{\"t\":\"paragraph\",\"text\":{\"s\":\"- item\"}},{\"t\":\"heading\",\"level\":2,\"text\":{\"s\":\"From B\"}},{\"t\":\"list\",\"ordered\":true,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"B item\"}}]}]}]}"
+    },
+    {
+      "name": "mixed-whitespace-markdown-skipped",
+      "description": "A whitespace-only Markdown document adds no blocks to a gg-doc.",
+      "docs": [
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}}]}",
+        " \n\t "
+      ],
+      "delta": false,
+      "expected": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}}]}"
+    },
+    {
+      "name": "mixed-with-converter",
+      "description": "A legacyToBlocks converter supplies rich blocks for Markdown.",
+      "docs": [
+        "# Old heading\n\n- item  ",
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}}]}"
+      ],
+      "legacyBlocks": {
+        "# Old heading\n\n- item": [
+          {
+            "t": "heading",
+            "level": 1,
+            "text": {
+              "s": "Old heading"
+            }
+          },
+          {
+            "t": "list",
+            "ordered": false,
+            "items": [
+              {
+                "blocks": [
+                  {
+                    "t": "paragraph",
+                    "text": {
+                      "s": "item"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"heading\",\"level\":1,\"text\":{\"s\":\"Old heading\"}},{\"t\":\"list\",\"ordered\":false,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"item\"}}]}]},{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}}]}"
+    },
+    {
+      "name": "mixed-converter-invalid-output",
+      "description": "Blocks from a converter are validated before storing.",
+      "docs": [
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}}]}",
+        "Markdown"
+      ],
+      "error": "invalid",
+      "legacyBlocks": {
+        "Markdown": [
+          {
+            "t": "heading",
+            "level": 9,
+            "text": {
+              "s": "x"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "json-unsupported-version",
+      "description": "A newer gg-doc stops the merge rather than corrupt it.",
+      "docs": [
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}}]}",
+        "{\"format\":\"gg-doc\",\"v\":2,\"blocks\":[]}"
+      ],
+      "error": "unsupportedVersion"
+    },
+    {
+      "name": "json-invalid",
+      "description": "A malformed gg-doc stops the merge rather than corrupt it.",
+      "docs": [
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"nope\"}]}",
+        "Markdown"
+      ],
+      "error": "invalid"
+    }
+  ]
+}
