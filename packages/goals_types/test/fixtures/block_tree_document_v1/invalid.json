@@ -175,6 +175,42 @@
       "path": "/blocks/0/text"
     },
     {
+      "name": "paragraph-indent-zero",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"indent\":0}]}",
+      "error": "invalid",
+      "path": "/blocks/0/indent"
+    },
+    {
+      "name": "paragraph-indent-negative",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"indent\":-1}]}",
+      "error": "invalid",
+      "path": "/blocks/0/indent"
+    },
+    {
+      "name": "paragraph-indent-fraction",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"indent\":1.5}]}",
+      "error": "invalid",
+      "path": "/blocks/0/indent"
+    },
+    {
+      "name": "paragraph-indent-string",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"indent\":\"1\"}]}",
+      "error": "invalid",
+      "path": "/blocks/0/indent"
+    },
+    {
+      "name": "paragraph-indent-unsafe",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"indent\":9007199254740992}]}",
+      "error": "invalid",
+      "path": "/blocks/0/indent"
+    },
+    {
+      "name": "paragraph-indent-nested-zero",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"quote\",\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"x\"},\"indent\":0}]}]}",
+      "error": "invalid",
+      "path": "/blocks/0/blocks/0/indent"
+    },
+    {
       "name": "text-missing-s",
       "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"marks\":[]}}]}",
       "error": "invalid",

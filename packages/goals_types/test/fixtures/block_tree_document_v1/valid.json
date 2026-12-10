@@ -28,6 +28,53 @@
       "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Hello, world.\"}}]}"
     },
     {
+      "name": "indented-paragraphs",
+      "description": "Paragraph indentation survives at the root and inside quote and list containers.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Root"
+            },
+            "indent": 1
+          },
+          {
+            "t": "quote",
+            "blocks": [
+              {
+                "t": "paragraph",
+                "text": {
+                  "s": "Quoted"
+                },
+                "indent": 2
+              }
+            ]
+          },
+          {
+            "t": "list",
+            "ordered": false,
+            "items": [
+              {
+                "blocks": [
+                  {
+                    "t": "paragraph",
+                    "text": {
+                      "s": "Listed"
+                    },
+                    "indent": 3
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Root\"},\"indent\":1},{\"t\":\"quote\",\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Quoted\"},\"indent\":2}]},{\"t\":\"list\",\"ordered\":false,\"items\":[{\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Listed\"},\"indent\":3}]}]}]}"
+    },
+    {
       "name": "every-block-type",
       "description": "Each block type once, with every optional field both present and absent.",
       "doc": {

@@ -39,6 +39,11 @@ const add = (name, description, d) =>
 add("empty-document", "A document with no blocks.", doc([]));
 
 add("plain-paragraph", "One unstyled paragraph.", doc([p("Hello, world.")]));
+add("indented-paragraphs", "Paragraph indentation survives at the root and inside quote and list containers.", doc([
+  {...p("Root"), indent: 1},
+  {t: "quote", blocks: [{...p("Quoted"), indent: 2}]},
+  {t: "list", ordered: false, items: [{blocks: [{...p("Listed"), indent: 3}]}]},
+]));
 
 {
   add(
@@ -413,6 +418,10 @@ bad("block-missing-type", env([{text: {s: "x"}}]), "invalid", "/blocks/0/t");
 bad("block-unknown-type", env([p("ok"), {t: "callout", text: {s: "x"}}]), "invalid", "/blocks/1/t");
 bad("block-unknown-key", env([{t: "paragraph", text: {s: "x"}, style: "x"}]), "invalid", "/blocks/0");
 bad("paragraph-missing-text", env([{t: "paragraph"}]), "invalid", "/blocks/0/text");
+for (const [name, indent] of [["zero", 0], ["negative", -1], ["fraction", 1.5], ["string", "1"], ["unsafe", 9007199254740992]]) {
+  bad(`paragraph-indent-${name}`, env([{...p("x"), indent}]), "invalid", "/blocks/0/indent");
+}
+bad("paragraph-indent-nested-zero", env([{t: "quote", blocks: [{...p("x"), indent: 0}]}]), "invalid", "/blocks/0/blocks/0/indent");
 bad("text-missing-s", para({marks: []}), "invalid", "/blocks/0/text/s");
 bad("text-unknown-key", para({s: "x", style: {}}), "invalid", "/blocks/0/text");
 bad("heading-level-zero", env([{t: "heading", level: 0, text: {s: "x"}}]), "invalid", "/blocks/0/level");
