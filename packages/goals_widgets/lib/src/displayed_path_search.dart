@@ -46,19 +46,31 @@ class DisplayedPathSearch {
 
   DisplayedPathSearchBuilder? _builder;
   GoalPath? _rowPath;
+  ValueChanged<GoalPath?>? _onSelectPath;
   bool _active = false;
 
   bool get active => _active;
 
-  /// Rebinds the app's builder and the row's path on every build. [rowPath]
-  /// is null where `>` has nothing to set (an ancestor crumb).
-  void configure({DisplayedPathSearchBuilder? builder, GoalPath? rowPath}) {
+  /// Rebinds the app's builder, the row's path, and any custom selection
+  /// callback on every build. [rowPath] is null where `>` has nothing to set
+  /// (an intermediate ancestor crumb).
+  void configure({
+    DisplayedPathSearchBuilder? builder,
+    GoalPath? rowPath,
+    ValueChanged<GoalPath?>? onSelectPath,
+  }) {
     _builder = builder;
     _rowPath = rowPath;
+    _onSelectPath = onSelectPath;
   }
 
-  /// Only a row listed under a parent has a relationship to hold a path.
-  bool get _available => _builder != null && _rowPath?.parentId != null;
+  /// Available when a builder is provided and either a custom [onSelectPath]
+  /// handler is supplied (e.g. document references) or the row is listed under
+  /// a parent.
+  bool get _available =>
+      _builder != null &&
+      _rowPath != null &&
+      (_onSelectPath != null || _rowPath!.parentId != null);
 
   /// Call with the field's text before and after each change the user made
   /// (not the row's own [setDraft]s).
@@ -170,6 +182,7 @@ class DisplayedPathSearch {
                   popupFocusNode: _popupFocusNode,
                   onPicked: _onPicked,
                   onClose: cancel,
+                  onSelectPath: _onSelectPath,
                 ),
               ),
             ),

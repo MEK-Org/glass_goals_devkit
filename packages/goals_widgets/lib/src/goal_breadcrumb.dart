@@ -161,6 +161,9 @@ class Breadcrumb extends StatefulWidget {
   /// crumbs in between.
   final GoalPath? displayedPathRowPath;
 
+  /// Optional override for applying a `>` displayed-path pick (glass_goals#562).
+  final ValueChanged<GoalPath?>? onSelectDisplayedPath;
+
   /// What Enter in an [editable] crumb does once its name is saved, while
   /// the crumb still holds the typing focus: the containing row's own Enter
   /// action, as Enter in a row's single name runs it (glass_goals#538). A
@@ -180,6 +183,7 @@ class Breadcrumb extends StatefulWidget {
     this.onEditingChanged,
     this.onModifierTap,
     this.displayedPathRowPath,
+    this.onSelectDisplayedPath,
     this.onSubmitted,
   });
 
@@ -466,6 +470,7 @@ class _BreadcrumbState extends State<Breadcrumb> {
       _pathSearch.configure(
         builder: GoalWidgetsContext.of(context).displayedPathSearchBuilder,
         rowPath: widget.displayedPathRowPath,
+        onSelectPath: widget.onSelectDisplayedPath,
       );
       child = _pathSearch.wrap(
         GoalNameField(
@@ -590,6 +595,9 @@ class PathBreadcrumb extends StatefulWidget {
   /// only the last crumb takes `>`.
   final GoalPath? displayedPathRowPath;
 
+  /// Optional override for applying a `>` displayed-path pick (glass_goals#562).
+  final ValueChanged<GoalPath?>? onSelectDisplayedPath;
+
   /// What Enter in an [editableCrumbs] crumb does after saving its name:
   /// the row's own Enter action (glass_goals#538); see
   /// [Breadcrumb.onSubmitted].
@@ -608,6 +616,7 @@ class PathBreadcrumb extends StatefulWidget {
     this.onCrumbEditingChanged,
     this.onCrumbModifierTap,
     this.displayedPathRowPath,
+    this.onSelectDisplayedPath,
     this.onCrumbSubmitted,
   });
 
@@ -775,6 +784,10 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
                 displayedPathRowPath: widget.editableCrumbs &&
                         (index == 0 || index == pathLength - 1)
                     ? widget.displayedPathRowPath
+                    : null,
+                onSelectDisplayedPath: widget.editableCrumbs &&
+                        (index == 0 || index == pathLength - 1)
+                    ? widget.onSelectDisplayedPath
                     : null,
                 onSubmitted:
                     widget.editableCrumbs ? widget.onCrumbSubmitted : null,

@@ -61,6 +61,8 @@ class FlattenedGoalTree extends StatefulWidget {
   final GoalPredicate? predicate;
   final FileDropOnGoalCallback? onFileDropOnGoal;
   final FileDropBetweenGoalsCallback? onFileDropBetweenGoals;
+  final void Function(GoalPath rootPath, GoalPath? newPath)?
+      onSelectRootDisplayedPath;
   const FlattenedGoalTree({
     super.key,
     this.rootGoalPaths,
@@ -72,6 +74,7 @@ class FlattenedGoalTree extends StatefulWidget {
     this.predicate,
     this.onFileDropOnGoal,
     this.onFileDropBetweenGoals,
+    this.onSelectRootDisplayedPath,
   });
 
   @override
@@ -859,6 +862,12 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
                     ? GoalItemDragHandle.bullet
                     : GoalItemDragHandle.item,
                 path: flattenedGoal.path,
+                onSelectDisplayedPath:
+                    widget.onSelectRootDisplayedPath != null &&
+                            flattenedGoal.depth == 0
+                        ? (newPath) => widget.onSelectRootDisplayedPath!(
+                            flattenedGoal.path, newPath)
+                        : null,
               ),
               itemIndex: i)
           : AddSubgoalItemWidget(

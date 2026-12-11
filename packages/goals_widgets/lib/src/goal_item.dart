@@ -107,6 +107,7 @@ class GoalItemWidget extends StatefulWidget {
   final EdgeInsetsGeometry padding;
   final bool pendingShiftSelect;
   final FileDropOnGoalCallback? onFileDropOnGoal;
+  final void Function(GoalPath? path)? onSelectDisplayedPath;
 
   const GoalItemWidget({
     super.key,
@@ -121,6 +122,7 @@ class GoalItemWidget extends StatefulWidget {
     this.renderedPath,
     this.onEnter,
     this.onFileDropOnGoal,
+    this.onSelectDisplayedPath,
   });
 
   @override
@@ -535,6 +537,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     _pathSearch.configure(
       builder: GoalWidgetsContext.maybeOf(context)?.displayedPathSearchBuilder,
       rowPath: widget.path,
+      onSelectPath: widget.onSelectDisplayedPath,
     );
     final onExpanded = GoalActionsContext.of(context).onExpanded;
     final onFocused = GoalActionsContext.of(context).onFocused;
@@ -650,6 +653,8 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                           // `>` on the row's own goal sets
                                           // the path shown (#505).
                                           displayedPathRowPath: widget.path,
+                                          onSelectDisplayedPath:
+                                              widget.onSelectDisplayedPath,
                                           // Enter in a crumb, once saved,
                                           // does what Enter in the row's
                                           // single name does (#538).

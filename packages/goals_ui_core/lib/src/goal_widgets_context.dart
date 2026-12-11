@@ -216,10 +216,12 @@ class DisplayedPathSearchRequest {
     required this.popupFocusNode,
     required this.onPicked,
     required this.onClose,
+    this.onSelectPath,
   });
 
-  /// The row's path. The pick sets the displayed path of its goal under the
-  /// goal it is listed under, [GoalPath.parentId], which is never null here.
+  /// The row's or reference's path. When [onSelectPath] is null, the pick sets
+  /// the displayed path of its goal under the goal it is listed under,
+  /// [GoalPath.parentId].
   final GoalPath rowPath;
 
   /// What is typed after the `>`.
@@ -236,6 +238,12 @@ class DisplayedPathSearchRequest {
 
   /// Leave `>` mode: the row puts the goal's name back and keeps editing.
   final VoidCallback onClose;
+
+  /// Optional override for applying the picked path (glass_goals#562). When
+  /// provided (e.g. for an embedded document reference or hover card header),
+  /// the search list invokes this callback instead of mutating a graph parent
+  /// relationship's `displayedChildPath`. `null` means "Name only".
+  final ValueChanged<GoalPath?>? onSelectPath;
 }
 
 /// Builds the list a goal row shows under its name while it is in `>` mode.
