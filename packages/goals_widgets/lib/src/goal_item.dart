@@ -91,7 +91,10 @@ enum GoalItemDragHandle {
 }
 
 class GoalItemWidget extends StatefulWidget {
-  final HoverActionsBuilder hoverActionsBuilder;
+  /// The actions the row shows at its trailing edge while hovered. A row
+  /// without them, such as a reference card's title whose card holds the
+  /// actions (glass_goals#562), keeps its whole width on hover.
+  final HoverActionsBuilder? hoverActionsBuilder;
   final bool hasRenderableChildren;
   final bool showExpansionArrow;
   final GoalItemDragHandle dragHandle;
@@ -123,7 +126,7 @@ class GoalItemWidget extends StatefulWidget {
 
   const GoalItemWidget({
     super.key,
-    required this.hoverActionsBuilder,
+    this.hoverActionsBuilder,
     required this.hasRenderableChildren,
     this.showExpansionArrow = true,
     this.dragHandle = GoalItemDragHandle.none,
@@ -592,7 +595,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     final isGoalInstance = goal is GoalInstance;
     // Narrow viewports never show the hover actions.
     final hoverActions =
-        isNarrow ? null : widget.hoverActionsBuilder(widget.path);
+        isNarrow ? null : widget.hoverActionsBuilder?.call(widget.path);
     final bullet = SizedBox(
       width: uiUnit(10),
       height: uiUnit(hasMouse ? 8 : 12),
