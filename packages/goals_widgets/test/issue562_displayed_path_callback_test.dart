@@ -16,6 +16,7 @@ import 'package:goals_ui_core/core.dart'
         DisplayedPathSearchRequest,
         DragEventType,
         GoalActionsContext,
+        GoalDragDetails,
         GoalWidgetsContext,
         dragEventProvider,
         expandedGoalsProvider,
@@ -25,7 +26,13 @@ import 'package:goals_ui_core/core.dart'
         textFocusProvider,
         worldContextProvider;
 import 'package:goals_widgets/goals_widgets.dart'
-    show DisplayedPathSearch, GoalItemWidget, GoalNameField;
+    show
+        DisplayedPathSearch,
+        FlattenedGoalTree,
+        GoalItemDragHandle,
+        GoalItemWidget,
+        GoalNameField,
+        PathBreadcrumb;
 
 import 'support/goal_name_field.dart';
 
@@ -170,16 +177,146 @@ void main() {
     expect(picked, const GoalPath(['root', 'leaf']));
   });
 
-  test('DisplayedPathSearch is exported from goals_widgets', () {
+  test('DisplayedPathSearch is exported and reports onActiveChanged', () {
     final focus = FocusNode();
     addTearDown(focus.dispose);
+    final activeEvents = <bool>[];
     final search = DisplayedPathSearch(
       fieldFocusNode: focus,
       setDraft: (_) {},
       goalName: () => 'Leaf Goal',
       onPicked: () {},
       isMounted: () => true,
+      onActiveChanged: activeEvents.add,
     );
+    search.configure(
+      builder: (_, __) => const SizedBox.shrink(),
+      rowPath: const GoalPath(['leaf']),
+      onSelectPath: (_) {},
+    );
+    search.onDraftChanged('Leaf Goal', '>Leaf Goal');
+    expect(search.active, isTrue);
+    expect(activeEvents, [true]);
+
+    search.cancel();
+    expect(search.active, isFalse);
+    expect(activeEvents, [true, false]);
     search.dispose();
+  });
+
+  testWidgets(
+      'FlattenedGoalTree multi-segment rootGoalPaths renders PathBreadcrumb at depth 0 and routes > to onSelectRootDisplayedPath',
+      (tester) async {
+    GoalPath? callbackRoot;
+    GoalPath? callbackNewPath;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: GoalActionsContext.empty(
+          child: GoalWidgetsContext(
+            syncClient: client,
+            displayedPathSearchBuilder: (context, r) {
+              request = r;
+              return TextButton(
+                key: const ValueKey('pick-tree-root'),
+                onPressed: () {
+                  r.onSelectPath?.call(null);
+                  r.onPicked();
+                },
+                child: const Text('Name only'),
+              );
+            },
+            child: SizedBox(
+              width: 600,
+              height: 400,
+              child: FlattenedGoalTree(
+                rootGoalPaths: [const GoalPath(['root', 'leaf'])],
+                hoverActionsBuilder: (_) => const SizedBox.shrink(),
+                onSelectRootDisplayedPath: (rootPath, newPath) {
+                  callbackRoot = rootPath;
+                  callbackNewPath = newPath;
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PathBreadcrumb), findsOneWidget);
+    expect(find.text('Root Goal'), findsOneWidget);
+    expect(find.text('Leaf Goal'), findsOneWidget);
+
+    await tester.tap(find.text('Leaf Goal'));
+    await tester.pumpAndSettle();
+    expect(find.byType(GoalNameField), findsOneWidget);
+
+    await tester.enterName(find.byType(GoalNameField), '>Leaf Goal');
+    await tester.pumpAndSettle();
+    expect(request, isNotNull);
+    expect(request!.onSelectPath, isNotNull);
+
+    await tester.tap(find.byKey(const ValueKey('pick-tree-root')));
+    await tester.pumpAndSettle();
+
+    expect(callbackRoot, const GoalPath(['root', 'leaf']));
+    expect(callbackNewPath, isNull);
+  });
+
+  testWidgets('GoalDragDetails.referencePath reflects GoalItemWidget.renderedPath',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: GoalActionsContext.empty(
+          child: GoalWidgetsContext(
+            syncClient: client,
+            child: Column(
+              children: [
+                SizedBox(
+                  width: 600,
+                  child: GoalItemWidget(
+                    key: const ValueKey('with-rendered'),
+                    path: const GoalPath(['root', 'leaf']),
+                    renderedPath: const GoalPath(['root', 'leaf']),
+                    dragHandle: GoalItemDragHandle.item,
+                    hasRenderableChildren: false,
+                    showExpansionArrow: false,
+                    hoverActionsBuilder: (_) => const SizedBox.shrink(),
+                  ),
+                ),
+                SizedBox(
+                  width: 600,
+                  child: GoalItemWidget(
+                    key: const ValueKey('without-rendered'),
+                    path: const GoalPath(['ui:stack-0', 'root', 'leaf']),
+                    dragHandle: GoalItemDragHandle.item,
+                    hasRenderableChildren: false,
+                    showExpansionArrow: false,
+                    hoverActionsBuilder: (_) => const SizedBox.shrink(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final withRendered = tester.widget<Draggable<GoalDragDetails>>(
+      find.descendant(
+        of: find.byKey(const ValueKey('with-rendered')),
+        matching: find.byType(Draggable<GoalDragDetails>),
+      ),
+    );
+    expect(withRendered.data?.referencePath, const GoalPath(['root', 'leaf']));
+
+    final withoutRendered = tester.widget<Draggable<GoalDragDetails>>(
+      find.descendant(
+        of: find.byKey(const ValueKey('without-rendered')),
+        matching: find.byType(Draggable<GoalDragDetails>),
+      ),
+    );
+    expect(withoutRendered.data?.referencePath, isNull);
   });
 }

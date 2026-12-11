@@ -390,6 +390,27 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
           return TraversalDecision.dontRecurse;
         }
 
+        GoalPath? matchingRootPath;
+        for (final rootPath in rootGoalPaths) {
+          if (path.length >= rootPath.length) {
+            var matches = true;
+            for (var i = 0; i < rootPath.length; i++) {
+              if (path[i] != rootPath[i]) {
+                matches = false;
+                break;
+              }
+            }
+            if (matches &&
+                (matchingRootPath == null ||
+                    rootPath.length > matchingRootPath.length)) {
+              matchingRootPath = rootPath;
+            }
+          }
+        }
+        final rootLength = matchingRootPath?.length ?? 1;
+        final isRoot = matchingRootPath != null && path.length == rootLength;
+        final depth = path.length - rootLength;
+
         flattenedGoals.add((
           childIndex: childIndex,
           path: fullGoalPath,
@@ -422,13 +443,13 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
             }
             return true;
           }).isNotEmpty,
-          renderedPath: path.length == 1 && rootGoalPaths[childIndex].length > 1
-              ? rootGoalPaths[childIndex]
+          renderedPath: isRoot && matchingRootPath.length > 1
+              ? matchingRootPath
               : relationshipEntry is AddParentLogEntry &&
                       relationshipEntry.displayedChildPath != null
                   ? GoalPath(relationshipEntry.displayedChildPath!)
                   : null,
-          depth: path.length - 1,
+          depth: depth,
         ));
 
         // This is the case where the textfocus is at the 0th child of this
@@ -440,7 +461,7 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
               path: textFocus,
               hasRenderableChildren: false,
               renderedPath: null,
-              depth: path.length,
+              depth: depth + 1,
               childIndex: 0,
             ));
           }

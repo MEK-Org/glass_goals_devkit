@@ -413,7 +413,10 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
   }) {
     return Draggable<GoalDragDetails>(
       maxSimultaneousDrags: enabled ? null : 0,
-      data: GoalDragDetails(path: this.widget.path),
+      data: GoalDragDetails(
+        path: this.widget.path,
+        referencePath: this.widget.renderedPath,
+      ),
       hitTestBehavior: HitTestBehavior.opaque,
       dragAnchorStrategy: pointerDragAnchorStrategy,
       onDragStarted: () {
