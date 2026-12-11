@@ -1,8 +1,6 @@
 // glass_goals#562: `>` displayed-path search works on parentless goal items
 // (e.g. embedded document references) and hover headers when `onSelectPath` /
 // `onSelectDisplayedPath` is supplied.
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath, WorldContext;
@@ -36,7 +34,6 @@ void main() {
   DisplayedPathSearchRequest? request;
 
   setUp(() async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     textFocusProvider.add(null);
     selectedGoalsProvider.add([]);
     expandedGoalsProvider.add([]);
@@ -70,7 +67,6 @@ void main() {
   tearDown(() {
     textFocusProvider.add(null);
     client.dispose();
-    debugDefaultTargetPlatformOverride = null;
   });
 
   Widget buildHarness({
@@ -80,12 +76,7 @@ void main() {
   }) {
     return MaterialApp(
       home: Scaffold(
-        body: GoalActionsContext(
-          onExpanded: (_) {},
-          onFocused: (_) {},
-          onSelected: (_) {},
-          onDoubleTap: (_) {},
-          onShiftSelected: (_, __) {},
+        body: GoalActionsContext.empty(
           child: GoalWidgetsContext(
             syncClient: client,
             displayedPathSearchBuilder: (context, r) {
@@ -99,13 +90,25 @@ void main() {
                 child: const Text('Root > Leaf'),
               );
             },
-            child: GoalItemWidget(
-              path: path,
-              renderedPath: renderedPath,
-              hasRenderableChildren: false,
-              showExpansionArrow: false,
-              hoverActionsBuilder: (_) => const SizedBox.shrink(),
-              onSelectDisplayedPath: onSelectDisplayedPath,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 600,
+                    child: GoalItemWidget(
+                      path: path,
+                      renderedPath: renderedPath,
+                      hasRenderableChildren: false,
+                      showExpansionArrow: false,
+                      hoverActionsBuilder: (_) => const SizedBox.shrink(),
+                      onSelectDisplayedPath: onSelectDisplayedPath,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -127,7 +130,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(GoalNameField), findsOneWidget);
 
-    await typeLeadingGreaterThan(tester);
+    await tester.enterName(find.byType(GoalNameField), '>Leaf Goal');
+    await tester.pumpAndSettle();
     expect(request, isNotNull);
     expect(request!.rowPath, const GoalPath(['leaf']));
     expect(request!.onSelectPath, isNotNull);
@@ -154,7 +158,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(GoalNameField), findsOneWidget);
 
-    await typeLeadingGreaterThan(tester);
+    await tester.enterName(find.byType(GoalNameField), '>Leaf Goal');
+    await tester.pumpAndSettle();
     expect(request, isNotNull);
     expect(request!.rowPath, const GoalPath(['root', 'leaf']));
     expect(request!.onSelectPath, isNotNull);
