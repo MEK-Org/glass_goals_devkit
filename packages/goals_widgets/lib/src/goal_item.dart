@@ -47,7 +47,9 @@ import 'package:flutter/widgets.dart'
         Text,
         GlobalKey,
         TapUpDetails,
+        ValueChanged,
         Widget,
+        WidgetsBinding,
         pointerDragAnchorStrategy;
 import 'package:goals_core/model.dart'
     show
@@ -109,6 +111,16 @@ class GoalItemWidget extends StatefulWidget {
   final FileDropOnGoalCallback? onFileDropOnGoal;
   final void Function(GoalPath? path)? onSelectDisplayedPath;
 
+  /// Whether the row is being written in: its name, a `>` search for the
+  /// path it shows, or one of its crumbs. Called as that changes, for a host
+  /// that keeps the row on screen meanwhile, such as a hover card
+  /// (glass_goals#562).
+  final ValueChanged<bool>? onEditingChanged;
+
+  /// Whether the row is being dragged. Called as a drag of it starts and
+  /// ends, for a host that keeps the row on screen meanwhile (glass_goals#562).
+  final ValueChanged<bool>? onDraggingChanged;
+
   const GoalItemWidget({
     super.key,
     required this.hoverActionsBuilder,
@@ -123,6 +135,8 @@ class GoalItemWidget extends StatefulWidget {
     this.onEnter,
     this.onFileDropOnGoal,
     this.onSelectDisplayedPath,
+    this.onEditingChanged,
+    this.onDraggingChanged,
   });
 
   @override
@@ -171,7 +185,29 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     goalName: () => goal?.text,
     onPicked: _cancelEditing,
     isMounted: () => mounted,
+    onActiveChanged: (_) => _scheduleReportEditing(),
   );
+
+  /// Whether [GoalItemWidget.onEditingChanged] last heard the row was being
+  /// written in.
+  bool _reportedEditing = false;
+
+  bool get _writtenIn => _editing || _crumbEditing || _pathSearch.active;
+
+  /// Tells [GoalItemWidget.onEditingChanged] whether the row is being
+  /// written in, once that has changed: after the frame, as the change can
+  /// come in the middle of one and the host may rebuild for it.
+  void _scheduleReportEditing() {
+    if (widget.onEditingChanged == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final editing = _writtenIn;
+      if (editing == _reportedEditing) return;
+      _reportedEditing = editing;
+      widget.onEditingChanged?.call(editing);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   /// Escape: out of `>` mode back to the name, otherwise out of the edit.
   void _onEscape() {
@@ -428,6 +464,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
         setState(() {
           this._dragging = true;
         });
+        widget.onDraggingChanged?.call(true);
       },
       onDragCompleted: () {
         if (dragEventProvider.value == DragEventType.start) {
@@ -444,6 +481,10 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
         setState(() {
           this._dragging = false;
         });
+      },
+      // After either of the above, accepted or not.
+      onDragEnd: (_) {
+        if (mounted) widget.onDraggingChanged?.call(false);
       },
       feedback: _GoalDragFeedback(
         count: goalsActedOn(selectedGoals, widget.path).length,
@@ -517,6 +558,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
 
   @override
   Widget build(BuildContext context) {
+    if (_writtenIn != _reportedEditing) _scheduleReportEditing();
     final theme = Theme.of(context);
     final goalsTheme = theme.extension<GoalsTheme>();
     double uiUnit([double numUnits = 1]) =>

@@ -319,4 +319,134 @@ void main() {
     );
     expect(withoutRendered.data?.referencePath, isNull);
   });
+
+  // A host that shows a goal's row in a pop-up (the reference hover card)
+  // keeps the pop-up open while the row is being edited or dragged, so the
+  // row reports both (glass_goals#562).
+  Widget buildReportingHarness({
+    required GoalPath path,
+    GoalPath? renderedPath,
+    required ValueChanged<bool> onEditingChanged,
+    required ValueChanged<bool> onDraggingChanged,
+  }) {
+    return MaterialApp(
+      home: Scaffold(
+        body: GoalActionsContext.empty(
+          child: GoalWidgetsContext(
+            syncClient: client,
+            displayedPathSearchBuilder: (context, r) => TextButton(
+              key: const ValueKey('pick-chain'),
+              onPressed: () {
+                r.onSelectPath?.call(const GoalPath(['root', 'leaf']));
+                r.onPicked();
+              },
+              child: const Text('Root > Leaf'),
+            ),
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 600,
+                    child: GoalItemWidget(
+                      path: path,
+                      renderedPath: renderedPath,
+                      dragHandle: GoalItemDragHandle.item,
+                      hasRenderableChildren: false,
+                      showExpansionArrow: false,
+                      hoverActionsBuilder: (_) => const SizedBox.shrink(),
+                      onSelectDisplayedPath: (_) {},
+                      onEditingChanged: onEditingChanged,
+                      onDraggingChanged: onDraggingChanged,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  testWidgets(
+      'GoalItemWidget reports name editing and > search to onEditingChanged',
+      (tester) async {
+    final editing = <bool>[];
+    await tester.pumpWidget(buildReportingHarness(
+      path: const GoalPath(['leaf']),
+      onEditingChanged: editing.add,
+      onDraggingChanged: (_) {},
+    ));
+    await tester.pumpAndSettle();
+    expect(editing, isEmpty);
+
+    await tester.tap(find.text('Leaf Goal'));
+    await tester.pumpAndSettle();
+    expect(editing, [true]);
+
+    // `>` keeps the row editing; picking a path ends it.
+    await tester.enterName(find.byType(GoalNameField), '>Leaf Goal');
+    await tester.pumpAndSettle();
+    expect(editing, [true]);
+    await tester.tap(find.byKey(const ValueKey('pick-chain')));
+    await tester.pumpAndSettle();
+    expect(editing, [true, false]);
+
+    // Saving a rename ends it too.
+    await tester.tap(find.text('Leaf Goal'));
+    await tester.pumpAndSettle();
+    await tester.enterName(find.byType(GoalNameField), 'Renamed Leaf');
+    tester.submitName(find.byType(GoalNameField));
+    await tester.pumpAndSettle();
+    expect(client.stateSubject.value['leaf']?.text, 'Renamed Leaf');
+    expect(editing, [true, false, true, false]);
+  });
+
+  testWidgets('GoalItemWidget reports crumb editing to onEditingChanged',
+      (tester) async {
+    final editing = <bool>[];
+    await tester.pumpWidget(buildReportingHarness(
+      path: const GoalPath(['root', 'leaf']),
+      renderedPath: const GoalPath(['root', 'leaf']),
+      onEditingChanged: editing.add,
+      onDraggingChanged: (_) {},
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Root Goal'));
+    await tester.pumpAndSettle();
+    expect(find.byType(GoalNameField), findsOneWidget);
+    expect(editing, [true]);
+
+    tester.submitName(find.byType(GoalNameField));
+    await tester.pumpAndSettle();
+    expect(editing, [true, false]);
+  });
+
+  testWidgets('GoalItemWidget reports a drag to onDraggingChanged',
+      (tester) async {
+    final dragging = <bool>[];
+    await tester.pumpWidget(buildReportingHarness(
+      path: const GoalPath(['root', 'leaf']),
+      renderedPath: const GoalPath(['root', 'leaf']),
+      onEditingChanged: (_) {},
+      onDraggingChanged: dragging.add,
+    ));
+    await tester.pumpAndSettle();
+
+    final gesture =
+        await tester.startGesture(tester.getCenter(find.text('Leaf Goal')));
+    await gesture.moveBy(const Offset(0, 40));
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 40));
+    await tester.pump();
+    expect(dragging, [true]);
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(dragging, [true, false]);
+  });
 }
