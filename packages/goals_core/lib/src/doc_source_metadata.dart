@@ -1,3 +1,4 @@
+import 'package:goals_types/goals_types.dart';
 import 'model.dart';
 
 const DOC_SHOWN_SOURCES_ENTRY_TYPE = 'dSS';
