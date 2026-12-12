@@ -163,6 +163,29 @@ add("indented-paragraphs", "Paragraph indentation survives at the root and insid
 }
 
 {
+  const s = "Held that the act was void. Marbury had a right.";
+  const pdf = "gg://a/casebook.pdf";
+  const reporter = "gg://case/marbury/reporter/0";
+  const split = at(s, " Marbury");
+  const turn = at(s, " was void");
+  add(
+    "src-overlapping-distinct-sources",
+    "Src marks of different sources overlap freely (a casebook PDF page and a reporter's star pages on the same text); each source stays disjoint.",
+    doc([
+      p(s, {
+        marks: [
+          {k: "src", a: 0, b: split, source: pdf, pdfPage: 12},
+          {k: "src", a: turn, b: s.length, source: reporter, page: "178"},
+          {k: "src", a: split, b: s.length, source: pdf, pdfPage: 13},
+          {k: "src", a: 0, b: turn, source: reporter, page: "177"},
+          {k: "src", ...range(s, "act was"), source: "Marbury v. Madison, 5 U.S. 137", page: "177"},
+        ],
+      }),
+    ]),
+  );
+}
+
+{
   const s = "Ref hl note range";
   add(
     "every-embed",
@@ -539,12 +562,17 @@ bad("bold-with-source", para({s: "abc", marks: [{k: "bold", a: 0, b: 1, source: 
 bad("src-empty-range", para({s: "abc", marks: [{k: "src", a: 1, b: 1, source: "gg://cite", page: "1"}]}), "invalid", srcPath("b"));
 bad("src-past-text", para({s: "abc", marks: [{k: "src", a: 0, b: 4, source: "gg://cite", page: "1"}]}), "invalid", srcPath("b"));
 bad("src-splits-surrogate-pair", para({s: "a😀b", marks: [{k: "src", a: 2, b: 4, source: "gg://cite", page: "1"}]}), "invalid", srcPath("a"));
-// One character has one source: src marks never overlap each other.
+// Src marks of one source never overlap each other; different sources may.
 bad("src-overlap", src({source: "gg://cite", page: "2"}, "abcdef", [{k: "src", a: 0, b: 3, source: "gg://cite", page: "1"}]), "invalid", srcPath("a", 1));
 bad("src-overlap-same-source", para({s: "abcdef", marks: [
   {k: "src", a: 2, b: 6, source: "gg://cite", page: "1"},
   {k: "bold", a: 0, b: 6},
   {k: "src", a: 0, b: 3, source: "gg://cite", page: "1"},
+]}), "invalid", srcPath("a", 2));
+bad("src-overlap-same-source-across-other-source", para({s: "abcdef", marks: [
+  {k: "src", a: 0, b: 4, source: "gg://a/casebook.pdf", pdfPage: 1},
+  {k: "src", a: 0, b: 6, source: "gg://case/marbury/reporter/0", page: "177"},
+  {k: "src", a: 3, b: 6, source: "gg://a/casebook.pdf", pdfPage: 2},
 ]}), "invalid", srcPath("a", 2));
 bad("list-start-on-unordered", env([{t: "list", ordered: false, start: 2, items: []}]), "invalid", "/blocks/0/start");
 bad("list-start-zero", env([{t: "list", ordered: true, start: 0, items: []}]), "invalid", "/blocks/0/start");
@@ -701,6 +729,29 @@ merge("mixed-converter-invalid-output", "Blocks from a converter are validated b
       p("From A.", {marks: [{k: "bold", a: 5, b: 6}]}),
     ]));
 }
+{
+  const overlapping = env([
+    p("Held. Then", {
+      marks: [
+        {k: "src", a: 0, b: 10, source: "gg://a/casebook.pdf", pdfPage: 12},
+        {k: "src", a: 0, b: 5, source: "gg://case/marbury/reporter/0", page: "177"},
+        {k: "src", a: 5, b: 10, source: "gg://case/marbury/reporter/0", page: "178"},
+      ],
+    }),
+  ]);
+  merge("json-json-keeps-overlapping-src-marks", "Combining gg-docs keeps overlapping src marks of different sources.",
+    [jsonA, overlapping],
+    env([
+      p("From A.", {marks: [{k: "bold", a: 5, b: 6}]}),
+      p("Held. Then", {
+        marks: [
+          {k: "src", a: 0, b: 10, source: "gg://a/casebook.pdf", pdfPage: 12},
+          {k: "src", a: 0, b: 5, source: "gg://case/marbury/reporter/0", page: "177"},
+          {k: "src", a: 5, b: 10, source: "gg://case/marbury/reporter/0", page: "178"},
+        ],
+      }),
+    ]));
+}
 merge("json-unsupported-version", "A newer gg-doc stops the merge rather than corrupt it.",
   [jsonA, '{"format":"gg-doc","v":2,"blocks":[]}'], undefined, {error: "unsupportedVersion"});
 merge("json-invalid", "A malformed gg-doc stops the merge rather than corrupt it.",
@@ -709,11 +760,15 @@ merge("json-invalid", "A malformed gg-doc stops the merge rather than corrupt it
 // ---------------------------------------------------------------- seams
 // deriveDocSeams(document, shownSources): where renderers draw page and time
 // chips. Reading order walks paragraph and heading text, quote and list item
-// blocks, then table header cells and rows row-major. The current source
-// carries across blocks; text that is unsourced, or whose source is not
-// shown, neither starts nor resets a run. A seam where a text's first
-// character starts is that text's lead; any other seam is inline at the
-// UTF-16 offset where the new source starts. Texts with no seam are omitted.
+// blocks, then table header cells and rows row-major. Src marks of different
+// sources may overlap, so each source keeps its own current attribution,
+// carried across blocks. Text covered by no shown source neither starts nor
+// resets a run. Elsewhere, a shown source absent from the covered text stops
+// being current, and each covering source whose attribution differs from its
+// current one starts a seam, in shownSources order (first occurrence wins).
+// Seams where a text's first character starts are that text's lead list; any
+// other seam is inline at the UTF-16 offset where it starts, ordered by offset
+// then shownSources order. Texts with no seam are omitted.
 const seamCases = [];
 const seam = (name, description, d, shown, seams) =>
   seamCases.push({name, description, doc: d, shown, seams});
@@ -739,56 +794,56 @@ seam("none-shown", "The default setting shows no sources, so no chips are drawn.
   doc([sourcedP("One. Two.", ["One.", pg(1, "154")], [" Two.", pg(2, "155")])]), [], []);
 seam("lead-at-document-start", "The first sourced character of the document starts a run.",
   doc([sourcedP("Held.", ["Held.", pg(1, "154")])]), [O],
-  [{path: "/blocks/0/text", lead: pg(1, "154")}]);
+  [{path: "/blocks/0/text", lead: [pg(1, "154")]}]);
 seam("inline-page-change", "A page change inside a block is an inline seam at its offset.",
   doc([sourcedP("Page one. Page two.", ["Page one.", pg(1, "154")], [" Page two.", pg(2, "155")])]), [O],
-  [{path: "/blocks/0/text", lead: pg(1, "154"), inline: [{at: 9, ...pg(2, "155")}]}]);
+  [{path: "/blocks/0/text", lead: [pg(1, "154")], inline: [{at: 9, ...pg(2, "155")}]}]);
 seam("same-attribution-abutting", "Abutting src marks with the same source and page make no seam.",
   doc([sourcedP("One two", ["One", pg(1)], [" two", pg(1)])]), [O],
-  [{path: "/blocks/0/text", lead: pg(1)}]);
+  [{path: "/blocks/0/text", lead: [pg(1)]}]);
 seam("continuation-across-blocks", "A page that runs on into the next block draws no chip there.",
   doc([sourcedP("First.", ["First.", pg(1)]), sourcedP("Still page one.", ["Still page one.", pg(1)])]), [O],
-  [{path: "/blocks/0/text", lead: pg(1)}]);
+  [{path: "/blocks/0/text", lead: [pg(1)]}]);
 seam("page-change-at-block-start", "A new page starting a block is that block's lead seam.",
   doc([sourcedP("First.", ["First.", pg(1)]), sourcedP("Second.", ["Second.", pg(2)])]), [O],
-  [{path: "/blocks/0/text", lead: pg(1)}, {path: "/blocks/1/text", lead: pg(2)}]);
+  [{path: "/blocks/0/text", lead: [pg(1)]}, {path: "/blocks/1/text", lead: [pg(2)]}]);
 seam("unsourced-does-not-reset", "Typed text between two runs of one page does not break the run.",
   doc([sourcedP("Quoted, my note, quoted.", ["Quoted,", pg(1)], [" quoted.", pg(1)])]), [O],
-  [{path: "/blocks/0/text", lead: pg(1)}]);
+  [{path: "/blocks/0/text", lead: [pg(1)]}]);
 seam("unsourced-then-new-page", "A page change after unsourced text is an inline seam where the new page starts.",
   doc([sourcedP("Quoted, my note, next.", ["Quoted,", pg(1)], [" next.", pg(2)])]), [O],
-  [{path: "/blocks/0/text", lead: pg(1), inline: [{at: 16, ...pg(2)}]}]);
+  [{path: "/blocks/0/text", lead: [pg(1)], inline: [{at: 16, ...pg(2)}]}]);
 seam("unsourced-block-between", "A wholly unsourced block between two runs of one page makes no seam.",
   doc([sourcedP("Before.", ["Before.", pg(1)]), p("My own paragraph."), sourcedP("After.", ["After.", pg(1)])]), [O],
-  [{path: "/blocks/0/text", lead: pg(1)}]);
+  [{path: "/blocks/0/text", lead: [pg(1)]}]);
 seam("unsourced-start-then-sourced", "A block that starts with typed text gets an inline seam, not a lead.",
   doc([sourcedP("Intro: quoted", ["quoted", pg(3, "156")])]), [O],
   [{path: "/blocks/0/text", inline: [{at: 7, ...pg(3, "156")}]}]);
 {
   const d = doc([sourcedP("O1 B1 O2", ["O1", pg(1)], ["B1", {source: B, pdfPage: 1}], ["O2", pg(1)])]);
   seam("shown-filter-one", "Text from a source not shown is treated as unsourced.", d, [O],
-    [{path: "/blocks/0/text", lead: pg(1)}]);
+    [{path: "/blocks/0/text", lead: [pg(1)]}]);
   seam("shown-filter-other", "Only the shown source draws a chip, where its run starts.", d, [B],
     [{path: "/blocks/0/text", inline: [{at: 3, source: B, pdfPage: 1}]}]);
   seam("shown-filter-both", "The same page number in a different source is a seam.", d, [B, O],
-    [{path: "/blocks/0/text", lead: pg(1), inline: [{at: 3, source: B, pdfPage: 1}, {at: 6, ...pg(1)}]}]);
+    [{path: "/blocks/0/text", lead: [pg(1)], inline: [{at: 3, source: B, pdfPage: 1}, {at: 6, ...pg(1)}]}]);
   seam("shown-filter-unknown", "Shown sources that the document never uses draw nothing.", d, ["gg://a/other.pdf"], []);
 }
 seam("citation-series", "A citation series seams on its printed page.",
   doc([sourcedP("At 177, then 178.", ["At 177,", {source: C, page: "177"}], [" then 178.", {source: C, page: "178"}])]), [C],
-  [{path: "/blocks/0/text", lead: {source: C, page: "177"}, inline: [{at: 7, source: C, page: "178"}]}]);
+  [{path: "/blocks/0/text", lead: [{source: C, page: "177"}], inline: [{at: 7, source: C, page: "178"}]}]);
 seam("video-time", "A video source seams on its time.",
   doc([sourcedP("Opening. Later.", ["Opening.", {source: V, time: 0}], [" Later.", {source: V, time: 61.5}])]), [V],
-  [{path: "/blocks/0/text", lead: {source: V, time: 0}, inline: [{at: 8, source: V, time: 61.5}]}]);
+  [{path: "/blocks/0/text", lead: [{source: V, time: 0}], inline: [{at: 8, source: V, time: 61.5}]}]);
 seam("marks-in-any-order", "Seams follow the text, not the order of the marks array.",
   doc([p("One two", {marks: [{k: "src", a: 3, b: 7, ...pg(2)}, {k: "bold", a: 0, b: 7}, {k: "src", a: 0, b: 3, ...pg(1)}]})]), [O],
-  [{path: "/blocks/0/text", lead: pg(1), inline: [{at: 3, ...pg(2)}]}]);
+  [{path: "/blocks/0/text", lead: [pg(1)], inline: [{at: 3, ...pg(2)}]}]);
 {
   const s = "😀 one 👩‍⚖️ two";
   const two = range(s, " two");
   seam("utf16-offsets", "Inline seam offsets count UTF-16 code units.",
     doc([p(s, {marks: [{k: "src", a: 0, b: two.a, ...pg(1)}, {k: "src", ...two, ...pg(2)}]})]), [O],
-    [{path: "/blocks/0/text", lead: pg(1), inline: [{at: two.a, ...pg(2)}]}]);
+    [{path: "/blocks/0/text", lead: [pg(1)], inline: [{at: two.a, ...pg(2)}]}]);
 }
 seam("reading-order", "Headings, quotes, list items and table cells are walked in reading order; other blocks are skipped.",
   doc([
@@ -816,14 +871,92 @@ seam("reading-order", "Headings, quotes, list items and table cells are walked i
   ]),
   [O],
   [
-    {path: "/blocks/0/text", lead: pg(1)},
-    {path: "/blocks/1/blocks/1/text", lead: pg(2)},
-    {path: "/blocks/4/items/1/blocks/0/blocks/0/text", lead: pg(3)},
-    {path: "/blocks/5/header/1", lead: pg(4)},
-    {path: "/blocks/5/rows/0/1", lead: pg(5)},
-    {path: "/blocks/5/rows/1/1", lead: pg(4)},
-    {path: "/blocks/6/text", lead: pg(2)},
+    {path: "/blocks/0/text", lead: [pg(1)]},
+    {path: "/blocks/1/blocks/1/text", lead: [pg(2)]},
+    {path: "/blocks/4/items/1/blocks/0/blocks/0/text", lead: [pg(3)]},
+    {path: "/blocks/5/header/1", lead: [pg(4)]},
+    {path: "/blocks/5/rows/0/1", lead: [pg(5)]},
+    {path: "/blocks/5/rows/1/1", lead: [pg(4)]},
+    {path: "/blocks/6/text", lead: [pg(2)]},
   ]);
+
+// Overlapping src marks of different sources: a casebook PDF (P) and a
+// reporter's star pages (R) on the same text.
+const P = "gg://a/casebook.pdf";
+const R = "gg://case/marbury/reporter/0";
+const pp = (pdfPage) => ({source: P, pdfPage});
+const rp = (page) => ({source: R, page});
+// ov(s, [from, to, source]...) marks each [from, to) of s, in array order.
+const ov = (s, ...spans) => ({
+  s,
+  marks: spans.map(([a, b, source]) => ({k: "src", a, b, ...source})),
+});
+{
+  const s = "Held that the act was void.";
+  const d = doc([{t: "paragraph", text: ov(s, [0, s.length, pp(12)], [0, s.length, rp("177")])}]);
+  seam("overlap-lead-pdf", "Only the shown PDF draws a chip where both sources start.", d, [P],
+    [{path: "/blocks/0/text", lead: [pp(12)]}]);
+  seam("overlap-lead-reporter", "Only the shown reporter draws a chip where both sources start.", d, [R],
+    [{path: "/blocks/0/text", lead: [rp("177")]}]);
+  seam("overlap-lead-both", "Both shown sources starting at offset 0 are both leads, in shownSources order.", d, [P, R],
+    [{path: "/blocks/0/text", lead: [pp(12), rp("177")]}]);
+  seam("overlap-lead-both-reversed", "The lead order follows shownSources, not the marks array.", d, [R, P],
+    [{path: "/blocks/0/text", lead: [rp("177"), pp(12)]}]);
+  seam("overlap-shown-duplicates", "Repeated shown sources count once, at their first position.", d, [R, P, R, P],
+    [{path: "/blocks/0/text", lead: [rp("177"), pp(12)]}]);
+}
+{
+  const s = "Held that the act was void. Marbury had a right.";
+  const r = at(s, " was void");
+  const q = at(s, " Marbury");
+  const t = "And the remedy followed.";
+  const u = "The writ issued.";
+  seam("overlap-interleaved-page-changes",
+    "Each source seams only where its own page changes; the other source's run continues, within and across blocks.",
+    doc([
+      {t: "paragraph", text: ov(s, [0, q, pp(12)], [q, s.length, pp(13)], [0, r, rp("177")], [r, s.length, rp("178")])},
+      {t: "paragraph", text: ov(t, [0, t.length, pp(13)], [0, t.length, rp("178")])},
+      {t: "paragraph", text: ov(u, [0, u.length, pp(13)], [0, u.length, rp("179")])},
+    ]),
+    [P, R],
+    [
+      {path: "/blocks/0/text", lead: [pp(12), rp("177")], inline: [{at: r, ...rp("178")}, {at: q, ...pp(13)}]},
+      {path: "/blocks/2/text", lead: [rp("179")]},
+    ]);
+}
+{
+  const s = "Page ends. Next page.";
+  const q = at(s, " Next");
+  seam("overlap-same-offset-changes", "Seams at one offset are ordered by shownSources.",
+    doc([{t: "paragraph", text: ov(s, [0, q, pp(12)], [q, s.length, pp(13)], [0, q, rp("177")], [q, s.length, rp("178")])}]),
+    [R, P],
+    [{path: "/blocks/0/text", lead: [rp("177"), pp(12)], inline: [{at: q, ...rp("178")}, {at: q, ...pp(13)}]}]);
+}
+{
+  const s = "Quoted, my note, quoted.";
+  const g = range(s, ", my note,");
+  seam("overlap-unsourced-gap", "Unsourced text between overlapping runs resets neither source.",
+    doc([{t: "paragraph", text: ov(s, [0, g.a, pp(12)], [0, g.a, rp("177")], [g.b, s.length, pp(12)], [g.b, s.length, rp("177")])}]),
+    [P, R],
+    [{path: "/blocks/0/text", lead: [pp(12), rp("177")]}]);
+}
+{
+  const s = "Op. Br. Op.";
+  const d = doc([{t: "paragraph", text: ov(s, [0, 3, pp(12)], [0, 3, rp("177")], [4, 7, {source: B, pdfPage: 1}], [8, 11, pp(12)], [8, 11, rp("177")])}]);
+  seam("overlap-third-source-interrupts", "A third shown source between overlapping runs ends both; both re-announce when they resume.", d, [P, R, B],
+    [{path: "/blocks/0/text", lead: [pp(12), rp("177")], inline: [{at: 4, source: B, pdfPage: 1}, {at: 8, ...pp(12)}, {at: 8, ...rp("177")}]}]);
+  seam("overlap-third-source-hidden", "A third source that is not shown is unsourced text, so neither run is interrupted.", d, [P, R],
+    [{path: "/blocks/0/text", lead: [pp(12), rp("177")]}]);
+}
+{
+  const s = "Both. Pdf only. Both again.";
+  const a = at(s, " Pdf");
+  const b = at(s, " Both again");
+  seam("overlap-one-drops-out", "The continuing source draws no new chip; the source that dropped out re-announces when it resumes.",
+    doc([{t: "paragraph", text: ov(s, [0, s.length, pp(12)], [0, a, rp("177")], [b, s.length, rp("177")])}]),
+    [P, R],
+    [{path: "/blocks/0/text", lead: [pp(12), rp("177")], inline: [{at: b, ...rp("177")}]}]);
+}
 
 const write = (file, value) =>
   writeFileSync(join(out, file), JSON.stringify(value, null, 2) + "\n");

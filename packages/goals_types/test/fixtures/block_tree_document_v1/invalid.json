@@ -583,6 +583,12 @@
       "path": "/blocks/0/text/marks/2/a"
     },
     {
+      "name": "src-overlap-same-source-across-other-source",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abcdef\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":4,\"source\":\"gg://a/casebook.pdf\",\"pdfPage\":1},{\"k\":\"src\",\"a\":0,\"b\":6,\"source\":\"gg://case/marbury/reporter/0\",\"page\":\"177\"},{\"k\":\"src\",\"a\":3,\"b\":6,\"source\":\"gg://a/casebook.pdf\",\"pdfPage\":2}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/2/a"
+    },
+    {
       "name": "list-start-on-unordered",
       "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"list\",\"ordered\":false,\"start\":2,\"items\":[]}]}",
       "error": "invalid",

@@ -33,7 +33,7 @@ void main() {
     expect(seams, [
       const DocTextSeams(
         '/blocks/0/text',
-        lead: DocSource('gg://a/opinion.pdf', pdfPage: 1, page: '154'),
+        lead: [DocSource('gg://a/opinion.pdf', pdfPage: 1, page: '154')],
         inline: [
           DocSeam(9, DocSource('gg://a/opinion.pdf', pdfPage: 2, page: '155')),
         ],

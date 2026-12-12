@@ -533,6 +533,60 @@
       "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Page one ends here and page two begins.\",\"marks\":[{\"k\":\"src\",\"a\":18,\"b\":39,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":2,\"page\":\"155\"},{\"k\":\"bold\",\"a\":14,\"b\":27},{\"k\":\"src\",\"a\":0,\"b\":18,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"page\":\"154\"}]}},{\"t\":\"heading\",\"level\":2,\"text\":{\"s\":\"Sourced heading\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":15,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":2}]}},{\"t\":\"table\",\"header\":[{\"s\":\"Cell\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":4,\"source\":\"gg://cite\",\"page\":\"9\"}]}],\"rows\":[[{\"s\":\"Row\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/lecture.mp4\",\"time\":0}]}]]}]}"
     },
     {
+      "name": "src-overlapping-distinct-sources",
+      "description": "Src marks of different sources overlap freely (a casebook PDF page and a reporter's star pages on the same text); each source stays disjoint.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Held that the act was void. Marbury had a right.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 17,
+                  "b": 48,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "178"
+                },
+                {
+                  "k": "src",
+                  "a": 27,
+                  "b": 48,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 13
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 17,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                },
+                {
+                  "k": "src",
+                  "a": 14,
+                  "b": 21,
+                  "source": "Marbury v. Madison, 5 U.S. 137",
+                  "page": "177"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "canonical": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Held that the act was void. Marbury had a right.\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":27,\"source\":\"gg://a/casebook.pdf\",\"pdfPage\":12},{\"k\":\"src\",\"a\":17,\"b\":48,\"source\":\"gg://case/marbury/reporter/0\",\"page\":\"178\"},{\"k\":\"src\",\"a\":27,\"b\":48,\"source\":\"gg://a/casebook.pdf\",\"pdfPage\":13},{\"k\":\"src\",\"a\":0,\"b\":17,\"source\":\"gg://case/marbury/reporter/0\",\"page\":\"177\"},{\"k\":\"src\",\"a\":14,\"b\":21,\"source\":\"Marbury v. Madison, 5 U.S. 137\",\"page\":\"177\"}]}}]}"
+    },
+    {
       "name": "every-embed",
       "description": "Each embed kind once, with optional fields present and absent.",
       "doc": {

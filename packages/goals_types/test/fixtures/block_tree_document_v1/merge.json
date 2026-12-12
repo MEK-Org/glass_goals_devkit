@@ -161,6 +161,15 @@
       "expected": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Held. Then\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":5,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":12,\"page\":\"154\"},{\"k\":\"src\",\"a\":5,\"b\":10,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":13,\"page\":\"155\"}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}}]}"
     },
     {
+      "name": "json-json-keeps-overlapping-src-marks",
+      "description": "Combining gg-docs keeps overlapping src marks of different sources.",
+      "docs": [
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}}]}",
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Held. Then\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":10,\"source\":\"gg://a/casebook.pdf\",\"pdfPage\":12},{\"k\":\"src\",\"a\":0,\"b\":5,\"source\":\"gg://case/marbury/reporter/0\",\"page\":\"177\"},{\"k\":\"src\",\"a\":5,\"b\":10,\"source\":\"gg://case/marbury/reporter/0\",\"page\":\"178\"}]}}]}"
+      ],
+      "expected": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Held. Then\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":10,\"source\":\"gg://a/casebook.pdf\",\"pdfPage\":12},{\"k\":\"src\",\"a\":0,\"b\":5,\"source\":\"gg://case/marbury/reporter/0\",\"page\":\"177\"},{\"k\":\"src\",\"a\":5,\"b\":10,\"source\":\"gg://case/marbury/reporter/0\",\"page\":\"178\"}]}}]}"
+    },
+    {
       "name": "json-unsupported-version",
       "description": "A newer gg-doc stops the merge rather than corrupt it.",
       "docs": [

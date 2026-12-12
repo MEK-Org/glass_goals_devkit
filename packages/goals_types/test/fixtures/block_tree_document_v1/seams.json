@@ -67,11 +67,13 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1,
-            "page": "154"
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1,
+              "page": "154"
+            }
+          ]
         }
       ]
     },
@@ -114,11 +116,13 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1,
-            "page": "154"
-          },
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1,
+              "page": "154"
+            }
+          ],
           "inline": [
             {
               "at": 9,
@@ -167,10 +171,12 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1
+            }
+          ]
         }
       ]
     },
@@ -219,10 +225,12 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1
+            }
+          ]
         }
       ]
     },
@@ -271,17 +279,21 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1
+            }
+          ]
         },
         {
           "path": "/blocks/1/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 2
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 2
+            }
+          ]
         }
       ]
     },
@@ -322,10 +334,12 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1
+            }
+          ]
         }
       ]
     },
@@ -366,10 +380,12 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1
-          },
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1
+            }
+          ],
           "inline": [
             {
               "at": 16,
@@ -431,10 +447,12 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1
+            }
+          ]
         }
       ]
     },
@@ -524,10 +542,12 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1
+            }
+          ]
         }
       ]
     },
@@ -630,10 +650,12 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1
-          },
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1
+            }
+          ],
           "inline": [
             {
               "at": 3,
@@ -729,10 +751,12 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "Marbury v. Madison, 5 U.S. 137",
-            "page": "177"
-          },
+          "lead": [
+            {
+              "source": "Marbury v. Madison, 5 U.S. 137",
+              "page": "177"
+            }
+          ],
           "inline": [
             {
               "at": 7,
@@ -780,10 +804,12 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/lecture.mp4",
-            "time": 0
-          },
+          "lead": [
+            {
+              "source": "gg://a/lecture.mp4",
+              "time": 0
+            }
+          ],
           "inline": [
             {
               "at": 8,
@@ -836,10 +862,12 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1
-          },
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1
+            }
+          ],
           "inline": [
             {
               "at": 3,
@@ -887,10 +915,12 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1
-          },
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1
+            }
+          ],
           "inline": [
             {
               "at": 12,
@@ -1105,52 +1135,812 @@
       "seams": [
         {
           "path": "/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 1
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1
+            }
+          ]
         },
         {
           "path": "/blocks/1/blocks/1/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 2
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 2
+            }
+          ]
         },
         {
           "path": "/blocks/4/items/1/blocks/0/blocks/0/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 3
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 3
+            }
+          ]
         },
         {
           "path": "/blocks/5/header/1",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 4
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 4
+            }
+          ]
         },
         {
           "path": "/blocks/5/rows/0/1",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 5
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 5
+            }
+          ]
         },
         {
           "path": "/blocks/5/rows/1/1",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 4
-          }
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 4
+            }
+          ]
         },
         {
           "path": "/blocks/6/text",
-          "lead": {
-            "source": "gg://a/opinion.pdf",
-            "pdfPage": 2
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overlap-lead-pdf",
+      "description": "Only the shown PDF draws a chip where both sources start.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Held that the act was void.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                }
+              ]
+            }
           }
+        ]
+      },
+      "shown": [
+        "gg://a/casebook.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 12
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overlap-lead-reporter",
+      "description": "Only the shown reporter draws a chip where both sources start.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Held that the act was void.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://case/marbury/reporter/0"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://case/marbury/reporter/0",
+              "page": "177"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overlap-lead-both",
+      "description": "Both shown sources starting at offset 0 are both leads, in shownSources order.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Held that the act was void.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/casebook.pdf",
+        "gg://case/marbury/reporter/0"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 12
+            },
+            {
+              "source": "gg://case/marbury/reporter/0",
+              "page": "177"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overlap-lead-both-reversed",
+      "description": "The lead order follows shownSources, not the marks array.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Held that the act was void.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://case/marbury/reporter/0",
+        "gg://a/casebook.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://case/marbury/reporter/0",
+              "page": "177"
+            },
+            {
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 12
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overlap-shown-duplicates",
+      "description": "Repeated shown sources count once, at their first position.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Held that the act was void.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://case/marbury/reporter/0",
+        "gg://a/casebook.pdf",
+        "gg://case/marbury/reporter/0",
+        "gg://a/casebook.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://case/marbury/reporter/0",
+              "page": "177"
+            },
+            {
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 12
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overlap-interleaved-page-changes",
+      "description": "Each source seams only where its own page changes; the other source's run continues, within and across blocks.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Held that the act was void. Marbury had a right.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 27,
+                  "b": 48,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 13
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 17,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                },
+                {
+                  "k": "src",
+                  "a": 17,
+                  "b": 48,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "178"
+                }
+              ]
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "And the remedy followed.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 24,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 13
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 24,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "178"
+                }
+              ]
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "The writ issued.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 16,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 13
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 16,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "179"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/casebook.pdf",
+        "gg://case/marbury/reporter/0"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 12
+            },
+            {
+              "source": "gg://case/marbury/reporter/0",
+              "page": "177"
+            }
+          ],
+          "inline": [
+            {
+              "at": 17,
+              "source": "gg://case/marbury/reporter/0",
+              "page": "178"
+            },
+            {
+              "at": 27,
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 13
+            }
+          ]
+        },
+        {
+          "path": "/blocks/2/text",
+          "lead": [
+            {
+              "source": "gg://case/marbury/reporter/0",
+              "page": "179"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overlap-same-offset-changes",
+      "description": "Seams at one offset are ordered by shownSources.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Page ends. Next page.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 10,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 10,
+                  "b": 21,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 13
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 10,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                },
+                {
+                  "k": "src",
+                  "a": 10,
+                  "b": 21,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "178"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://case/marbury/reporter/0",
+        "gg://a/casebook.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://case/marbury/reporter/0",
+              "page": "177"
+            },
+            {
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 12
+            }
+          ],
+          "inline": [
+            {
+              "at": 10,
+              "source": "gg://case/marbury/reporter/0",
+              "page": "178"
+            },
+            {
+              "at": 10,
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 13
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overlap-unsourced-gap",
+      "description": "Unsourced text between overlapping runs resets neither source.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Quoted, my note, quoted.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 6,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 6,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                },
+                {
+                  "k": "src",
+                  "a": 16,
+                  "b": 24,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 16,
+                  "b": 24,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/casebook.pdf",
+        "gg://case/marbury/reporter/0"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 12
+            },
+            {
+              "source": "gg://case/marbury/reporter/0",
+              "page": "177"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overlap-third-source-interrupts",
+      "description": "A third shown source between overlapping runs ends both; both re-announce when they resume.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Op. Br. Op.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 3,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 3,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                },
+                {
+                  "k": "src",
+                  "a": 4,
+                  "b": 7,
+                  "source": "gg://a/brief.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 8,
+                  "b": 11,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 8,
+                  "b": 11,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/casebook.pdf",
+        "gg://case/marbury/reporter/0",
+        "gg://a/brief.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 12
+            },
+            {
+              "source": "gg://case/marbury/reporter/0",
+              "page": "177"
+            }
+          ],
+          "inline": [
+            {
+              "at": 4,
+              "source": "gg://a/brief.pdf",
+              "pdfPage": 1
+            },
+            {
+              "at": 8,
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 12
+            },
+            {
+              "at": 8,
+              "source": "gg://case/marbury/reporter/0",
+              "page": "177"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overlap-third-source-hidden",
+      "description": "A third source that is not shown is unsourced text, so neither run is interrupted.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Op. Br. Op.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 3,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 3,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                },
+                {
+                  "k": "src",
+                  "a": 4,
+                  "b": 7,
+                  "source": "gg://a/brief.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 8,
+                  "b": 11,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 8,
+                  "b": 11,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/casebook.pdf",
+        "gg://case/marbury/reporter/0"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 12
+            },
+            {
+              "source": "gg://case/marbury/reporter/0",
+              "page": "177"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overlap-one-drops-out",
+      "description": "The continuing source draws no new chip; the source that dropped out re-announces when it resumes.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Both. Pdf only. Both again.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 27,
+                  "source": "gg://a/casebook.pdf",
+                  "pdfPage": 12
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 5,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                },
+                {
+                  "k": "src",
+                  "a": 15,
+                  "b": 27,
+                  "source": "gg://case/marbury/reporter/0",
+                  "page": "177"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/casebook.pdf",
+        "gg://case/marbury/reporter/0"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://a/casebook.pdf",
+              "pdfPage": 12
+            },
+            {
+              "source": "gg://case/marbury/reporter/0",
+              "page": "177"
+            }
+          ],
+          "inline": [
+            {
+              "at": 15,
+              "source": "gg://case/marbury/reporter/0",
+              "page": "177"
+            }
+          ]
         }
       ]
     }
