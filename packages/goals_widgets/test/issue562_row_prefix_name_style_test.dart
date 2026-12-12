@@ -2,8 +2,10 @@
 // what leads a goal row is the host's to choose. Ordinary rows keep their
 // bullet; a goal reference's row (an embedded Item, a hover card's title)
 // leads with no bullet, as a bullet in front of an Item is the document's own
-// list bullet. A row used as a card's title names its goal in bold, and only
-// its own goal: the ancestors' crumbs read as they do on any row.
+// list bullet. A row used as a card's title reads in the title's style, bold,
+// across its whole path: every crumb, the `>` between them and the `…` a long
+// path folds into (review
+// https://github.com/MEK-Org/glass_goals/pull/568#issuecomment-7655270919).
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,6 +56,7 @@ void main() {
     await client.init();
     await client.modifyGoal(GoalDelta(id: 'parent', text: 'Parent'));
     await client.modifyGoal(GoalDelta(id: 'child', text: 'Child'));
+    await client.modifyGoal(GoalDelta(id: 'root', text: 'Root'));
   });
 
   tearDown(() {
@@ -69,6 +72,7 @@ void main() {
     GoalPath? renderedPath,
     GoalItemPrefixBuilder? prefixBuilder,
     TextStyle? nameStyle,
+    double width = 900,
   }) async {
     tester.view.physicalSize = const Size(1000, 600);
     tester.view.devicePixelRatio = 1;
@@ -100,7 +104,7 @@ void main() {
             child: Align(
               alignment: Alignment.topLeft,
               child: SizedBox(
-                width: 900,
+                width: width,
                 child: prefixBuilder == null
                     ? GoalItemWidget(
                         key: _rowKey,
@@ -169,16 +173,61 @@ void main() {
     expect(weightOf(tester, 'Child'), FontWeight.bold);
   });
 
-  testWidgets(
-      'a name style styles the last crumb of a path, not its ancestors',
-      (tester) async {
-    await pumpRow(tester,
-        path: const GoalPath(['parent', 'child']),
-        renderedPath: const GoalPath(['parent', 'child']),
-        nameStyle: _bold);
-    expect(weightOf(tester, 'Child'), FontWeight.bold);
-    expect(weightOf(tester, 'Parent'), isNot(FontWeight.bold));
-  });
+  /// The `>` icons between the row's crumbs.
+  List<Icon> separators(WidgetTester tester) =>
+      tester.widgetList<Icon>(inRow(find.byIcon(Icons.chevron_right))).toList();
+
+  /// Whether [icon] is drawn emboldened, as a bold path draws its `>`.
+  bool emboldened(Icon icon) => icon.shadows?.isNotEmpty ?? false;
+
+  Matcher boldIf(bool styled) =>
+      styled ? equals(FontWeight.bold) : isNot(FontWeight.bold);
+
+  for (final styled in [false, true]) {
+    testWidgets(
+        styled
+            ? 'a name style styles the whole path: every crumb and every >'
+            : 'with no name style, every crumb and every > reads as on any row',
+        (tester) async {
+      await pumpRow(tester,
+          path: const GoalPath(['root', 'parent', 'child']),
+          renderedPath: const GoalPath(['root', 'parent', 'child']),
+          nameStyle: styled ? _bold : null);
+      for (final crumb in ['Root', 'Parent', 'Child']) {
+        expect(weightOf(tester, crumb), boldIf(styled), reason: crumb);
+      }
+      final chevrons = separators(tester);
+      expect(chevrons, hasLength(2));
+      for (final chevron in chevrons) {
+        expect(emboldened(chevron), styled);
+      }
+    });
+  }
+
+  for (final styled in [false, true]) {
+    testWidgets(
+        'a ${styled ? 'styled' : 'plain'} path folded behind its … draws the … '
+        '${styled ? 'in the name style' : 'as any row does'}', (tester) async {
+      await client.modifyGoal(GoalDelta(
+          id: 'root', text: 'A Root Goal With A Name Long Enough To Fold'));
+      await client.modifyGoal(GoalDelta(
+          id: 'parent', text: 'A Parent Goal Whose Name Also Runs Long'));
+      await pumpRow(tester,
+          path: const GoalPath(['root', 'parent', 'child']),
+          renderedPath: const GoalPath(['root', 'parent', 'child']),
+          nameStyle: styled ? _bold : null,
+          width: 260);
+      final fold = inRow(find.text('…'));
+      expect(fold, findsOneWidget, reason: 'the path folds at this width');
+      expect(tester.widget<Text>(fold).style?.fontWeight, boldIf(styled));
+      expect(weightOf(tester, 'Child'), boldIf(styled));
+      final chevrons = separators(tester);
+      expect(chevrons, isNotEmpty);
+      for (final chevron in chevrons) {
+        expect(emboldened(chevron), styled);
+      }
+    });
+  }
 
   testWidgets('a styled name keeps its style while it is renamed in place',
       variant: TargetPlatformVariant.only(TargetPlatform.linux),
