@@ -1,4 +1,5 @@
 import 'package:goals_types/goals_types.dart';
+import 'doc_source_metadata.dart';
 import 'model.dart';
 
 const DOC_NOTE_ENTRY_TYPE = 'docNote';
@@ -105,6 +106,9 @@ class DocNoteLogEntryModule implements LogEntryModule {
       final type = json[GoalLogEntry.TYPE_JSON_KEY] ?? json['type'];
       if (type == DOC_NOTE_ENTRY_TYPE || type == DOC_NOTE_ALIAS_ENTRY_TYPE) {
         return DocNoteLogEntry.fromJsonMap(json, version);
+      }
+      if (type == DOC_SHOWN_SOURCES_ENTRY_TYPE) {
+        return DocShownSourcesLogEntry.fromJsonMap(json, version);
       }
     }
     return null;

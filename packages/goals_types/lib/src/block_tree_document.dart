@@ -100,12 +100,6 @@ sealed class DocBlock extends Equatable {
   Map<String, Object?> toJson();
 }
 
-/// A child of a [DocList]: an item, or a page/timestamp boundary between two
-/// items that keeps the numbering running across it.
-sealed class DocListChild {
-  Map<String, Object?> toJson();
-}
-
 final class DocParagraph extends DocBlock {
   final DocRichText text;
 
@@ -157,7 +151,7 @@ final class DocList extends DocBlock {
 
   /// The first item's number, at least 1. Only an ordered list has one.
   final int? start;
-  final List<DocListChild> items;
+  final List<DocListItem> items;
   const DocList({required this.ordered, this.start, required this.items});
 
   @override
@@ -172,11 +166,10 @@ final class DocList extends DocBlock {
   List<Object?> get props => [ordered, start, items];
 }
 
-final class DocListItem extends Equatable implements DocListChild {
+final class DocListItem extends Equatable {
   final List<DocBlock> blocks;
   const DocListItem(this.blocks);
 
-  @override
   Map<String, Object?> toJson() => {
         'blocks': [for (final block in blocks) block.toJson()],
       };
@@ -307,40 +300,6 @@ Map<String, Object?> _clipJson(String t, String url, String? alt,
       if (endTime != null) 'endTime': _jsonSeconds(endTime),
     };
 
-/// A block-level page break. An asset series (`gg://a/…`) has a [pdfPage]
-/// and may name a printed [page]; a citation series has only a [page].
-final class DocPageBreak extends DocBlock implements DocListChild {
-  final String source;
-  final int? pdfPage;
-  final String? page;
-  const DocPageBreak({required this.source, this.pdfPage, this.page});
-
-  @override
-  Map<String, Object?> toJson() => {
-        't': 'page',
-        'source': source,
-        if (pdfPage != null) 'pdfPage': pdfPage,
-        if (page != null) 'page': page,
-      };
-
-  @override
-  List<Object?> get props => [source, pdfPage, page];
-}
-
-/// A block-level moment in a video asset, [time] seconds in.
-final class DocTimestamp extends DocBlock implements DocListChild {
-  final String source;
-  final double time;
-  const DocTimestamp({required this.source, required this.time});
-
-  @override
-  Map<String, Object?> toJson() =>
-      {'t': 'timestamp', 'source': source, 'time': _jsonSeconds(time)};
-
-  @override
-  List<Object?> get props => [source, time];
-}
-
 /// A block-level goal reference, `gg://<goal>/…/<kind>`.
 final class DocRef extends DocBlock {
   final String path;
@@ -380,25 +339,71 @@ enum DocMarkKind {
   strikethrough('strikethrough'),
   code('code'),
   underline('underline'),
-  link('link');
+  link('link'),
+
+  /// The source of the characters covered; see [DocSource].
+  src('src');
 
   final String json;
   const DocMarkKind(this.json);
 }
 
-/// A styled range `[a, b)`. Only a [DocMarkKind.link] has an [href].
+/// Where text came from: a place in a source document. [source] is the
+/// string today's page and timestamp markers carry — `gg://a/<asset>` for an
+/// asset (a PDF or a video), or the citation series of a cited work.
+///
+/// - An asset PDF page has a 1-based [pdfPage] and may name its printed
+///   [page].
+/// - An asset video moment has a [time] in seconds and no page.
+/// - A citation series has a printed [page] only.
+final class DocSource extends Equatable {
+  final String source;
+  final int? pdfPage;
+  final String? page;
+  final double? time;
+  const DocSource(this.source, {this.pdfPage, this.page, this.time});
+
+  Map<String, Object?> toJson() => {
+        'source': source,
+        if (pdfPage != null) 'pdfPage': pdfPage,
+        if (page != null) 'page': page,
+        if (time != null) 'time': _jsonSeconds(time!),
+      };
+
+  @override
+  List<Object?> get props => [source, pdfPage, page, time];
+}
+
+/// A styled range `[a, b)`. Only a [DocMarkKind.link] has an [href], and
+/// only a [DocMarkKind.src] has a [source].
+///
+/// A src mark gives the source of the characters it covers. Src marks never
+/// overlap each other, so each character has at most one source. Page and
+/// time chips are not stored: renderers derive them where abutting text
+/// changes source ([deriveDocSeams]).
 final class DocMark extends Equatable {
   final DocMarkKind kind;
   final int a;
   final int b;
   final String? href;
-  const DocMark(this.kind, this.a, this.b, {this.href});
+  final DocSource? source;
+  const DocMark(this.kind, this.a, this.b, {this.href, this.source});
 
-  Map<String, Object?> toJson() =>
-      {'k': kind.json, 'a': a, 'b': b, if (href != null) 'href': href};
+  /// A src mark: [source] is where the text in `[a, b)` came from.
+  const DocMark.src(this.a, this.b, DocSource this.source)
+      : kind = DocMarkKind.src,
+        href = null;
+
+  Map<String, Object?> toJson() => {
+        'k': kind.json,
+        'a': a,
+        'b': b,
+        if (href != null) 'href': href,
+        if (source != null) ...source!.toJson(),
+      };
 
   @override
-  List<Object?> get props => [kind, a, b, href];
+  List<Object?> get props => [kind, a, b, href, source];
 }
 
 /// A zero-width point at offset [at] of a [DocRichText].
@@ -423,50 +428,6 @@ final class DocRefEmbed extends DocEmbed {
 
   @override
   List<Object?> get props => [at, path, summary];
-}
-
-final class DocPageEmbed extends DocEmbed {
-  final String source;
-  final int? pdfPage;
-  final String? page;
-
-  /// Drawn as an inline pill where it opens a paragraph, not a rule above it.
-  final bool inline;
-  const DocPageEmbed(super.at,
-      {required this.source, this.pdfPage, this.page, this.inline = false});
-
-  @override
-  Map<String, Object?> toJson() => {
-        'k': 'page',
-        'at': at,
-        'source': source,
-        if (pdfPage != null) 'pdfPage': pdfPage,
-        if (page != null) 'page': page,
-        if (inline) 'inline': true,
-      };
-
-  @override
-  List<Object?> get props => [at, source, pdfPage, page, inline];
-}
-
-final class DocTimestampEmbed extends DocEmbed {
-  final String source;
-  final double time;
-  final bool inline;
-  const DocTimestampEmbed(super.at,
-      {required this.source, required this.time, this.inline = false});
-
-  @override
-  Map<String, Object?> toJson() => {
-        'k': 'timestamp',
-        'at': at,
-        'source': source,
-        'time': _jsonSeconds(time),
-        if (inline) 'inline': true,
-      };
-
-  @override
-  List<Object?> get props => [at, source, time, inline];
 }
 
 final class DocHighlightStart extends DocEmbed {
@@ -541,8 +502,9 @@ final class DocNoteEnd extends DocEmbed {
 // from the Zod schema in the TypeScript twin. The readers below then build
 // the model with plain casts and run the checks JSON Schema cannot express,
 // mirroring the twin's `superRefine` checks: offsets measured against the
-// text, surrogate pairs, embed order, the page-source rules, a list `start`
-// only on an ordered list, table row widths and media ranges.
+// text, surrogate pairs, embed order, src marks that never overlap, the
+// source-field rules of a src mark, a list `start` only on an ordered list,
+// table row widths and media ranges.
 
 const _maxSafeInteger = 9007199254740991;
 
@@ -642,49 +604,43 @@ bool _splitsSurrogatePair(String s, int offset) =>
 
 const _assetSourcePrefix = 'gg://a/';
 
-/// The page fields shared by a page block and a page embed. An asset series
-/// (`gg://a/…`) needs a positive `pdfPage` and may name a printed `page`; a
-/// citation series needs a printed `page` and has no `pdfPage`.
-({String source, int? pdfPage, String? page}) _readPageFields(
-    _Json object, String path) {
+/// The source fields of a src mark, first problem only. An asset
+/// (`gg://a/<id>`) has exactly one of a positive `pdfPage` (with an optional
+/// printed `page`) or a `time` (with no page); any other source is a citation
+/// series with a printed `page` and neither `pdfPage` nor `time`.
+DocSource _readSource(_Json object, String path) {
   final source = object['source'] as String;
   final pdfPage = _optionalInt(object['pdfPage']);
   final page = object['page'] as String?;
+  final time = _optionalSeconds(object, 'time', path);
   if (source.startsWith(_assetSourcePrefix)) {
     if (source.length == _assetSourcePrefix.length) {
       _invalid('$path/source', 'expected an asset id after gg://a/');
-    }
-    if (pdfPage == null) {
-      _invalid('$path/pdfPage', 'an asset series (gg://a/…) needs a pdfPage');
+    } else if (pdfPage == null && time == null) {
+      _invalid('$path/pdfPage',
+          'an asset source (gg://a/…) needs a pdfPage or a time');
+    } else if (pdfPage != null && time != null) {
+      _invalid('$path/time', 'a source has a pdfPage or a time, not both');
+    } else if (time != null && page != null) {
+      _invalid('$path/page', 'a time source has no printed page');
     }
   } else if (pdfPage != null) {
-    _invalid('$path/pdfPage', 'only an asset series (gg://a/…) has a pdfPage');
+    _invalid('$path/pdfPage', 'only an asset source (gg://a/…) has a pdfPage');
+  } else if (time != null) {
+    _invalid('$path/time', 'only an asset source (gg://a/…) has a time');
   } else if (page == null) {
-    _invalid('$path/page', 'a citation series needs a printed page');
+    _invalid('$path/page', 'a citation source needs a printed page');
   }
-  return (source: source, pdfPage: pdfPage, page: page);
+  return DocSource(source, pdfPage: pdfPage, page: page, time: time);
 }
 
 final _markKinds = {for (final kind in DocMarkKind.values) kind.json: kind};
 
-DocEmbed _readEmbed(_Json object, int at, String path) {
-  final inline = object['inline'] == true;
+DocEmbed _readEmbed(_Json object, int at) {
   switch (object['k']) {
     case 'ref':
       return DocRefEmbed(at, object['path'] as String,
           summary: object['summary'] as String?);
-    case 'page':
-      final fields = _readPageFields(object, path);
-      return DocPageEmbed(at,
-          source: fields.source,
-          pdfPage: fields.pdfPage,
-          page: fields.page,
-          inline: inline);
-    case 'timestamp':
-      return DocTimestampEmbed(at,
-          source: object['source'] as String,
-          time: _seconds(object, 'time', path),
-          inline: inline);
     case 'hl-start':
       return DocHighlightStart(at, object['id'] as String);
     case 'hl-end':
@@ -714,6 +670,14 @@ DocRichText _readRichText(Object? value, String path) {
   }
 
   final rawMarks = object['marks'] as List<Object?>? ?? const [];
+  // The Zod twin checks each mark's own fields while parsing structure,
+  // before any offset is measured against the text.
+  final sources = [
+    for (var i = 0; i < rawMarks.length; i++)
+      (rawMarks[i] as _Json)['k'] == DocMarkKind.src.json
+          ? _readSource(rawMarks[i] as _Json, '$path/marks/$i')
+          : null,
+  ];
   final marks = <DocMark>[];
   for (var i = 0; i < rawMarks.length; i++) {
     final mark = rawMarks[i] as _Json;
@@ -727,8 +691,17 @@ DocRichText _readRichText(Object? value, String path) {
     if (_splitsSurrogatePair(s, b)) {
       _invalid('$markPath/b', 'splits a surrogate pair');
     }
-    marks.add(
-        DocMark(_markKinds[mark['k']]!, a, b, href: mark['href'] as String?));
+    final source = sources[i];
+    if (source != null) {
+      for (var j = 0; j < i; j++) {
+        final other = marks[j];
+        if (other.source != null && a < other.b && other.a < b) {
+          _invalid('$markPath/a', 'overlaps the src mark at marks/$j');
+        }
+      }
+    }
+    marks.add(DocMark(_markKinds[mark['k']]!, a, b,
+        href: mark['href'] as String?, source: source));
   }
   final rawEmbeds = object['embeds'] as List<Object?>? ?? const [];
   final embeds = <DocEmbed>[];
@@ -742,7 +715,7 @@ DocRichText _readRichText(Object? value, String path) {
     if (i > 0 && at < embeds[i - 1].at) {
       _invalid('$embedPath/at', 'embeds must be ordered by offset');
     }
-    embeds.add(_readEmbed(embed, at, embedPath));
+    embeds.add(_readEmbed(embed, at));
   }
   return DocRichText(s, marks: marks, embeds: embeds);
 }
@@ -753,15 +726,6 @@ List<DocBlock> _readBlocks(Object? value, String path) {
     for (var i = 0; i < blocks.length; i++) _readBlock(blocks[i], '$path/$i'),
   ];
 }
-
-DocPageBreak _readPageBreak(_Json object, String path) {
-  final fields = _readPageFields(object, path);
-  return DocPageBreak(
-      source: fields.source, pdfPage: fields.pdfPage, page: fields.page);
-}
-
-DocTimestamp _readTimestamp(_Json object, String path) => DocTimestamp(
-    source: object['source'] as String, time: _seconds(object, 'time', path));
 
 /// The fields a video and an audio block share.
 ({String url, String? alt, double? startTime, double? endTime}) _readClip(
@@ -777,15 +741,6 @@ DocTimestamp _readTimestamp(_Json object, String path) => DocTimestamp(
     startTime: startTime,
     endTime: endTime,
   );
-}
-
-DocListChild _readListChild(Object? value, String path) {
-  final object = value as _Json;
-  return switch (object['t']) {
-    'page' => _readPageBreak(object, path),
-    'timestamp' => _readTimestamp(object, path),
-    _ => DocListItem(_readBlocks(object['blocks'], '$path/blocks')),
-  };
 }
 
 DocBlock _readBlock(Object? value, String path) {
@@ -811,7 +766,8 @@ DocBlock _readBlock(Object? value, String path) {
       final items = object['items'] as List<Object?>;
       return DocList(ordered: ordered, start: start, items: [
         for (var i = 0; i < items.length; i++)
-          _readListChild(items[i], '$path/items/$i'),
+          DocListItem(_readBlocks(
+              (items[i] as _Json)['blocks'], '$path/items/$i/blocks')),
       ]);
     case 'code':
       return DocCode(object['text'] as String, lang: object['lang'] as String?);
@@ -855,10 +811,6 @@ DocBlock _readBlock(Object? value, String path) {
       final clip = _readClip(object, path);
       return DocAudio(clip.url,
           alt: clip.alt, startTime: clip.startTime, endTime: clip.endTime);
-    case 'page':
-      return _readPageBreak(object, path);
-    case 'timestamp':
-      return _readTimestamp(object, path);
     default: // 'ref'
       return DocRef(object['path'] as String,
           summary: object['summary'] as String?);

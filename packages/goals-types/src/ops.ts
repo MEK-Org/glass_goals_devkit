@@ -412,6 +412,20 @@ export type WireDocNoteLogEntry = WireGoalLogEntry & {
 };
 /**
  * This interface was referenced by `OpSchema`'s JSON-Schema
+ * via the `definition` "WireDocShownSourcesLogEntry".
+ */
+export type WireDocShownSourcesLogEntry = WireGoalLogEntry & {
+  /**
+   * Entry type: the sources whose page and time chips a document goal shows (DOC_SHOWN_SOURCES_ENTRY_TYPE in Dart)
+   */
+  t: "dSS";
+  /**
+   * Source strings, as in src marks, whose seams draw chips; empty shows none, the default (DocShownSourcesLogEntry.sources in Dart)
+   */
+  src: string[];
+};
+/**
+ * This interface was referenced by `OpSchema`'s JSON-Schema
  * via the `definition` "WireDeltaOp".
  */
 export type WireDeltaOp = WireOp & {

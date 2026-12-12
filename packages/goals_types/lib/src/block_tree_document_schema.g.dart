@@ -48,8 +48,6 @@ const String blockTreeDocumentSchemaJson = r'''
             "pdf",
             "video",
             "audio",
-            "page",
-            "timestamp",
             "ref"
           ]
         }
@@ -194,121 +192,15 @@ const String blockTreeDocumentSchemaJson = r'''
                 "type": "array",
                 "items": {
                   "type": "object",
-                  "if": {
-                    "required": [
-                      "t"
-                    ]
+                  "properties": {
+                    "blocks": {
+                      "$ref": "#/$defs/blocks"
+                    }
                   },
-                  "then": {
-                    "type": "object",
-                    "properties": {
-                      "t": {
-                        "enum": [
-                          "page",
-                          "timestamp"
-                        ]
-                      }
-                    },
-                    "required": [
-                      "t"
-                    ],
-                    "allOf": [
-                      {
-                        "if": {
-                          "properties": {
-                            "t": {
-                              "enum": [
-                                "page"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "t"
-                          ]
-                        },
-                        "then": {
-                          "type": "object",
-                          "properties": {
-                            "t": {
-                              "type": "string",
-                              "const": "page"
-                            },
-                            "source": {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "pdfPage": {
-                              "type": "integer",
-                              "minimum": 1,
-                              "maximum": 9007199254740991
-                            },
-                            "page": {
-                              "type": "string",
-                              "minLength": 1
-                            }
-                          },
-                          "required": [
-                            "t",
-                            "source"
-                          ],
-                          "additionalProperties": false
-                        }
-                      },
-                      {
-                        "if": {
-                          "properties": {
-                            "t": {
-                              "enum": [
-                                "timestamp"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "t"
-                          ]
-                        },
-                        "then": {
-                          "type": "object",
-                          "properties": {
-                            "t": {
-                              "type": "string",
-                              "const": "timestamp"
-                            },
-                            "source": {
-                              "type": "string",
-                              "pattern": "^gg:\\/\\/a\\/[\\s\\S]"
-                            },
-                            "time": {
-                              "type": "number",
-                              "minimum": 0,
-                              "maximum": 9007199254740991
-                            }
-                          },
-                          "required": [
-                            "t",
-                            "source",
-                            "time"
-                          ],
-                          "additionalProperties": false
-                        }
-                      }
-                    ]
-                  },
-                  "else": {
-                    "type": "object",
-                    "properties": {
-                      "t": {
-                        "not": {}
-                      },
-                      "blocks": {
-                        "$ref": "#/$defs/blocks"
-                      }
-                    },
-                    "required": [
-                      "blocks"
-                    ],
-                    "additionalProperties": false
-                  }
+                  "required": [
+                    "blocks"
+                  ],
+                  "additionalProperties": false
                 }
               }
             },
@@ -606,85 +498,6 @@ const String blockTreeDocumentSchemaJson = r'''
             "properties": {
               "t": {
                 "enum": [
-                  "page"
-                ]
-              }
-            },
-            "required": [
-              "t"
-            ]
-          },
-          "then": {
-            "type": "object",
-            "properties": {
-              "t": {
-                "type": "string",
-                "const": "page"
-              },
-              "source": {
-                "type": "string",
-                "minLength": 1
-              },
-              "pdfPage": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 9007199254740991
-              },
-              "page": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "t",
-              "source"
-            ],
-            "additionalProperties": false
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "t": {
-                "enum": [
-                  "timestamp"
-                ]
-              }
-            },
-            "required": [
-              "t"
-            ]
-          },
-          "then": {
-            "type": "object",
-            "properties": {
-              "t": {
-                "type": "string",
-                "const": "timestamp"
-              },
-              "source": {
-                "type": "string",
-                "pattern": "^gg:\\/\\/a\\/[\\s\\S]"
-              },
-              "time": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              }
-            },
-            "required": [
-              "t",
-              "source",
-              "time"
-            ],
-            "additionalProperties": false
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "t": {
-                "enum": [
                   "ref"
                 ]
               }
@@ -736,7 +549,8 @@ const String blockTreeDocumentSchemaJson = r'''
                   "strikethrough",
                   "code",
                   "underline",
-                  "link"
+                  "link",
+                  "src"
                 ]
               }
             },
@@ -836,6 +650,64 @@ const String blockTreeDocumentSchemaJson = r'''
                   ],
                   "additionalProperties": false
                 }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "k": {
+                      "enum": [
+                        "src"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "k"
+                  ]
+                },
+                "then": {
+                  "type": "object",
+                  "properties": {
+                    "k": {
+                      "type": "string",
+                      "const": "src"
+                    },
+                    "a": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "b": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "source": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "pdfPage": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "page": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "time": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "k",
+                    "a",
+                    "b",
+                    "source"
+                  ],
+                  "additionalProperties": false
+                }
               }
             ]
           }
@@ -848,8 +720,6 @@ const String blockTreeDocumentSchemaJson = r'''
               "k": {
                 "enum": [
                   "ref",
-                  "page",
-                  "timestamp",
                   "hl-start",
                   "hl-end",
                   "note",
@@ -900,105 +770,6 @@ const String blockTreeDocumentSchemaJson = r'''
                     "k",
                     "at",
                     "path"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              {
-                "if": {
-                  "properties": {
-                    "k": {
-                      "enum": [
-                        "page"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "k"
-                  ]
-                },
-                "then": {
-                  "type": "object",
-                  "properties": {
-                    "k": {
-                      "type": "string",
-                      "const": "page"
-                    },
-                    "at": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "source": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "pdfPage": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 9007199254740991
-                    },
-                    "page": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "inline": {
-                      "type": "boolean",
-                      "const": true
-                    }
-                  },
-                  "required": [
-                    "k",
-                    "at",
-                    "source"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              {
-                "if": {
-                  "properties": {
-                    "k": {
-                      "enum": [
-                        "timestamp"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "k"
-                  ]
-                },
-                "then": {
-                  "type": "object",
-                  "properties": {
-                    "k": {
-                      "type": "string",
-                      "const": "timestamp"
-                    },
-                    "at": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "source": {
-                      "type": "string",
-                      "pattern": "^gg:\\/\\/a\\/[\\s\\S]"
-                    },
-                    "time": {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "inline": {
-                      "type": "boolean",
-                      "const": true
-                    }
-                  },
-                  "required": [
-                    "k",
-                    "at",
-                    "source",
-                    "time"
                   ],
                   "additionalProperties": false
                 }

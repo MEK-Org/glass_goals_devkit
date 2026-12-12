@@ -43,25 +43,40 @@ export type DocMarkKind =
   | "strikethrough"
   | "code"
   | "underline"
-  | "link";
+  | "link"
+  | "src";
 
-/** A styled range `[a, b)` of a {@link DocRichText}. */
+/**
+ * Where text came from: a place in a source document. The `source` string is
+ * the one today's page and timestamp markers carry — `gg://a/<asset>` for an
+ * asset (a PDF or a video), or the citation series of a cited work.
+ *
+ * - An asset PDF page has a 1-based `pdfPage` and may name its printed `page`.
+ * - An asset video moment has a `time` in seconds and no page.
+ * - A citation series has a printed `page` only.
+ */
+export interface DocSource {
+  source: string;
+  pdfPage?: number;
+  page?: string;
+  time?: number;
+}
+
+/**
+ * A styled range `[a, b)` of a {@link DocRichText}. A `src` mark gives the
+ * source of the characters it covers; src marks never overlap each other, so
+ * each character has at most one source. Page and time chips are not stored:
+ * renderers derive them where abutting text changes source
+ * ({@link deriveDocSeams}).
+ */
 export type DocMark =
-  | {k: Exclude<DocMarkKind, "link">; a: number; b: number}
-  | {k: "link"; a: number; b: number; href: string};
+  | {k: Exclude<DocMarkKind, "link" | "src">; a: number; b: number}
+  | {k: "link"; a: number; b: number; href: string}
+  | ({k: "src"; a: number; b: number} & DocSource);
 
 /** A zero-width point at offset `at` of a {@link DocRichText}. */
 export type DocEmbed =
   | {k: "ref"; at: number; path: string; summary?: string}
-  | {
-      k: "page";
-      at: number;
-      source: string;
-      pdfPage?: number;
-      page?: string;
-      inline?: true;
-    }
-  | {k: "timestamp"; at: number; source: string; time: number; inline?: true}
   | {k: "hl-start" | "hl-end"; at: number; id: string}
   /**
    * A note covering no text. A footnote is a note too: its kind and label
@@ -99,13 +114,11 @@ export interface DocQuote {
 export interface DocListItem {
   blocks: DocBlock[];
 }
-/** A list item, or a page/timestamp boundary between two items. */
-export type DocListChild = DocListItem | DocPageBreak | DocTimestamp;
 export interface DocList {
   t: "list";
   ordered: boolean;
   start?: number;
-  items: DocListChild[];
+  items: DocListItem[];
 }
 export interface DocCode {
   t: "code";
@@ -158,17 +171,6 @@ export interface DocAudio {
   startTime?: number;
   endTime?: number;
 }
-export interface DocPageBreak {
-  t: "page";
-  source: string;
-  pdfPage?: number;
-  page?: string;
-}
-export interface DocTimestamp {
-  t: "timestamp";
-  source: string;
-  time: number;
-}
 export interface DocRef {
   t: "ref";
   path: string;
@@ -187,8 +189,6 @@ export type DocBlock =
   | DocPdf
   | DocVideo
   | DocAudio
-  | DocPageBreak
-  | DocTimestamp
   | DocRef;
 
 export interface BlockTreeDocument {
@@ -249,8 +249,8 @@ const has = (object: JsonObject, key: string): boolean =>
 // both languages share one definition of the structure.
 //
 // What JSON Schema cannot say lives in the `superRefine` checks below: offsets
-// measured against the text, surrogate pairs, embed order, the page-source
-// rules, a list `start` only on an ordered list, table row widths and media
+// measured against the text, surrogate pairs, embed order, src marks that
+// never overlap, the source-field rules of a src mark, a list `start` only on an ordered list, table row widths and media
 // ranges. The Dart twin runs the same checks after schema validation.
 // ---------------------------------------------------------------------------
 
@@ -272,36 +272,38 @@ const REFERENCE_PATH_PATTERN = new RegExp(
   `^gg://${GOAL_ID}(?:/${GOAL_ID})*/(?:${DOC_REFERENCE_KINDS.join("|")})$`,
 );
 const ASSET_SOURCE_PREFIX = "gg://a/";
-/** A video asset: `gg://a/` and at least one more character. */
-const VIDEO_SOURCE_PATTERN = new RegExp("^gg://a/[\\s\\S]");
 
 const referencePath = z.string().regex(REFERENCE_PATH_PATTERN);
 const goalId = z.string().regex(GOAL_ID_PATTERN);
-const videoSource = z.string().regex(VIDEO_SOURCE_PATTERN);
 
 type Ctx = z.RefinementCtx;
 const issue = (ctx: Ctx, path: (string | number)[], message: string) =>
   ctx.addIssue({code: "custom", path, message});
 
 /**
- * An asset series (`gg://a/…`) needs a positive `pdfPage` and may name a
- * printed `page`; a citation series needs a printed `page` and has no
- * `pdfPage`.
+ * The source-field rules of a src mark, reporting the first problem only.
+ * An asset (`gg://a/<id>`) has exactly one of a positive `pdfPage` (with an
+ * optional printed `page`) or a `time` (with no page); any other source is a
+ * citation series with a printed `page` and neither `pdfPage` nor `time`.
  */
-function checkPageFields(
-  value: {source: string; pdfPage?: number; page?: string},
-  ctx: Ctx,
-) {
-  if (value.source.startsWith(ASSET_SOURCE_PREFIX)) {
-    if (value.source.length === ASSET_SOURCE_PREFIX.length) {
+function checkSourceFields(value: DocSource, ctx: Ctx) {
+  const {source, pdfPage, page, time} = value;
+  if (source.startsWith(ASSET_SOURCE_PREFIX)) {
+    if (source.length === ASSET_SOURCE_PREFIX.length) {
       issue(ctx, ["source"], "expected an asset id after gg://a/");
-    } else if (value.pdfPage === undefined) {
-      issue(ctx, ["pdfPage"], "an asset series (gg://a/…) needs a pdfPage");
+    } else if (pdfPage === undefined && time === undefined) {
+      issue(ctx, ["pdfPage"], "an asset source (gg://a/…) needs a pdfPage or a time");
+    } else if (pdfPage !== undefined && time !== undefined) {
+      issue(ctx, ["time"], "a source has a pdfPage or a time, not both");
+    } else if (time !== undefined && page !== undefined) {
+      issue(ctx, ["page"], "a time source has no printed page");
     }
-  } else if (value.pdfPage !== undefined) {
-    issue(ctx, ["pdfPage"], "only an asset series (gg://a/…) has a pdfPage");
-  } else if (value.page === undefined) {
-    issue(ctx, ["page"], "a citation series needs a printed page");
+  } else if (pdfPage !== undefined) {
+    issue(ctx, ["pdfPage"], "only an asset source (gg://a/…) has a pdfPage");
+  } else if (time !== undefined) {
+    issue(ctx, ["time"], "only an asset source (gg://a/…) has a time");
+  } else if (page === undefined) {
+    issue(ctx, ["page"], "a citation source needs a printed page");
   }
 }
 
@@ -312,14 +314,17 @@ const mark = z.discriminatedUnion("k", [
     ...markRange,
   }),
   z.strictObject({k: z.literal("link"), ...markRange, href: nonEmptyString}),
+  z
+    .strictObject({
+      k: z.literal("src"),
+      ...markRange,
+      source: nonEmptyString,
+      pdfPage: integer(1).optional(),
+      page: nonEmptyString.optional(),
+      time: seconds.optional(),
+    })
+    .superRefine(checkSourceFields),
 ]);
-
-const pageFields = {
-  source: nonEmptyString,
-  pdfPage: integer(1).optional(),
-  page: nonEmptyString.optional(),
-};
-const inline = z.literal(true).optional();
 
 const embed = z.discriminatedUnion("k", [
   z.strictObject({
@@ -327,16 +332,6 @@ const embed = z.discriminatedUnion("k", [
     at: offset,
     path: referencePath,
     summary: nonEmptyString.optional(),
-  }),
-  z
-    .strictObject({k: z.literal("page"), at: offset, ...pageFields, inline})
-    .superRefine(checkPageFields),
-  z.strictObject({
-    k: z.literal("timestamp"),
-    at: offset,
-    source: videoSource,
-    time: seconds,
-    inline,
   }),
   z.strictObject({k: z.enum(["hl-start", "hl-end"]), at: offset, id: nonEmptyString}),
   z.strictObject({k: z.literal("note"), at: offset, goal: goalId}),
@@ -374,21 +369,33 @@ const splitsSurrogatePair = (s: string, offset: number) =>
   isHighSurrogate(s.charCodeAt(offset - 1)) &&
   isLowSurrogate(s.charCodeAt(offset));
 
-/** Offsets against the text: in range, `a < b`, never inside a surrogate pair. */
+/**
+ * Offsets against the text: in range, `a < b`, never inside a surrogate pair,
+ * and no src mark overlapping an earlier one.
+ */
 function checkRichText(
-  text: {s: string; marks?: {a: number; b: number}[]; embeds?: {at: number}[]},
+  text: {s: string; marks?: {k: string; a: number; b: number}[]; embeds?: {at: number}[]},
   ctx: Ctx,
 ) {
   const {s} = text;
   const unpaired = unpairedSurrogate(s);
   if (unpaired >= 0) return issue(ctx, ["s"], `unpaired surrogate at ${unpaired}`);
-  for (const [i, {a, b}] of (text.marks ?? []).entries()) {
+  const marks = text.marks ?? [];
+  for (const [i, {k, a, b}] of marks.entries()) {
     const at = (key: string, message: string) => issue(ctx, ["marks", i, key], message);
     if (a > s.length) return at("a", `expected an offset in [0, ${s.length}]`);
     if (b > s.length) return at("b", `expected an offset in [0, ${s.length}]`);
     if (a >= b) return at("b", "expected a < b");
     if (splitsSurrogatePair(s, a)) return at("a", "splits a surrogate pair");
     if (splitsSurrogatePair(s, b)) return at("b", "splits a surrogate pair");
+    if (k === "src") {
+      for (let j = 0; j < i; j++) {
+        const other = marks[j];
+        if (other.k === "src" && a < other.b && other.a < b) {
+          return at("a", `overlaps the src mark at marks/${j}`);
+        }
+      }
+    }
   }
   const embeds = text.embeds ?? [];
   for (const [i, {at}] of embeds.entries()) {
@@ -417,15 +424,6 @@ const richText = z
 
 const blockList: z.ZodType<DocBlock[]> = z.lazy(() => z.array(block)) as never;
 
-const pageBreak = z
-  .strictObject({t: z.literal("page"), ...pageFields})
-  .superRefine(checkPageFields);
-const timestamp = z.strictObject({
-  t: z.literal("timestamp"),
-  source: videoSource,
-  time: seconds,
-});
-
 const media = {url: nonEmptyString, alt: nonEmptyString.optional()};
 const clipFields = {...media, startTime: seconds.optional(), endTime: seconds.optional()};
 function checkClip(clip: {startTime?: number; endTime?: number}, ctx: Ctx) {
@@ -447,14 +445,7 @@ const block = z.discriminatedUnion("t", [
       t: z.literal("list"),
       ordered: z.boolean(),
       start: integer(1).optional(),
-      items: z.array(
-        // An item has no `t`; a page or timestamp boundary has one.
-        z.discriminatedUnion("t", [
-          z.strictObject({t: z.undefined().optional(), blocks: blockList}),
-          pageBreak,
-          timestamp,
-        ]),
-      ),
+      items: z.array(z.strictObject({blocks: blockList})),
     })
     .superRefine((list, ctx) => {
       if (list.start !== undefined && !list.ordered) {
@@ -495,8 +486,6 @@ const block = z.discriminatedUnion("t", [
     }),
   z.strictObject({t: z.literal("video"), ...clipFields}).superRefine(checkClip),
   z.strictObject({t: z.literal("audio"), ...clipFields}).superRefine(checkClip),
-  pageBreak,
-  timestamp,
   z.strictObject({t: z.literal("ref"), path: referencePath, summary: nonEmptyString.optional()}),
 ]);
 
@@ -534,11 +523,6 @@ export function blockTreeDocumentJsonSchema(): Record<string, unknown> {
         discriminator?: string;
         options?: z.ZodType[];
       };
-      // `t: z.undefined()` marks a variant that has no discriminator.
-      if (def.type === "undefined") {
-        jsonSchema.not = {};
-        return;
-      }
       if (def.type !== "union" || def.discriminator === undefined) return;
       const key = def.discriminator;
       const variants = (jsonSchema.oneOf ?? jsonSchema.anyOf) as object[];
@@ -546,35 +530,20 @@ export function blockTreeDocumentJsonSchema(): Record<string, unknown> {
       delete jsonSchema.anyOf;
       const values: unknown[] = [];
       const branches: object[] = [];
-      let untagged: object | undefined;
       def.options!.forEach((option, i) => {
         const tags = [...(option._zod.propValues?.[key] ?? [])];
-        if (tags.includes(undefined)) {
-          untagged = variants[i];
-          return;
-        }
         values.push(...tags);
         branches.push({
           if: {properties: {[key]: {enum: tags}}, required: [key]},
           then: variants[i],
         });
       });
-      const tagged = {
+      Object.assign(jsonSchema, {
         type: "object",
         properties: {[key]: {enum: values}},
         required: [key],
         allOf: branches,
-      };
-      if (untagged === undefined) {
-        Object.assign(jsonSchema, tagged);
-      } else {
-        Object.assign(jsonSchema, {
-          type: "object",
-          if: {required: [key]},
-          then: tagged,
-          else: untagged,
-        });
-      }
+      });
     },
   }) as Record<string, unknown>;
 }
