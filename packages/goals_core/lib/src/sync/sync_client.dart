@@ -31,6 +31,7 @@ import 'package:rxdart/rxdart.dart' show BehaviorSubject;
 import 'package:queue/queue.dart' show Queue;
 
 import 'goal_subject_registry.dart' show GoalSubjectRegistry;
+import 'op_history.dart' show OpHistoryEntry, OpHistorySyncState;
 import 'persistence_service.dart' show LoadOpsResp, PersistenceService;
 
 enum _GoalLoadState {
@@ -927,6 +928,87 @@ class SyncClient {
 
   List<String> getUnsyncedOpStrings() {
     return (localStore.getUnsyncedOps()).map((op) => op.toJson()).toList();
+  }
+
+  /// Debug read path (glass_goals#573): every op this client knows touches
+  /// [goalId], in HLC order, including [DeltaOp]s an app-level Undo disabled
+  /// and the [DisableOp]/[EnableOp] ops Undo and Redo wrote. Stored ops come
+  /// from the goal's index in the local store; unsynced and working ops that
+  /// touch the goal are added from memory and marked as such.
+  Future<List<OpHistoryEntry>> loadOpHistoryForGoal(String goalId) async {
+    final unsyncedIds = {for (final op in localStore.getUnsyncedOps()) op.id};
+    final opsById = <String, Op>{};
+    final syncStates = <String, OpHistorySyncState>{};
+    for (final op in await localStore.loadOpsForGoal(goalId)) {
+      opsById[op.id] = op;
+      syncStates[op.id] = OpHistorySyncState.stored;
+    }
+    final inMemory = <String, Op>{
+      for (final op in _workingOps.values) op.id: op,
+      for (final op in localStore.getUnsyncedOps()) op.id: op,
+    };
+    for (final op in inMemory.values) {
+      if (opsById.containsKey(op.id)) continue;
+      if (!(await _computeAffectedGoalIds([op])).contains(goalId)) continue;
+      opsById[op.id] = op;
+      syncStates[op.id] = unsyncedIds.contains(op.id)
+          ? OpHistorySyncState.unsynced
+          : OpHistorySyncState.working;
+    }
+    // An op still waiting for its echo is unsynced even if a stored copy
+    // has already been indexed.
+    for (final id in opsById.keys) {
+      if (unsyncedIds.contains(id)) {
+        syncStates[id] = OpHistorySyncState.unsynced;
+      }
+    }
+
+    final effectiveIds =
+        _applyEnableAndDisableOps(opsById.values).map((op) => op.id).toSet();
+    final targets = <String, DeltaOp>{
+      for (final op in opsById.values)
+        if (op is DeltaOp) op.id: op,
+    };
+    Future<DeltaOp?> target(String opId) async {
+      final known = targets[opId] ?? _lookupOpInMemory(opId);
+      final op = known ?? (await localStore.loadOpsById([opId])).firstOrNull;
+      return op is DeltaOp ? op : null;
+    }
+
+    final ops = opsById.values.sorted((a, b) {
+      final byHlc = a.hlcTimestamp.compareTo(b.hlcTimestamp);
+      return byHlc != 0 ? byHlc : a.id.compareTo(b.id);
+    });
+    final history = <OpHistoryEntry>[];
+    for (final op in ops) {
+      switch (op) {
+        case DeltaOp delta:
+          // RED STUB (#573): today's Debug Info lists effective ops only.
+          if (!effectiveIds.contains(delta.id)) continue;
+          final entry = delta.delta.logEntry;
+          history.add(OpHistoryEntry(
+            op: op,
+            subjectGoalId: delta.delta.id,
+            inEffect: effectiveIds.contains(delta.id),
+            entryText: entry is TextGoalLogEntry
+                ? entry.text ?? await loadString(entry.id)
+                : null,
+            syncState: syncStates[op.id]!,
+          ));
+        case DisableOp(opId: final opId) || EnableOp(opId: final opId):
+          // RED STUB (#573): no undo/redo rows today.
+          continue;
+          // ignore: dead_code
+          history.add(OpHistoryEntry(
+            op: op,
+            subjectGoalId: (await target(opId))?.delta.id,
+            inEffect: null,
+            entryText: null,
+            syncState: syncStates[op.id]!,
+          ));
+      }
+    }
+    return history;
   }
 
   Future<String?> loadString(String key) async {
