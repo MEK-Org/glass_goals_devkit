@@ -213,6 +213,22 @@ void main() {
     }, ref: 'WireCitationShortNameLogEntry');
   });
 
+  test('WireDocShownSourcesLogEntry validation', () async {
+    await expectValidOpJson({
+      'i': 'shown-1',
+      'cT': 12345,
+      't': 'dSS',
+      'src': ['gg://a/opinion.pdf', 'Marbury v. Madison, 5 U.S. 137'],
+    }, ref: 'WireDocShownSourcesLogEntry');
+    // The default: no sources draw page chips.
+    await expectValidOpJson({
+      'i': 'shown-2',
+      'cT': 12345,
+      't': 'dSS',
+      'src': <String>[],
+    }, ref: 'WireDocShownSourcesLogEntry');
+  });
+
   test('WireDocNoteLogEntry validation', () async {
     final jsonObj = {
       'i': 'note-1',

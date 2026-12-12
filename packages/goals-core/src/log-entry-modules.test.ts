@@ -12,6 +12,8 @@ describe("registered log-entry converters", () => {
     [{ t: "rep", r: "F.3d", sP: 10, rI: 0 }, { reporter: "F.3d", startPage: 10, reporterIndex: 0 }],
     [{ t: "cSN", sN: "Google Books" }, { type: "cSN", shortName: "Google Books" }],
     [{ t: "cSN" }, { type: "cSN", shortName: null }],
+    [{ t: "dSS", src: ["gg://a/opinion.pdf", "Marbury v. Madison, 5 U.S. 137"] }, { type: "dSS", sources: ["gg://a/opinion.pdf", "Marbury v. Madison, 5 U.S. 137"] }],
+    [{ t: "dSS", src: [] }, { type: "dSS", sources: [] }],
     [{ t: "sPR", cfGI: "classes", tGI: "book", cM: [], aF: "syllabus.pdf" }, { classesFolderGoalId: "classes", textbookGoalId: "book" }],
   ])("decodes and recompresses %j with typed metadata", (fields, expected) => {
     const wire = { i: "entry", cT: 0, ...fields };
@@ -25,7 +27,7 @@ describe("registered log-entry converters", () => {
   });
 
   it("recognizes every Dart built-in and app-registered wire type", () => {
-    for (const type of ["n", "aN", "s", "cS", "aS", "aSI", "aSR", "sP", "aP", "rP", "pCC", "p", "mA", "cA", "su", "cSu", "d", "cD", "cI", "lRO", "cM", "rA", "b", "bS", "case", "rep", "cSN", "sPR", "docNote", "dN"]) {
+    for (const type of ["n", "aN", "s", "cS", "aS", "aSI", "aSR", "sP", "aP", "rP", "pCC", "p", "mA", "cA", "su", "cSu", "d", "cD", "cI", "lRO", "cM", "rA", "b", "bS", "case", "rep", "cSN", "sPR", "docNote", "dN", "dSS"]) {
       expect(isKnownLogEntryType(type), type).toBe(true);
     }
     for (const type of ["future-type", "__proto__", "toString", "note"]) expect(isKnownLogEntryType(type)).toBe(false);

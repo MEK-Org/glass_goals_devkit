@@ -88,35 +88,84 @@ void main() {
           marks: [
             DocMark(DocMarkKind.bold, 0, 6),
             DocMark(DocMarkKind.link, 1, 5, href: 'https://example.com'),
+            DocMark.src(0, 3,
+                DocSource('gg://a/opinion.pdf', pdfPage: 4, page: '154')),
+            DocMark.src(3, 6, DocSource('gg://a/video', time: 12)),
           ],
-          embeds: [
-            DocTimestampEmbed(6, source: 'gg://a/video', time: 12, inline: true),
-            DocNotePoint(6, 'g1'),
-          ],
+          embeds: [DocNotePoint(6, 'g1')],
         )),
         DocList(ordered: true, start: 3, items: [
           DocListItem([DocParagraph(DocRichText('three'))]),
-          DocPageBreak(source: 'gg://a/pdf', pdfPage: 4),
-          DocListItem([DocParagraph(DocRichText('four'))]),
+          DocListItem([
+            DocParagraph(DocRichText('four', marks: [
+              DocMark.src(0, 4, DocSource('Marbury v. Madison', page: '177')),
+            ])),
+          ]),
         ]),
-        DocTimestamp(source: 'gg://a/video', time: 1.5),
       ]);
       const expected = '{"format":"gg-doc","v":1,"blocks":['
           '{"t":"heading","level":2,"text":{"s":"Title"}},'
           '{"t":"paragraph","text":{"s":" bold ","marks":['
           '{"k":"bold","a":0,"b":6},'
-          '{"k":"link","a":1,"b":5,"href":"https://example.com"}],'
-          '"embeds":['
-          '{"k":"timestamp","at":6,"source":"gg://a/video","time":12,'
-          '"inline":true},'
-          '{"k":"note","at":6,"goal":"g1"}]}},'
+          '{"k":"link","a":1,"b":5,"href":"https://example.com"},'
+          '{"k":"src","a":0,"b":3,"source":"gg://a/opinion.pdf",'
+          '"pdfPage":4,"page":"154"},'
+          '{"k":"src","a":3,"b":6,"source":"gg://a/video","time":12}],'
+          '"embeds":[{"k":"note","at":6,"goal":"g1"}]}},'
           '{"t":"list","ordered":true,"start":3,"items":['
           '{"blocks":[{"t":"paragraph","text":{"s":"three"}}]},'
-          '{"t":"page","source":"gg://a/pdf","pdfPage":4},'
-          '{"blocks":[{"t":"paragraph","text":{"s":"four"}}]}]},'
-          '{"t":"timestamp","source":"gg://a/video","time":1.5}]}';
+          '{"blocks":[{"t":"paragraph","text":{"s":"four","marks":['
+          '{"k":"src","a":0,"b":4,"source":"Marbury v. Madison",'
+          '"page":"177"}]}}]}]}]}';
       expect(document.encode(), expected);
       expect(tryDecodeBlockTreeDocument(expected), document);
+      final src = (document.blocks[1] as DocParagraph).text.marks[2];
+      expect(src.kind, DocMarkKind.src);
+      expect(src.source,
+          const DocSource('gg://a/opinion.pdf', pdfPage: 4, page: '154'));
+      expect(src.href, isNull);
+    });
+
+    test('refuses to encode a src mark that breaks the rules', () {
+      for (final (marks, path) in [
+        (
+          const [DocMark.src(0, 2, DocSource('gg://a/opinion.pdf'))],
+          '/blocks/0/text/marks/0/pdfPage'
+        ),
+        (
+          const [DocMark.src(0, 2, DocSource('gg://cite', pdfPage: 2))],
+          '/blocks/0/text/marks/0/pdfPage'
+        ),
+        (
+          const [
+            DocMark.src(0, 2, DocSource('gg://cite', page: '1')),
+            DocMark.src(1, 2, DocSource('gg://cite', page: '2')),
+          ],
+          '/blocks/0/text/marks/1/a'
+        ),
+        (
+          const [
+            DocMark.src(0, 2, DocSource('gg://a/v', time: double.infinity))
+          ],
+          '/blocks/0/text/marks/0/time'
+        ),
+        // A src kind needs its source; other kinds never carry one.
+        (const [DocMark(DocMarkKind.src, 0, 2)], '/blocks/0/text/marks/0/source'),
+        (
+          const [
+            DocMark(DocMarkKind.bold, 0, 2,
+                source: DocSource('gg://cite', page: '1'))
+          ],
+          '/blocks/0/text/marks/0'
+        ),
+      ]) {
+        expect(
+          () => encodeBlocks([DocParagraph(DocRichText('ab', marks: marks))]),
+          throwsA(isA<InvalidBlockTreeDocumentException>()
+              .having((e) => e.path, 'path', path)),
+          reason: path,
+        );
+      }
     });
 
     test('refuses to encode a document that breaks the schema', () {
@@ -153,10 +202,6 @@ void main() {
 
     test('refuses to encode infinite or out-of-range seconds', () {
       for (final (blocks, path) in [
-        (
-          const [DocTimestamp(source: 'gg://a/v', time: double.infinity)],
-          '/blocks/0/time'
-        ),
         (
           const [
             DocVideo('gg://a/v.mp4', startTime: 1, endTime: double.infinity)

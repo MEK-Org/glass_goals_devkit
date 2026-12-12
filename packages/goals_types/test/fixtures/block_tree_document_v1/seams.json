@@ -1,0 +1,1158 @@
+{
+  "cases": [
+    {
+      "name": "none-shown",
+      "description": "The default setting shows no sources, so no chips are drawn.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "One. Two.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 4,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1,
+                  "page": "154"
+                },
+                {
+                  "k": "src",
+                  "a": 4,
+                  "b": 9,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2,
+                  "page": "155"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [],
+      "seams": []
+    },
+    {
+      "name": "lead-at-document-start",
+      "description": "The first sourced character of the document starts a run.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Held.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 5,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1,
+                  "page": "154"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1,
+            "page": "154"
+          }
+        }
+      ]
+    },
+    {
+      "name": "inline-page-change",
+      "description": "A page change inside a block is an inline seam at its offset.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Page one. Page two.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 9,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1,
+                  "page": "154"
+                },
+                {
+                  "k": "src",
+                  "a": 9,
+                  "b": 19,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2,
+                  "page": "155"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1,
+            "page": "154"
+          },
+          "inline": [
+            {
+              "at": 9,
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 2,
+              "page": "155"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "same-attribution-abutting",
+      "description": "Abutting src marks with the same source and page make no seam.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "One two",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 3,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 3,
+                  "b": 7,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "continuation-across-blocks",
+      "description": "A page that runs on into the next block draws no chip there.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "First.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 6,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Still page one.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 15,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "page-change-at-block-start",
+      "description": "A new page starting a block is that block's lead seam.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "First.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 6,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Second.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 7,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1
+          }
+        },
+        {
+          "path": "/blocks/1/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "unsourced-does-not-reset",
+      "description": "Typed text between two runs of one page does not break the run.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Quoted, my note, quoted.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 7,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 16,
+                  "b": 24,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "unsourced-then-new-page",
+      "description": "A page change after unsourced text is an inline seam where the new page starts.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Quoted, my note, next.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 7,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 16,
+                  "b": 22,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1
+          },
+          "inline": [
+            {
+              "at": 16,
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unsourced-block-between",
+      "description": "A wholly unsourced block between two runs of one page makes no seam.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Before.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 7,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "My own paragraph."
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "After.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 6,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "unsourced-start-then-sourced",
+      "description": "A block that starts with typed text gets an inline seam, not a lead.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Intro: quoted",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 7,
+                  "b": 13,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 3,
+                  "page": "156"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "inline": [
+            {
+              "at": 7,
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 3,
+              "page": "156"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "shown-filter-one",
+      "description": "Text from a source not shown is treated as unsourced.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "O1 B1 O2",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 2,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 3,
+                  "b": 5,
+                  "source": "gg://a/brief.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 6,
+                  "b": 8,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "shown-filter-other",
+      "description": "Only the shown source draws a chip, where its run starts.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "O1 B1 O2",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 2,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 3,
+                  "b": 5,
+                  "source": "gg://a/brief.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 6,
+                  "b": 8,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/brief.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "inline": [
+            {
+              "at": 3,
+              "source": "gg://a/brief.pdf",
+              "pdfPage": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "shown-filter-both",
+      "description": "The same page number in a different source is a seam.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "O1 B1 O2",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 2,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 3,
+                  "b": 5,
+                  "source": "gg://a/brief.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 6,
+                  "b": 8,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/brief.pdf",
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1
+          },
+          "inline": [
+            {
+              "at": 3,
+              "source": "gg://a/brief.pdf",
+              "pdfPage": 1
+            },
+            {
+              "at": 6,
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "shown-filter-unknown",
+      "description": "Shown sources that the document never uses draw nothing.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "O1 B1 O2",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 2,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 3,
+                  "b": 5,
+                  "source": "gg://a/brief.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 6,
+                  "b": 8,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/other.pdf"
+      ],
+      "seams": []
+    },
+    {
+      "name": "citation-series",
+      "description": "A citation series seams on its printed page.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "At 177, then 178.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 7,
+                  "source": "Marbury v. Madison, 5 U.S. 137",
+                  "page": "177"
+                },
+                {
+                  "k": "src",
+                  "a": 7,
+                  "b": 17,
+                  "source": "Marbury v. Madison, 5 U.S. 137",
+                  "page": "178"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "Marbury v. Madison, 5 U.S. 137"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "Marbury v. Madison, 5 U.S. 137",
+            "page": "177"
+          },
+          "inline": [
+            {
+              "at": 7,
+              "source": "Marbury v. Madison, 5 U.S. 137",
+              "page": "178"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "video-time",
+      "description": "A video source seams on its time.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Opening. Later.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 8,
+                  "source": "gg://a/lecture.mp4",
+                  "time": 0
+                },
+                {
+                  "k": "src",
+                  "a": 8,
+                  "b": 15,
+                  "source": "gg://a/lecture.mp4",
+                  "time": 61.5
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/lecture.mp4"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/lecture.mp4",
+            "time": 0
+          },
+          "inline": [
+            {
+              "at": 8,
+              "source": "gg://a/lecture.mp4",
+              "time": 61.5
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "marks-in-any-order",
+      "description": "Seams follow the text, not the order of the marks array.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "One two",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 3,
+                  "b": 7,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2
+                },
+                {
+                  "k": "bold",
+                  "a": 0,
+                  "b": 7
+                },
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 3,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1
+          },
+          "inline": [
+            {
+              "at": 3,
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "utf16-offsets",
+      "description": "Inline seam offsets count UTF-16 code units.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "😀 one 👩‍⚖️ two",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 12,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                },
+                {
+                  "k": "src",
+                  "a": 12,
+                  "b": 16,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1
+          },
+          "inline": [
+            {
+              "at": 12,
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reading-order",
+      "description": "Headings, quotes, list items and table cells are walked in reading order; other blocks are skipped.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "heading",
+            "level": 1,
+            "text": {
+              "s": "Title",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 5,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 1
+                }
+              ]
+            }
+          },
+          {
+            "t": "quote",
+            "blocks": [
+              {
+                "t": "paragraph",
+                "text": {
+                  "s": "Quoted",
+                  "marks": [
+                    {
+                      "k": "src",
+                      "a": 0,
+                      "b": 6,
+                      "source": "gg://a/opinion.pdf",
+                      "pdfPage": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "t": "paragraph",
+                "text": {
+                  "s": "Turns",
+                  "marks": [
+                    {
+                      "k": "src",
+                      "a": 0,
+                      "b": 5,
+                      "source": "gg://a/opinion.pdf",
+                      "pdfPage": 2
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "t": "code",
+            "text": "not text"
+          },
+          {
+            "t": "pdf",
+            "url": "gg://a/opinion.pdf",
+            "startPage": 9
+          },
+          {
+            "t": "list",
+            "ordered": false,
+            "items": [
+              {
+                "blocks": [
+                  {
+                    "t": "paragraph",
+                    "text": {
+                      "s": "Item",
+                      "marks": [
+                        {
+                          "k": "src",
+                          "a": 0,
+                          "b": 4,
+                          "source": "gg://a/opinion.pdf",
+                          "pdfPage": 2
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "blocks": [
+                  {
+                    "t": "quote",
+                    "blocks": [
+                      {
+                        "t": "paragraph",
+                        "text": {
+                          "s": "Deep",
+                          "marks": [
+                            {
+                              "k": "src",
+                              "a": 0,
+                              "b": 4,
+                              "source": "gg://a/opinion.pdf",
+                              "pdfPage": 3
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "t": "table",
+            "header": [
+              {
+                "s": "H1"
+              },
+              {
+                "s": "H2",
+                "marks": [
+                  {
+                    "k": "src",
+                    "a": 0,
+                    "b": 2,
+                    "source": "gg://a/opinion.pdf",
+                    "pdfPage": 4
+                  }
+                ]
+              }
+            ],
+            "rows": [
+              [
+                {
+                  "s": "R1",
+                  "marks": [
+                    {
+                      "k": "src",
+                      "a": 0,
+                      "b": 2,
+                      "source": "gg://a/opinion.pdf",
+                      "pdfPage": 4
+                    }
+                  ]
+                },
+                {
+                  "s": "R2",
+                  "marks": [
+                    {
+                      "k": "src",
+                      "a": 0,
+                      "b": 2,
+                      "source": "gg://a/opinion.pdf",
+                      "pdfPage": 5
+                    }
+                  ]
+                }
+              ],
+              [
+                {
+                  "s": "plain"
+                },
+                {
+                  "s": "R4",
+                  "marks": [
+                    {
+                      "k": "src",
+                      "a": 0,
+                      "b": 2,
+                      "source": "gg://a/opinion.pdf",
+                      "pdfPage": 4
+                    }
+                  ]
+                }
+              ]
+            ]
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Back to two.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 4,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 1
+          }
+        },
+        {
+          "path": "/blocks/1/blocks/1/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 2
+          }
+        },
+        {
+          "path": "/blocks/4/items/1/blocks/0/blocks/0/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 3
+          }
+        },
+        {
+          "path": "/blocks/5/header/1",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 4
+          }
+        },
+        {
+          "path": "/blocks/5/rows/0/1",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 5
+          }
+        },
+        {
+          "path": "/blocks/5/rows/1/1",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 4
+          }
+        },
+        {
+          "path": "/blocks/6/text",
+          "lead": {
+            "source": "gg://a/opinion.pdf",
+            "pdfPage": 2
+          }
+        }
+      ]
+    }
+  ]
+}
