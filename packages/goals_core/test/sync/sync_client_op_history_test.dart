@@ -68,8 +68,8 @@ GoalDelta _contents(String goalId, String entryId, String text) => GoalDelta(
 
 /// One row per op, in the form the assertions compare: kind, the edited
 /// entry or the target op, in-effect state and sync state.
-List<String> _rows(Iterable<OpHistoryEntry> history,
-    Map<String, String> names) {
+List<String> _rows(
+    Iterable<OpHistoryEntry> history, Map<String, String> names) {
   String name(String? opId) => names[opId] ?? '?$opId';
   return [
     for (final entry in history)
@@ -86,8 +86,8 @@ List<String> _rows(Iterable<OpHistoryEntry> history,
 }
 
 /// Names the goal's delta ops by the order they were made.
-Future<Map<String, String>> _deltaNames(SyncClient client, String goalId,
-    List<String> labels) async {
+Future<Map<String, String>> _deltaNames(
+    SyncClient client, String goalId, List<String> labels) async {
   final deltas = (await client.loadOpHistoryForGoal(goalId))
       .map((entry) => entry.op)
       .whereType<DeltaOp>()
@@ -98,8 +98,7 @@ Future<Map<String, String>> _deltaNames(SyncClient client, String goalId,
 
 void main() {
   group('SyncClient.loadOpHistoryForGoal (#573)', () {
-    test('lists an undone edit with its undo and redo, in HLC order',
-        () async {
+    test('lists an undone edit with its undo and redo, in HLC order', () async {
       final client = SyncClient();
       await client.init();
       await client.modifyGoal(GoalDelta(id: 'g', text: 'Goal'));

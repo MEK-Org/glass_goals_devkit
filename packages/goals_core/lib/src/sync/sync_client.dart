@@ -983,8 +983,6 @@ class SyncClient {
     for (final op in ops) {
       switch (op) {
         case DeltaOp delta:
-          // RED STUB (#573): today's Debug Info lists effective ops only.
-          if (!effectiveIds.contains(delta.id)) continue;
           final entry = delta.delta.logEntry;
           history.add(OpHistoryEntry(
             op: op,
@@ -996,9 +994,6 @@ class SyncClient {
             syncState: syncStates[op.id]!,
           ));
         case DisableOp(opId: final opId) || EnableOp(opId: final opId):
-          // RED STUB (#573): no undo/redo rows today.
-          continue;
-          // ignore: dead_code
           history.add(OpHistoryEntry(
             op: op,
             subjectGoalId: (await target(opId))?.delta.id,
