@@ -48,6 +48,7 @@ import 'package:flutter/widgets.dart'
         GlobalKey,
         TapUpDetails,
         ValueChanged,
+        ValueKey,
         Widget,
         WidgetsBinding,
         pointerDragAnchorStrategy;
@@ -84,6 +85,20 @@ typedef FileDropOnGoalCallback = Future<void> Function({
   required Map<String, Goal> goalMap,
 });
 
+/// Builds what leads a goal row, before its name, from the row's own
+/// [bullet] (glass_goals#562). Returning null leads with nothing, so the row
+/// starts with its name.
+typedef GoalItemPrefixBuilder = Widget? Function(
+    BuildContext context, Widget bullet);
+
+/// The default [GoalItemPrefixBuilder]: the goal's bullet.
+Widget? goalItemBulletPrefix(BuildContext context, Widget bullet) => bullet;
+
+/// A [GoalItemPrefixBuilder] for a row that leads with its name, such as a
+/// goal reference's row in a document, where a bullet in front of it is the
+/// document's own list bullet (glass_goals#562).
+Widget? goalItemNoPrefix(BuildContext context, Widget bullet) => null;
+
 enum GoalItemDragHandle {
   none,
   bullet,
@@ -91,6 +106,9 @@ enum GoalItemDragHandle {
 }
 
 class GoalItemWidget extends StatefulWidget {
+  /// The default prefix's bullet.
+  static const bulletKey = ValueKey('goal-item-bullet');
+
   /// The actions the row shows at its trailing edge while hovered. A row
   /// without them, such as a reference card's title whose card holds the
   /// actions (glass_goals#562), keeps its whole width on hover.
@@ -124,6 +142,17 @@ class GoalItemWidget extends StatefulWidget {
   /// ends, for a host that keeps the row on screen meanwhile (glass_goals#562).
   final ValueChanged<bool>? onDraggingChanged;
 
+  /// What leads the row before its name; by default the goal's bullet
+  /// ([goalItemBulletPrefix]). With [GoalItemDragHandle.bullet], the prefix
+  /// is what drags.
+  final GoalItemPrefixBuilder prefixBuilder;
+
+  /// Merged into the style of the row's own goal's name: its name, the field
+  /// it is renamed in, or the last crumb of its path. Its ancestors' crumbs
+  /// keep the row's style. For a row used as a card's title, which names its
+  /// goal in bold (glass_goals#562).
+  final TextStyle? nameStyle;
+
   const GoalItemWidget({
     super.key,
     this.hoverActionsBuilder,
@@ -140,6 +169,8 @@ class GoalItemWidget extends StatefulWidget {
     this.onSelectDisplayedPath,
     this.onEditingChanged,
     this.onDraggingChanged,
+    this.prefixBuilder = goalItemBulletPrefix,
+    this.nameStyle,
   });
 
   @override
@@ -597,6 +628,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     final hoverActions =
         isNarrow ? null : widget.hoverActionsBuilder?.call(widget.path);
     final bullet = SizedBox(
+      key: GoalItemWidget.bulletKey,
       width: uiUnit(10),
       height: uiUnit(hasMouse ? 8 : 12),
       child: Center(
@@ -613,6 +645,12 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
         ),
       )),
     );
+    final prefix = widget.prefixBuilder(context, bullet);
+    final nameStyle = widget.nameStyle;
+    final ownNameStyle = (isSelected
+            ? mainTextStyle.merge(focusedFontStyle)
+            : mainTextStyle)
+        .merge(nameStyle);
     final content = MouseRegion(
       cursor: SystemMouseCursors.click,
       onHover: (event) {
@@ -655,14 +693,15 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
               leadMinWidth: uiUnit(goal == null ? 40 : 10),
               nameMinWidth: uiUnit(12),
               lead: Row(mainAxisSize: MainAxisSize.min, children: [
-                        widget.dragHandle == GoalItemDragHandle.bullet &&
-                                !this._editing
-                            ? _dragWrapWidget(
-                                child: bullet,
-                                selectedGoals: selectedGoals,
-                                enabled: !_crumbEditing,
-                              )
-                            : bullet,
+                        if (prefix != null)
+                          widget.dragHandle == GoalItemDragHandle.bullet &&
+                                  !this._editing
+                              ? _dragWrapWidget(
+                                  child: prefix,
+                                  selectedGoals: selectedGoals,
+                                  enabled: !_crumbEditing,
+                                )
+                              : prefix,
                         goal == null
                             ? FadeShimmer(
                                 width: uiUnit(30),
@@ -676,10 +715,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                         tapRegionGroupId: this,
                                         controller: _textController,
                                         focusNode: _focusNode,
-                                        style: isSelected
-                                            ? mainTextStyle
-                                                .merge(focusedFontStyle)
-                                            : mainTextStyle,
+                                        style: ownNameStyle,
                                         shrinkWrap: true,
                                         wrap: hasMouse,
                                         onSubmit: () =>
@@ -695,6 +731,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                         child: PathBreadcrumb(
                                           renderedPath: widget.renderedPath!,
                                           style: mainTextStyle,
+                                          lastCrumbStyle: nameStyle,
                                           contextPath: widget.path,
                                           maxWidth: null,
                                           editableCrumbs: true,
@@ -739,10 +776,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                                     goal?.text.length == 0
                                                         ? " "
                                                         : goal?.text ?? " ",
-                                                    style: (isSelected
-                                                            ? mainTextStyle.merge(
-                                                                focusedFontStyle)
-                                                            : mainTextStyle)
+                                                    style: ownNameStyle
                                                         .copyWith(
                                                       overflow:
                                                           TextOverflow.ellipsis,
