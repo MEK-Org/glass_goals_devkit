@@ -1,6 +1,7 @@
 library;
 
 export "src/add_subgoal_item.dart";
+export "src/displayed_path_search.dart";
 export "src/flattened_goal_tree.dart";
 export "src/goal_breadcrumb.dart";
 export "src/goal_item.dart";

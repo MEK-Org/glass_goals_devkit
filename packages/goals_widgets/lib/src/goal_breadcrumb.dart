@@ -161,6 +161,9 @@ class Breadcrumb extends StatefulWidget {
   /// crumbs in between.
   final GoalPath? displayedPathRowPath;
 
+  /// Optional override for applying a `>` displayed-path pick (glass_goals#562).
+  final ValueChanged<GoalPath?>? onSelectDisplayedPath;
+
   /// What Enter in an [editable] crumb does once its name is saved, while
   /// the crumb still holds the typing focus: the containing row's own Enter
   /// action, as Enter in a row's single name runs it (glass_goals#538). A
@@ -180,6 +183,7 @@ class Breadcrumb extends StatefulWidget {
     this.onEditingChanged,
     this.onModifierTap,
     this.displayedPathRowPath,
+    this.onSelectDisplayedPath,
     this.onSubmitted,
   });
 
@@ -466,6 +470,7 @@ class _BreadcrumbState extends State<Breadcrumb> {
       _pathSearch.configure(
         builder: GoalWidgetsContext.of(context).displayedPathSearchBuilder,
         rowPath: widget.displayedPathRowPath,
+        onSelectPath: widget.onSelectDisplayedPath,
       );
       child = _pathSearch.wrap(
         GoalNameField(
@@ -568,6 +573,10 @@ class PathBreadcrumb extends StatefulWidget {
   final GoalPath renderedPath;
   final GoalPath contextPath;
   final TextStyle? style;
+
+  /// Merged into [style] for the path's last crumb, the goal the path leads
+  /// to; for a goal row whose own name is styled (glass_goals#562).
+  final TextStyle? lastCrumbStyle;
   final VoidCallback? onRemove;
   final bool allowTappingCrumbs;
   final CrumbAbbreviationStrategy abbreviationStrategy;
@@ -590,6 +599,9 @@ class PathBreadcrumb extends StatefulWidget {
   /// only the last crumb takes `>`.
   final GoalPath? displayedPathRowPath;
 
+  /// Optional override for applying a `>` displayed-path pick (glass_goals#562).
+  final ValueChanged<GoalPath?>? onSelectDisplayedPath;
+
   /// What Enter in an [editableCrumbs] crumb does after saving its name:
   /// the row's own Enter action (glass_goals#538); see
   /// [Breadcrumb.onSubmitted].
@@ -599,6 +611,7 @@ class PathBreadcrumb extends StatefulWidget {
     super.key,
     required this.renderedPath,
     this.style,
+    this.lastCrumbStyle,
     this.contextPath = const GoalPath([]),
     this.onRemove,
     this.allowTappingCrumbs = true,
@@ -608,6 +621,7 @@ class PathBreadcrumb extends StatefulWidget {
     this.onCrumbEditingChanged,
     this.onCrumbModifierTap,
     this.displayedPathRowPath,
+    this.onSelectDisplayedPath,
     this.onCrumbSubmitted,
   });
 
@@ -679,13 +693,20 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
     super.dispose();
   }
 
+  /// The style crumb [index] reads in.
+  TextStyle? _crumbStyle(int index) =>
+      index == widget.renderedPath.length - 1 && widget.lastCrumbStyle != null
+          ? (widget.style ?? const TextStyle()).merge(widget.lastCrumbStyle)
+          : widget.style;
+
   List<double> _naturalCrumbWidths(BuildContext context) {
     final goalMap =
         GoalWidgetsContext.of(context).syncClient.stateSubject.value;
     final defaultStyle = DefaultTextStyle.of(context).style;
-    final crumbStyle = defaultStyle.merge((widget.style ?? const TextStyle())
-        .copyWith(decoration: TextDecoration.underline));
     return List.generate(widget.renderedPath.length, (index) {
+      final crumbStyle = defaultStyle.merge(
+          (_crumbStyle(index) ?? const TextStyle())
+              .copyWith(decoration: TextDecoration.underline));
       final shouldAbbreviate = switch (widget.abbreviationStrategy) {
         CrumbAbbreviationStrategy.none => false,
         CrumbAbbreviationStrategy.show_last =>
@@ -759,7 +780,7 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
               };
               widgets.add(Breadcrumb(
                 key: ValueKey('crumb-$index'),
-                style: widget.style,
+                style: _crumbStyle(index),
                 maxWidth: maxWidth,
                 path: GoalPath([
                   ...widget.contextPath,
@@ -775,6 +796,10 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
                 displayedPathRowPath: widget.editableCrumbs &&
                         (index == 0 || index == pathLength - 1)
                     ? widget.displayedPathRowPath
+                    : null,
+                onSelectDisplayedPath: widget.editableCrumbs &&
+                        (index == 0 || index == pathLength - 1)
+                    ? widget.onSelectDisplayedPath
                     : null,
                 onSubmitted:
                     widget.editableCrumbs ? widget.onCrumbSubmitted : null,
@@ -827,7 +852,9 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
               final draftPainter = TextPainter(
                 text: TextSpan(
                   text: _editingDraft ?? '',
-                  style: DefaultTextStyle.of(context).style.merge(widget.style),
+                  style: DefaultTextStyle.of(context)
+                      .style
+                      .merge(_crumbStyle(editingIndex!)),
                 ),
                 textDirection: Directionality.of(context),
                 textScaler: MediaQuery.textScalerOf(context),

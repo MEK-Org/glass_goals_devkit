@@ -23,6 +23,7 @@ class DisplayedPathSearch {
     required this.goalName,
     required this.onPicked,
     required this.isMounted,
+    this.onActiveChanged,
   });
 
   final FocusNode fieldFocusNode;
@@ -38,6 +39,11 @@ class DisplayedPathSearch {
 
   final bool Function() isMounted;
 
+  /// Optional callback notified when `>` search mode opens (`true`) or closes
+  /// (`false`), so hosts such as hover cards can stay mounted while the popup
+  /// holds focus.
+  final ValueChanged<bool>? onActiveChanged;
+
   final BehaviorSubject<String> _query = BehaviorSubject.seeded('');
   final FocusNode _popupFocusNode =
       FocusNode(debugLabel: 'displayed path search');
@@ -46,19 +52,31 @@ class DisplayedPathSearch {
 
   DisplayedPathSearchBuilder? _builder;
   GoalPath? _rowPath;
+  ValueChanged<GoalPath?>? _onSelectPath;
   bool _active = false;
 
   bool get active => _active;
 
-  /// Rebinds the app's builder and the row's path on every build. [rowPath]
-  /// is null where `>` has nothing to set (an ancestor crumb).
-  void configure({DisplayedPathSearchBuilder? builder, GoalPath? rowPath}) {
+  /// Rebinds the app's builder, the row's path, and any custom selection
+  /// callback on every build. [rowPath] is null where `>` has nothing to set
+  /// (an intermediate ancestor crumb).
+  void configure({
+    DisplayedPathSearchBuilder? builder,
+    GoalPath? rowPath,
+    ValueChanged<GoalPath?>? onSelectPath,
+  }) {
     _builder = builder;
     _rowPath = rowPath;
+    _onSelectPath = onSelectPath;
   }
 
-  /// Only a row listed under a parent has a relationship to hold a path.
-  bool get _available => _builder != null && _rowPath?.parentId != null;
+  /// Available when a builder is provided and either a custom [onSelectPath]
+  /// handler is supplied (e.g. document references) or the row is listed under
+  /// a parent.
+  bool get _available =>
+      _builder != null &&
+      _rowPath != null &&
+      (_onSelectPath != null || _rowPath!.parentId != null);
 
   /// Call with the field's text before and after each change the user made
   /// (not the row's own [setDraft]s).
@@ -82,6 +100,7 @@ class DisplayedPathSearch {
 
   void _activate(String previous, String text) {
     _active = true;
+    onActiveChanged?.call(true);
     // `>` typed before the name (or into an empty field) starts an empty
     // search; anything else typed with it, such as a pasted `>a > b`, is
     // the search.
@@ -116,6 +135,7 @@ class DisplayedPathSearch {
   void close({bool restoreFocus = false}) {
     if (!_active) return;
     _active = false;
+    onActiveChanged?.call(false);
     if (_overlay.isShowing) _overlay.hide();
     if (restoreFocus && _popupFocusNode.hasFocus) {
       fieldFocusNode.requestFocus();
@@ -170,6 +190,7 @@ class DisplayedPathSearch {
                   popupFocusNode: _popupFocusNode,
                   onPicked: _onPicked,
                   onClose: cancel,
+                  onSelectPath: _onSelectPath,
                 ),
               ),
             ),

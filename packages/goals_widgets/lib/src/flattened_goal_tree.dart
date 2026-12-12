@@ -61,6 +61,8 @@ class FlattenedGoalTree extends StatefulWidget {
   final GoalPredicate? predicate;
   final FileDropOnGoalCallback? onFileDropOnGoal;
   final FileDropBetweenGoalsCallback? onFileDropBetweenGoals;
+  final void Function(GoalPath rootPath, GoalPath? newPath)?
+      onSelectRootDisplayedPath;
   const FlattenedGoalTree({
     super.key,
     this.rootGoalPaths,
@@ -72,6 +74,7 @@ class FlattenedGoalTree extends StatefulWidget {
     this.predicate,
     this.onFileDropOnGoal,
     this.onFileDropBetweenGoals,
+    this.onSelectRootDisplayedPath,
   });
 
   @override
@@ -387,6 +390,27 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
           return TraversalDecision.dontRecurse;
         }
 
+        GoalPath? matchingRootPath;
+        for (final rootPath in rootGoalPaths) {
+          if (path.length >= rootPath.length) {
+            var matches = true;
+            for (var i = 0; i < rootPath.length; i++) {
+              if (path[i] != rootPath[i]) {
+                matches = false;
+                break;
+              }
+            }
+            if (matches &&
+                (matchingRootPath == null ||
+                    rootPath.length > matchingRootPath.length)) {
+              matchingRootPath = rootPath;
+            }
+          }
+        }
+        final rootLength = matchingRootPath?.length ?? 1;
+        final isRoot = matchingRootPath != null && path.length == rootLength;
+        final depth = path.length - rootLength;
+
         flattenedGoals.add((
           childIndex: childIndex,
           path: fullGoalPath,
@@ -419,13 +443,13 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
             }
             return true;
           }).isNotEmpty,
-          renderedPath: path.length == 1 && rootGoalPaths[childIndex].length > 1
-              ? rootGoalPaths[childIndex]
+          renderedPath: isRoot && matchingRootPath.length > 1
+              ? matchingRootPath
               : relationshipEntry is AddParentLogEntry &&
                       relationshipEntry.displayedChildPath != null
                   ? GoalPath(relationshipEntry.displayedChildPath!)
                   : null,
-          depth: path.length - 1,
+          depth: depth,
         ));
 
         // This is the case where the textfocus is at the 0th child of this
@@ -437,7 +461,7 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
               path: textFocus,
               hasRenderableChildren: false,
               renderedPath: null,
-              depth: path.length,
+              depth: depth + 1,
               childIndex: 0,
             ));
           }
@@ -859,6 +883,12 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
                     ? GoalItemDragHandle.bullet
                     : GoalItemDragHandle.item,
                 path: flattenedGoal.path,
+                onSelectDisplayedPath:
+                    widget.onSelectRootDisplayedPath != null &&
+                            flattenedGoal.depth == 0
+                        ? (newPath) => widget.onSelectRootDisplayedPath!(
+                            flattenedGoal.path, newPath)
+                        : null,
               ),
               itemIndex: i)
           : AddSubgoalItemWidget(
