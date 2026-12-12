@@ -1,6 +1,6 @@
 import 'dart:async' show StreamSubscription, Timer;
 import 'dart:math' as math;
-import 'dart:ui' show Color;
+import 'dart:ui' show Color, FontWeight, Offset, Shadow;
 
 import 'package:fade_shimmer/fade_shimmer.dart' show FadeShimmer;
 import 'package:flutter/material.dart'
@@ -48,6 +48,7 @@ import 'package:flutter/widgets.dart'
         GestureDetector,
         GlobalKey,
         Icon,
+        IconTheme,
         LayoutBuilder,
         MainAxisSize,
         MediaQuery,
@@ -59,6 +60,7 @@ import 'package:flutter/widgets.dart'
         SizedBox,
         State,
         StatefulWidget,
+        StatelessWidget,
         TapUpDetails,
         Text,
         ValueKey,
@@ -572,11 +574,10 @@ class PathBreadcrumb extends StatefulWidget {
 
   final GoalPath renderedPath;
   final GoalPath contextPath;
-  final TextStyle? style;
 
-  /// Merged into [style] for the path's last crumb, the goal the path leads
-  /// to; for a goal row whose own name is styled (glass_goals#562).
-  final TextStyle? lastCrumbStyle;
+  /// The style the whole path reads in: its crumbs and, taking its weight,
+  /// the `…` it folds into and the `>` between crumbs (glass_goals#562).
+  final TextStyle? style;
   final VoidCallback? onRemove;
   final bool allowTappingCrumbs;
   final CrumbAbbreviationStrategy abbreviationStrategy;
@@ -611,7 +612,6 @@ class PathBreadcrumb extends StatefulWidget {
     super.key,
     required this.renderedPath,
     this.style,
-    this.lastCrumbStyle,
     this.contextPath = const GoalPath([]),
     this.onRemove,
     this.allowTappingCrumbs = true,
@@ -693,19 +693,13 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
     super.dispose();
   }
 
-  /// The style crumb [index] reads in.
-  TextStyle? _crumbStyle(int index) =>
-      index == widget.renderedPath.length - 1 && widget.lastCrumbStyle != null
-          ? (widget.style ?? const TextStyle()).merge(widget.lastCrumbStyle)
-          : widget.style;
-
   List<double> _naturalCrumbWidths(BuildContext context) {
     final goalMap =
         GoalWidgetsContext.of(context).syncClient.stateSubject.value;
     final defaultStyle = DefaultTextStyle.of(context).style;
     return List.generate(widget.renderedPath.length, (index) {
       final crumbStyle = defaultStyle.merge(
-          (_crumbStyle(index) ?? const TextStyle())
+          (widget.style ?? const TextStyle())
               .copyWith(decoration: TextDecoration.underline));
       final shouldAbbreviate = switch (widget.abbreviationStrategy) {
         CrumbAbbreviationStrategy.none => false,
@@ -780,7 +774,7 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
               };
               widgets.add(Breadcrumb(
                 key: ValueKey('crumb-$index'),
-                style: _crumbStyle(index),
+                style: widget.style,
                 maxWidth: maxWidth,
                 path: GoalPath([
                   ...widget.contextPath,
@@ -809,9 +803,9 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
             void addOmission(List<int> omittedIndices) {
               plan.add((crumb: null, omitted: omittedIndices));
               if (omittedIndices.isEmpty) {
-                widgets.add(const SizedBox(
+                widgets.add(SizedBox(
                   width: _omissionWidth,
-                  child: Text('…', maxLines: 1),
+                  child: Text('…', maxLines: 1, style: _foldStyle(widget.style)),
                 ));
                 return;
               }
@@ -827,7 +821,7 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
 
             void addChevron() {
               plan.add((crumb: null, omitted: null));
-              widgets.add(const Icon(Icons.chevron_right));
+              widgets.add(_PathChevron(style: widget.style));
             }
 
             if (frozenPlan != null) {
@@ -854,7 +848,7 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
                   text: _editingDraft ?? '',
                   style: DefaultTextStyle.of(context)
                       .style
-                      .merge(_crumbStyle(editingIndex!)),
+                      .merge(widget.style),
                 ),
                 textDirection: Directionality.of(context),
                 textScaler: MediaQuery.textScalerOf(context),
@@ -981,6 +975,42 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
       );
     }
     return content;
+  }
+}
+
+/// The `…` a [PathBreadcrumb] folds crumbs into keeps its size but takes the
+/// weight of the path's style, so it reads bold in a bold title
+/// (glass_goals#562).
+TextStyle? _foldStyle(TextStyle? style) =>
+    style?.fontWeight == null ? null : TextStyle(fontWeight: style!.fontWeight);
+
+/// The `>` between two crumbs of a [PathBreadcrumb]. A path whose [style] is
+/// bold, as a card's title is (glass_goals#562), draws it bold too: the icon
+/// font has one weight, so its stroke is thickened by half a pixel each way.
+class _PathChevron extends StatelessWidget {
+  final TextStyle? style;
+
+  const _PathChevron({this.style});
+
+  @override
+  Widget build(BuildContext context) {
+    final weight = style?.fontWeight;
+    if (weight == null || weight.value < FontWeight.w600.value) {
+      return const Icon(Icons.chevron_right);
+    }
+    final color = IconTheme.of(context).color ?? const Color(0xFF000000);
+    return Icon(
+      Icons.chevron_right,
+      shadows: [
+        for (final offset in const [
+          Offset(-0.5, 0),
+          Offset(0.5, 0),
+          Offset(0, -0.5),
+          Offset(0, 0.5),
+        ])
+          Shadow(color: color, offset: offset),
+      ],
+    );
   }
 }
 
@@ -1187,9 +1217,9 @@ class _OmittedBreadcrumbsEllipsisState
         child: MouseRegion(
           onEnter: (_) => _onTargetEnter(),
           onExit: (_) => _onTargetExit(),
-          child: const SizedBox(
+          child: SizedBox(
             width: _PathBreadcrumbState._omissionWidth,
-            child: Text('…', maxLines: 1),
+            child: Text('…', maxLines: 1, style: _foldStyle(widget.style)),
           ),
         ),
       ),

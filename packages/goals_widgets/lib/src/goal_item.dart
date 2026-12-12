@@ -147,10 +147,10 @@ class GoalItemWidget extends StatefulWidget {
   /// is what drags.
   final GoalItemPrefixBuilder prefixBuilder;
 
-  /// Merged into the style of the row's own goal's name: its name, the field
-  /// it is renamed in, or the last crumb of its path. Its ancestors' crumbs
-  /// keep the row's style. For a row used as a card's title, which names its
-  /// goal in bold (glass_goals#562).
+  /// Merged into the style the row names its goal in: its name and the field
+  /// it is renamed in or, for a row showing a path, the whole path (every
+  /// crumb, the `>` between them and the `…` it folds into). For a row used as
+  /// a card's title, which reads in the title's bold (glass_goals#562).
   final TextStyle? nameStyle;
 
   const GoalItemWidget({
@@ -730,8 +730,8 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                     ? Flexible(
                                         child: PathBreadcrumb(
                                           renderedPath: widget.renderedPath!,
-                                          style: mainTextStyle,
-                                          lastCrumbStyle: nameStyle,
+                                          style: mainTextStyle
+                                              .merge(nameStyle),
                                           contextPath: widget.path,
                                           maxWidth: null,
                                           editableCrumbs: true,
