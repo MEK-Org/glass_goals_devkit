@@ -64,10 +64,11 @@ export interface DocSource {
 
 /**
  * A styled range `[a, b)` of a {@link DocRichText}. A `src` mark gives the
- * source of the characters it covers; src marks never overlap each other, so
- * each character has at most one source. Page and time chips are not stored:
- * renderers derive them where abutting text changes source
- * ({@link deriveDocSeams}).
+ * source of the characters it covers. Src marks of the same `source` never
+ * overlap, so each character has at most one attribution per source; marks of
+ * different sources may overlap (a casebook PDF page and a reporter's star
+ * page on the same text). Page and time chips are not stored: renderers
+ * derive them where a source's attribution changes ({@link deriveDocSeams}).
  */
 export type DocMark =
   | {k: Exclude<DocMarkKind, "link" | "src">; a: number; b: number}
@@ -249,8 +250,8 @@ const has = (object: JsonObject, key: string): boolean =>
 // both languages share one definition of the structure.
 //
 // What JSON Schema cannot say lives in the `superRefine` checks below: offsets
-// measured against the text, surrogate pairs, embed order, src marks that
-// never overlap, the source-field rules of a src mark, a list `start` only on an ordered list, table row widths and media
+// measured against the text, surrogate pairs, embed order, src marks of one
+// source that never overlap, the source-field rules of a src mark, a list `start` only on an ordered list, table row widths and media
 // ranges. The Dart twin runs the same checks after schema validation.
 // ---------------------------------------------------------------------------
 
@@ -371,17 +372,21 @@ const splitsSurrogatePair = (s: string, offset: number) =>
 
 /**
  * Offsets against the text: in range, `a < b`, never inside a surrogate pair,
- * and no src mark overlapping an earlier one.
+ * and no src mark overlapping an earlier src mark of the same `source`.
  */
 function checkRichText(
-  text: {s: string; marks?: {k: string; a: number; b: number}[]; embeds?: {at: number}[]},
+  text: {
+    s: string;
+    marks?: {k: string; a: number; b: number; source?: string}[];
+    embeds?: {at: number}[];
+  },
   ctx: Ctx,
 ) {
   const {s} = text;
   const unpaired = unpairedSurrogate(s);
   if (unpaired >= 0) return issue(ctx, ["s"], `unpaired surrogate at ${unpaired}`);
   const marks = text.marks ?? [];
-  for (const [i, {k, a, b}] of marks.entries()) {
+  for (const [i, {k, a, b, source}] of marks.entries()) {
     const at = (key: string, message: string) => issue(ctx, ["marks", i, key], message);
     if (a > s.length) return at("a", `expected an offset in [0, ${s.length}]`);
     if (b > s.length) return at("b", `expected an offset in [0, ${s.length}]`);
@@ -391,7 +396,7 @@ function checkRichText(
     if (k === "src") {
       for (let j = 0; j < i; j++) {
         const other = marks[j];
-        if (other.k === "src" && a < other.b && other.a < b) {
+        if (other.k === "src" && other.source === source && a < other.b && other.a < b) {
           return at("a", `overlaps the src mark at marks/${j}`);
         }
       }

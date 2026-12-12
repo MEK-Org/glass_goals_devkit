@@ -29,16 +29,20 @@ final class DocTextSeams extends Equatable {
   /// JSON pointer to the rich text, such as `/blocks/0/text`.
   final String path;
 
-  /// The source starting at the text's first character.
-  final DocSource? lead;
+  /// The sources starting at the text's first character, in shown-sources
+  /// order. Several shown sources can start together because src marks of
+  /// different sources may overlap.
+  final List<DocSource> lead;
 
-  /// Sources starting later in the text, in offset order.
+  /// Sources starting later in the text, ordered by offset and then by
+  /// shown-sources order.
   final List<DocSeam> inline;
-  const DocTextSeams(this.path, {this.lead, this.inline = const []});
+  const DocTextSeams(this.path,
+      {this.lead = const [], this.inline = const []});
 
   Map<String, Object?> toJson() => {
         'path': path,
-        if (lead != null) 'lead': lead!.toJson(),
+        if (lead.isNotEmpty) 'lead': [for (final s in lead) s.toJson()],
         if (inline.isNotEmpty) 'inline': [for (final s in inline) s.toJson()],
       };
 
@@ -47,41 +51,61 @@ final class DocTextSeams extends Equatable {
 }
 
 /// Every rich text of [document] that needs a chip, in reading order, given
-/// the sources the goal shows ([shownSources]; empty shows none).
+/// the sources the goal shows ([shownSources]; empty shows none). Repeated
+/// shown sources count once, at their first position: that order breaks ties
+/// between seams at one offset.
 ///
 /// Reading order walks paragraph and heading text, the blocks of quotes and
 /// list items, then table header cells and rows row-major; other blocks hold
-/// no rich text. The current source carries across blocks. Text that is
-/// unsourced, or whose source is not shown, neither starts nor resets a run.
-/// A source that differs (in any field) from the current one starts a seam:
-/// the text's lead when it starts at offset 0, otherwise an inline seam at
-/// its offset. Texts with no seam are omitted.
+/// no rich text. Src marks of different sources may overlap, so each shown
+/// source keeps its own current attribution, carried across blocks.
+///
+/// Each text is cut at every boundary of its shown src marks. A piece covered
+/// by no shown source (unsourced text, or text whose sources are not shown)
+/// neither starts nor resets a run. Otherwise a shown source that does not
+/// cover the piece stops being current, and each covering source whose
+/// attribution differs (in any field) from its current one starts a seam:
+/// part of the text's lead when the piece starts at offset 0, otherwise an
+/// inline seam at its offset. Texts with no seam are omitted.
 List<DocTextSeams> deriveDocSeams(
     BlockTreeDocument document, Iterable<String> shownSources) {
-  final shown = shownSources.toSet();
+  final shownOrder = shownSources.toSet().toList();
   final result = <DocTextSeams>[];
-  if (shown.isEmpty) return result;
-  DocSource? previous;
+  if (shownOrder.isEmpty) return result;
+  final shown = shownOrder.toSet();
+  final active = <String, DocSource>{};
 
   void visitText(DocRichText text, String path) {
     final runs = [
       for (final mark in text.marks)
         if (mark.kind == DocMarkKind.src && shown.contains(mark.source!.source))
           mark,
-    ]..sort((x, y) => x.a.compareTo(y.a));
-    DocSource? lead;
+    ];
+    if (runs.isEmpty) return;
+    final cuts = {for (final run in runs) ...[run.a, run.b]}.toList()..sort();
+    final lead = <DocSource>[];
     final inline = <DocSeam>[];
-    for (final run in runs) {
-      final source = run.source!;
-      if (source == previous) continue;
-      if (run.a == 0) {
-        lead = source;
-      } else {
-        inline.add(DocSeam(run.a, source));
+    for (var i = 0; i + 1 < cuts.length; i++) {
+      final start = cuts[i];
+      final end = cuts[i + 1];
+      final covering = <String, DocSource>{
+        for (final run in runs)
+          if (run.a <= start && end <= run.b) run.source!.source: run.source!,
+      };
+      if (covering.isEmpty) continue;
+      active.removeWhere((key, _) => !covering.containsKey(key));
+      for (final key in shownOrder) {
+        final source = covering[key];
+        if (source == null || active[key] == source) continue;
+        if (start == 0) {
+          lead.add(source);
+        } else {
+          inline.add(DocSeam(start, source));
+        }
+        active[key] = source;
       }
-      previous = source;
     }
-    if (lead == null && inline.isEmpty) return;
+    if (lead.isEmpty && inline.isEmpty) return;
     result.add(DocTextSeams(path, lead: lead, inline: inline));
   }
 

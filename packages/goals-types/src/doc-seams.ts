@@ -25,9 +25,13 @@ export type DocSeam = {at: number} & DocSource;
 export interface DocTextSeams {
   /** JSON pointer to the rich text, such as `/blocks/0/text`. */
   path: string;
-  /** The source starting at the text's first character. */
-  lead?: DocSource;
-  /** Sources starting later in the text, in offset order. */
+  /**
+   * The sources starting at the text's first character, in shown-sources
+   * order; absent when none. Several shown sources can start together because
+   * src marks of different sources may overlap.
+   */
+  lead?: DocSource[];
+  /** Sources starting later in the text, ordered by offset, then shown-sources order. */
   inline?: DocSeam[];
 }
 
@@ -43,46 +47,69 @@ const sameSource = (x: DocSource, y: DocSource) =>
 
 /**
  * Every rich text of [document] that needs a chip, in reading order, given
- * the sources the goal shows ([shownSources]; empty shows none).
+ * the sources the goal shows ([shownSources]; empty shows none). Repeated
+ * shown sources count once, at their first position: that order breaks ties
+ * between seams at one offset.
  *
  * Reading order walks paragraph and heading text, the blocks of quotes and
  * list items, then table header cells and rows row-major; other blocks hold
- * no rich text. The current source carries across blocks. Text that is
- * unsourced, or whose source is not shown, neither starts nor resets a run.
- * A source that differs (in any field) from the current one starts a seam:
- * the text's lead when it starts at offset 0, otherwise an inline seam at
- * its offset. Texts with no seam are omitted.
+ * no rich text. Src marks of different sources may overlap, so each shown
+ * source keeps its own current attribution, carried across blocks.
+ *
+ * Each text is cut at every boundary of its shown src marks. A piece covered
+ * by no shown source (unsourced text, or text whose sources are not shown)
+ * neither starts nor resets a run. Otherwise a shown source that does not
+ * cover the piece stops being current, and each covering source whose
+ * attribution differs (in any field) from its current one starts a seam:
+ * part of the text's lead when the piece starts at offset 0, otherwise an
+ * inline seam at its offset. Texts with no seam are omitted.
  */
 export function deriveDocSeams(
   document: BlockTreeDocument,
   shownSources: Iterable<string>,
 ): DocTextSeams[] {
-  const shown = new Set(shownSources);
+  const shownOrder = [...new Set(shownSources)];
   const result: DocTextSeams[] = [];
-  if (shown.size === 0) return result;
-  let previous: DocSource | undefined;
+  if (shownOrder.length === 0) return result;
+  const shown = new Set(shownOrder);
+  const active = new Map<string, DocSource>();
 
   const visitText = (text: DocRichText, path: string) => {
     const runs = (text.marks ?? [])
       .filter((mark): mark is Extract<DocMark, {k: "src"}> => mark.k === "src")
-      .filter((mark) => shown.has(mark.source))
-      .sort((x, y) => x.a - y.a);
-    let lead: DocSource | undefined;
+      .filter((mark) => shown.has(mark.source));
+    if (runs.length === 0) return;
+    const cuts = [...new Set(runs.flatMap((run) => [run.a, run.b]))].sort((x, y) => x - y);
+    const lead: DocSource[] = [];
     const inline: DocSeam[] = [];
-    for (const run of runs) {
-      if (previous !== undefined && sameSource(previous, run)) continue;
-      const source = sourceOf(run);
-      if (run.a === 0) {
-        lead = source;
-      } else {
-        inline.push({at: run.a, ...source});
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      const start = cuts[i];
+      const end = cuts[i + 1];
+      const covering = new Map<string, DocSource>();
+      for (const run of runs) {
+        if (run.a <= start && end <= run.b) covering.set(run.source, sourceOf(run));
       }
-      previous = source;
+      if (covering.size === 0) continue;
+      for (const key of [...active.keys()]) {
+        if (!covering.has(key)) active.delete(key);
+      }
+      for (const key of shownOrder) {
+        const source = covering.get(key);
+        if (source === undefined) continue;
+        const current = active.get(key);
+        if (current !== undefined && sameSource(current, source)) continue;
+        if (start === 0) {
+          lead.push(source);
+        } else {
+          inline.push({at: start, ...source});
+        }
+        active.set(key, source);
+      }
     }
-    if (lead === undefined && inline.length === 0) return;
+    if (lead.length === 0 && inline.length === 0) return;
     result.push({
       path,
-      ...(lead === undefined ? {} : {lead}),
+      ...(lead.length === 0 ? {} : {lead}),
       ...(inline.length === 0 ? {} : {inline}),
     });
   };

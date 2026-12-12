@@ -377,10 +377,12 @@ final class DocSource extends Equatable {
 /// A styled range `[a, b)`. Only a [DocMarkKind.link] has an [href], and
 /// only a [DocMarkKind.src] has a [source].
 ///
-/// A src mark gives the source of the characters it covers. Src marks never
-/// overlap each other, so each character has at most one source. Page and
-/// time chips are not stored: renderers derive them where abutting text
-/// changes source ([deriveDocSeams]).
+/// A src mark gives the source of the characters it covers. Src marks of the
+/// same [DocSource.source] never overlap, so each character has at most one
+/// attribution per source; marks of different sources may overlap (a casebook
+/// PDF page and a reporter's star page on the same text). Page and time chips
+/// are not stored: renderers derive them where a source's attribution changes
+/// ([deriveDocSeams]).
 final class DocMark extends Equatable {
   final DocMarkKind kind;
   final int a;
@@ -502,8 +504,8 @@ final class DocNoteEnd extends DocEmbed {
 // from the Zod schema in the TypeScript twin. The readers below then build
 // the model with plain casts and run the checks JSON Schema cannot express,
 // mirroring the twin's `superRefine` checks: offsets measured against the
-// text, surrogate pairs, embed order, src marks that never overlap, the
-// source-field rules of a src mark, a list `start` only on an ordered list,
+// text, surrogate pairs, embed order, src marks of one source that never
+// overlap, the source-field rules of a src mark, a list `start` only on an ordered list,
 // table row widths and media ranges.
 
 const _maxSafeInteger = 9007199254740991;
@@ -695,7 +697,9 @@ DocRichText _readRichText(Object? value, String path) {
     if (source != null) {
       for (var j = 0; j < i; j++) {
         final other = marks[j];
-        if (other.source != null && a < other.b && other.a < b) {
+        if (other.source?.source == source.source &&
+            a < other.b &&
+            other.a < b) {
           _invalid('$markPath/a', 'overlaps the src mark at marks/$j');
         }
       }

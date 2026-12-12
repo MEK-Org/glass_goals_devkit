@@ -1,5 +1,4 @@
 import 'package:goals_types/goals_types.dart';
-import 'doc_source_metadata.dart';
 import 'model.dart';
 
 const DOC_NOTE_ENTRY_TYPE = 'docNote';
