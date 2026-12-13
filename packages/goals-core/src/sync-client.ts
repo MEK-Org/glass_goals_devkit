@@ -1182,7 +1182,10 @@ export class SyncClient {
     if (opsToApply.length === 0) {
       this.goalLoadState.set(goalId, GoalLoadState.fullyLoaded);
       this.touch(goalId);
-      return null;
+      // Nothing is indexed for the goal, but its unsynced ops are applied on
+      // every emission, so it can already be resident. Read it as a cache
+      // hit does; a goal with no ops at all is still absent (#91).
+      return this.stateSubject.value.get(goalId) ?? null;
     }
 
     const baseOps: AnyOp[] = [];
