@@ -1340,6 +1340,29 @@ class SyncClient {
         // instance after its source changes retains the old source as well.
         // Propagate through chains in both projections, then fan those
         // instances out to watches along with the directly affected goals.
+        // Replaying an operation can change edges on goals it does not
+        // directly target (for example, a formerly cyclic edge becoming
+        // valid after undo). Retain and fan out every changed projection.
+        bool sameRelationships(
+            Map<String, GoalLogEntry?> a, Map<String, GoalLogEntry?> b) {
+          List<List<Object?>> encode(
+                  Map<String, GoalLogEntry?> relationships) =>
+              relationships.entries
+                  .map((entry) => [entry.key, entry.value?.toJsonMap()])
+                  .toList();
+          return const DeepCollectionEquality().equals(encode(a), encode(b));
+        }
+
+        for (final entry in clonedBase.entries) {
+          final old = previous[entry.key];
+          if (old != null &&
+              (!sameRelationships(old.superGoalRelationships,
+                      entry.value.superGoalRelationships) ||
+                  !sameRelationships(old.subGoalRelationships,
+                      entry.value.subGoalRelationships))) {
+            protected.add(entry.key);
+          }
+        }
         includeDerivedInstances(protected);
         fanOutIds!.addAll(protected);
         for (final id in clonedBase.keys.toList()) {

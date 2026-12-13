@@ -89,6 +89,112 @@ Future<(SyncClient, MemoryPersistenceService, MemoryLocalStore)> _client({
 }
 
 void main() {
+  for (final localUndo in [true, false]) {
+    test(
+        'cycle replay updates indirect relationship watches (localUndo=$localUndo)',
+        () async {
+      final store = MemoryLocalStore();
+      final persistence = MemoryPersistenceService();
+      final client =
+          SyncClient(localStore: store, persistenceService: persistence);
+      await client.init();
+      addTearDown(client.dispose);
+      await client.modifyGoals([
+        for (final id in ['a', 'b', 'c', 'd']) GoalDelta(id: id, text: id)
+      ]);
+      await _pump(persistence, store);
+      GoalDelta parent(String child, String parent) => GoalDelta(
+          id: child,
+          logEntry: AddParentLogEntry(
+              id: '$child-$parent',
+              parentId: parent,
+              creationTime: DateTime.utc(2026)));
+      String firstId;
+      HLC time;
+      if (localUndo) {
+        await client.modifyGoal(parent('a', 'b'));
+        final first = store.getUnsyncedOps().whereType<DeltaOp>().last;
+        firstId = first.id;
+        time = HLC.unpack(first.hlcTimestamp).increment();
+      } else {
+        time = HLC.now('remote');
+        firstId = 'remote-a-b';
+        await persistence.save([
+          DeltaOp(
+              id: firstId, hlcTimestamp: time.pack(), delta: parent('a', 'b'))
+        ]);
+        await _pump(persistence, store);
+        time = time.increment();
+      }
+      await persistence.save([
+        DeltaOp(
+            id: 'remote-b-c',
+            hlcTimestamp: time.pack(),
+            delta: parent('b', 'c')),
+        DeltaOp(
+            id: 'remote-c-a',
+            hlcTimestamp: time.increment().pack(),
+            delta: parent('c', 'a')),
+      ]);
+      await _pump(persistence, store);
+      final watch = client.watchGoals(['a', 'b', 'c']);
+      final unrelated = client.watchGoals(['d']);
+      addTearDown(watch.dispose);
+      addTearDown(unrelated.dispose);
+      final oldC = watch.currentValue['c']!;
+      final oldD = unrelated.currentValue['d']!;
+      var emissions = 0;
+      final subscription = unrelated.stream.listen((_) => emissions++);
+      addTearDown(subscription.cancel);
+      await Future<void>.delayed(Duration.zero);
+      final initialEmissions = emissions;
+      expect(client.stateSubject.value['c']!.superGoalIds, isEmpty);
+      if (localUndo) {
+        await client.undo();
+      } else {
+        await persistence.save([
+          DisableOp(
+              id: 'remote-disable',
+              hlcTimestamp: time.increment().increment().pack(),
+              opId: firstId)
+        ]);
+      }
+      await _pump(persistence, store);
+      void check(bool enabled) {
+        final state = client.stateSubject.value;
+        expect(state['a']!.subGoalIds, enabled ? isEmpty : contains('c'));
+        expect(state['c']!.superGoalIds, enabled ? isEmpty : contains('a'));
+        expect(state['a']!.superGoalIds, enabled ? contains('b') : isEmpty);
+        expect(state['b']!.subGoalIds, enabled ? contains('a') : isEmpty);
+        final fresh = client.watchGoals(['a', 'b', 'c']);
+        addTearDown(fresh.dispose);
+        for (final id in ['a', 'b', 'c']) {
+          expect(watch.currentValue[id], same(state[id]),
+              reason: 'existing $id');
+          expect(fresh.currentValue[id], same(state[id]), reason: 'fresh $id');
+        }
+        expect(unrelated.currentValue['d'], same(oldD));
+        expect(client.stateSubject.value['d'], same(oldD));
+        expect(emissions, initialEmissions);
+      }
+
+      check(false);
+      expect(client.isCurrentGoal(oldC), isFalse);
+      if (localUndo) {
+        await client.redo();
+      } else {
+        await persistence.save([
+          EnableOp(
+              id: 'remote-enable',
+              hlcTimestamp: time.increment().increment().increment().pack(),
+              opId: firstId)
+        ]);
+      }
+      await _pump(persistence, store);
+      check(true);
+    });
+  }
+
   for (final usePersistence in [false, true]) {
     test(
         'source changes update instances and watches (persistence=$usePersistence)',
