@@ -80,11 +80,16 @@ class SyncClient {
   void _bumpStateVersion() => _stateVersion++;
 
   /// Whether [goal] is the instance this client currently shows for its id,
-  /// in [stateSubject] or in a per-goal watch. A goal from an older
-  /// emission, a clone or a goal this client never emitted is not.
-  bool isCurrentGoal(Goal goal) =>
-      identical(stateSubject.value[goal.id], goal) ||
-      identical(_goalSubjects.get(goal.id)?.valueOrNull, goal);
+  /// in [stateSubject], or in a per-goal watch if it is not resident in
+  /// that state. A watch can lag a resident state emission, so it cannot
+  /// make a conflicting older instance current. A clone or a goal this
+  /// client never emitted is not current.
+  bool isCurrentGoal(Goal goal) {
+    final resident = stateSubject.value[goal.id];
+    return resident != null
+        ? identical(resident, goal)
+        : identical(_goalSubjects.get(goal.id)?.valueOrNull, goal);
+  }
   late HLC hlc;
 
   final PersistenceService? persistenceService;

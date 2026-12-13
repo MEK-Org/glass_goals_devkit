@@ -197,7 +197,13 @@ void main() {
     expect(client.isCurrentGoal(shown), isFalse);
     expect(client.isCurrentGoal(watched), isFalse);
     expect(client.isCurrentGoal(client.stateSubject.value['parent']!), isTrue);
-    expect(client.isCurrentGoal(watch.currentValue['parent']!), isTrue);
+    final watchedAfterEdit = watch.currentValue['parent']!;
+    final residentAfterEdit = client.stateSubject.value['parent']!;
+    expect(watchedAfterEdit.text, 'Edited');
+    // Separate projections can have equal content without sharing identity.
+    // In that case, conservatively skip caching the watch projection.
+    expect(client.isCurrentGoal(watchedAfterEdit),
+        identical(watchedAfterEdit, residentAfterEdit));
 
     final unknown =
         Goal(id: 'unknown', text: 'Unknown', creationTime: DateTime.now());

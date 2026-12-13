@@ -147,4 +147,32 @@ void main() {
     assertVisibility(client, 'Pull');
     client.dispose();
   });
+  test('stale watch is not current when a load exposes pulled state', () async {
+    final (client, persistence, store) = await setup();
+    final watch = client.watchGoals(['parent']);
+    expect(watch.currentValue['parent']?.text, 'Parent');
+    persistence.ops.add(DeltaOp(
+        id: 'pulled-watch-parent',
+        hlcTimestamp: HLC.now('remote').pack(),
+        delta: GoalDelta(id: 'parent', text: 'Pull')));
+    store.entered = Completer<void>();
+    store.release = Completer<void>();
+    final release = store.release!;
+    final sync = client.sync();
+    try {
+      await store.entered!.future.timeout(const Duration(seconds: 5));
+      await client.loadGoal('other');
+      final stale = watch.currentValue['parent']!;
+      final current = client.stateSubject.value['parent']!;
+      expect(stale.text, 'Parent');
+      expect(current.text, 'Pull');
+      expect(client.isCurrentGoal(current), isTrue);
+      expect(client.isCurrentGoal(stale), isFalse);
+    } finally {
+      release.complete();
+      await sync;
+      watch.dispose();
+      client.dispose();
+    }
+  });
 }
