@@ -287,6 +287,19 @@ void main() {
       client.dispose();
     });
 
+    test('concurrent cold loads fan out to null-seeded goal watches', () async {
+      final client = await _coldClientWithNonRootGoals(['g0', 'g1']);
+      final watch = client.watchGoals(['g0', 'g1']);
+      await Future.wait([client.loadGoal('g0'), client.loadGoal('g1')]);
+      await watch.stream
+          .firstWhere((goals) => goals['g0'] != null && goals['g1'] != null)
+          .timeout(const Duration(seconds: 1));
+      expect(watch.currentValue['g0']?.text, 'g0 text');
+      expect(watch.currentValue['g1']?.text, 'g1 text');
+      await watch.dispose();
+      client.dispose();
+    });
+
     test('a local edit still emits state once', () async {
       final client = await _coldClientWithNonRootGoals(['g0']);
       await client.loadGoal('g0');

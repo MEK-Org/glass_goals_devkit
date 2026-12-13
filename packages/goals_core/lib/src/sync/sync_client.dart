@@ -1391,7 +1391,12 @@ class SyncClient {
     for (final id in fanOutIds) {
       final subject = _goalSubjects.get(id);
       if (subject == null) continue;
-      final newValue = newState[id];
+      // A redundant recomputation can clone the same goals without emitting
+      // stateSubject. Keep watches aligned with the resident projection in
+      // that case; use the newly loaded value when there is no resident seed.
+      final newValue = stateAdvanced
+          ? newState[id]
+          : (stateSubject.value[id] ?? newState[id]);
       if (identical(subject.valueOrNull, newValue)) continue;
       subject.add(newValue);
     }

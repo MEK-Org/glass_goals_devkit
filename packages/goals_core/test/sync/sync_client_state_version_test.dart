@@ -30,6 +30,7 @@ Future<(SyncClient, MemoryPersistenceService, MemoryLocalStore)> _client({
   final store = MemoryLocalStore();
   final t0 = HLC.now('producer');
   final t1 = t0.increment();
+  final t2 = t1.increment();
   final ops = [
     DeltaOp(
       id: 'op-parent',
@@ -57,10 +58,23 @@ Future<(SyncClient, MemoryPersistenceService, MemoryLocalStore)> _client({
         ),
       ),
     ),
+    DeltaOp(
+      id: 'op-other',
+      hlcTimestamp: t2.pack(),
+      delta: GoalDelta(
+        id: 'other',
+        text: 'Other',
+        logEntry: AddParentLogEntry(
+          id: 'add-other-parent',
+          creationTime: DateTime(2026, 12, 1),
+          parentId: 'unloaded-other-parent',
+        ),
+      ),
+    ),
   ];
   await persistence.save(ops);
   await store.storeSyncedOps(ops);
-  store.cursor = t1.pack();
+  store.cursor = t2.pack();
   await persistence.settled;
 
   final client = SyncClient(
@@ -75,6 +89,30 @@ Future<(SyncClient, MemoryPersistenceService, MemoryLocalStore)> _client({
 }
 
 void main() {
+  for (final editedId in ['parent', 'other']) {
+    test('watched parent stays current after syncing edit to $editedId',
+        () async {
+      final (client, persistence, store) = await _client();
+      await client.loadGoal('parent');
+      await client.loadGoal('other');
+      final existing = client.watchGoals(['parent']);
+      await _pump(persistence, store);
+      await client.modifyGoal(GoalDelta(id: editedId, text: 'Edited'));
+      await client.sync();
+      await _pump(persistence, store);
+      final fresh = client.watchGoals(['parent']);
+      final resident = client.stateSubject.value['parent']!;
+      expect(existing.currentValue['parent']!.text,
+          editedId == 'parent' ? 'Edited' : 'Parent');
+      expect(identical(existing.currentValue['parent'], resident), isTrue);
+      expect(identical(fresh.currentValue['parent'], resident), isTrue);
+      expect(client.isCurrentGoal(fresh.currentValue['parent']!), isTrue);
+      existing.dispose();
+      fresh.dispose();
+      client.dispose();
+    });
+  }
+
   test('loading goals into memory does not change the version', () async {
     final (client, persistence, store) = await _client();
     final before = client.stateVersion;
