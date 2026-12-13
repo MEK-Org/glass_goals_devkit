@@ -113,7 +113,14 @@ void main() {
     });
   }
 
-  for (final scenario in ['local', 'remote', 'load', 'fold-load']) {
+  for (final scenario in [
+    'local',
+    'remote',
+    'local-unloaded',
+    'remote-unloaded',
+    'load',
+    'fold-load'
+  ]) {
     test('unaffected watch stays current without emissions after $scenario',
         () async {
       var now = DateTime.now();
@@ -128,6 +135,10 @@ void main() {
       await client.modifyGoal(GoalDelta(id: 'parent', text: 'Edited parent'));
       await _pump(persistence, store);
       final watch = client.watchGoals(['parent']);
+      addTearDown(() {
+        watch.dispose();
+        client.dispose();
+      });
       final original = watch.currentValue['parent']!;
       var emissions = 0;
       final subscription = watch.stream.listen((_) => emissions++);
@@ -139,9 +150,9 @@ void main() {
         await _pump(persistence, store);
       }
       final version = client.stateVersion;
-      if (scenario == 'local') {
+      if (scenario == 'local' || scenario == 'local-unloaded') {
         await client.modifyGoal(GoalDelta(id: 'other', text: 'Local other'));
-      } else if (scenario == 'remote') {
+      } else if (scenario == 'remote' || scenario == 'remote-unloaded') {
         await persistence.save([
           DeltaOp(
             id: 'remote-other-watch',
@@ -163,10 +174,55 @@ void main() {
       expect(emissions, initialEmissions);
       await subscription.cancel();
       fresh.dispose();
-      watch.dispose();
-      client.dispose();
     });
   }
+
+  test(
+      'mixed remote batch updates affected watch and preserves unrelated watch',
+      () async {
+    final (client, persistence, store) = await _client();
+    await client.loadGoal('parent');
+    await client.loadGoal('child');
+    await client.modifyGoal(GoalDelta(id: 'child', text: 'Edited child'));
+    await _pump(persistence, store);
+    final parent = client.watchGoals(['parent']);
+    final child = client.watchGoals(['child']);
+    addTearDown(() {
+      parent.dispose();
+      child.dispose();
+      client.dispose();
+    });
+    final oldParent = parent.currentValue['parent']!;
+    final oldChild = child.currentValue['child']!;
+    var childEmissions = 0;
+    final subscription = child.stream.listen((_) => childEmissions++);
+    addTearDown(subscription.cancel);
+    await Future<void>.delayed(Duration.zero);
+    final initialEmissions = childEmissions;
+    final now = HLC.now('remote-batch');
+    await persistence.save([
+      DeltaOp(
+          id: 'batch-parent',
+          hlcTimestamp: now.pack(),
+          delta: GoalDelta(id: 'parent', text: 'New parent')),
+      DeltaOp(
+          id: 'batch-other',
+          hlcTimestamp: now.increment().pack(),
+          delta: GoalDelta(id: 'other', text: 'New other')),
+    ]);
+    await _pump(persistence, store);
+    final fresh = client.watchGoals(['child']);
+    addTearDown(fresh.dispose);
+    expect(client.stateSubject.value['parent']!.text, 'New parent');
+    expect(client.isCurrentGoal(oldParent), isFalse);
+    expect(parent.currentValue['parent']!.text, 'New parent');
+    expect(client.isCurrentGoal(parent.currentValue['parent']!), isTrue);
+    expect(client.stateSubject.value['child'], same(oldChild));
+    expect(child.currentValue['child'], same(oldChild));
+    expect(fresh.currentValue['child'], same(oldChild));
+    expect(client.isCurrentGoal(oldChild), isTrue);
+    expect(childEmissions, initialEmissions);
+  });
 
   test('loading goals into memory does not change the version', () async {
     final (client, persistence, store) = await _client();
