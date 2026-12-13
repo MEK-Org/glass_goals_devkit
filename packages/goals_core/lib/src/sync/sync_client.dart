@@ -1767,7 +1767,10 @@ class SyncClient {
       _goalLoadState[goalId] = _GoalLoadState.fullyLoaded;
       _touch(goalId);
       _perfLog('loadGoal($goalId) TOTAL ${_ms(totalSw)} (empty)');
-      return null;
+      // Nothing is indexed for the goal, but its unsynced ops are applied on
+      // every emission, so it can already be resident. Read it as a cache
+      // hit does; a goal with no ops at all is still absent (#91).
+      return stateSubject.value[goalId];
     }
 
     // Ops up through the baseStateCursor are applied to the base state.
