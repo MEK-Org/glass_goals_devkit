@@ -1345,12 +1345,22 @@ class SyncClient {
         // valid after undo). Retain and fan out every changed projection.
         bool sameRelationships(
             Map<String, GoalLogEntry?> a, Map<String, GoalLogEntry?> b) {
-          List<List<Object?>> encode(
-                  Map<String, GoalLogEntry?> relationships) =>
-              relationships.entries
-                  .map((entry) => [entry.key, entry.value?.toJsonMap()])
-                  .toList();
-          return const DeepCollectionEquality().equals(encode(a), encode(b));
+          if (identical(a, b)) return true;
+          if (a.length != b.length) return false;
+          final left = a.entries.iterator;
+          final right = b.entries.iterator;
+          while (left.moveNext() && right.moveNext()) {
+            final first = left.current;
+            final second = right.current;
+            if (first.key != second.key) return false;
+            if (identical(first.value, second.value)) continue;
+            if (first.value == null || second.value == null) return false;
+            if (!const DeepCollectionEquality().equals(
+                first.value!.toJsonMap(), second.value!.toJsonMap())) {
+              return false;
+            }
+          }
+          return true;
         }
 
         for (final entry in clonedBase.entries) {

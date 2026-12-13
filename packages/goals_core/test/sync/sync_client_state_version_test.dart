@@ -100,7 +100,8 @@ void main() {
       await client.init();
       addTearDown(client.dispose);
       await client.modifyGoals([
-        for (final id in ['a', 'b', 'c', 'd']) GoalDelta(id: id, text: id)
+        for (final id in ['a', 'b', 'c', 'd', 'x', 'y'])
+          GoalDelta(id: id, text: id)
       ]);
       await _pump(persistence, store);
       GoalDelta parent(String child, String parent) => GoalDelta(
@@ -108,7 +109,10 @@ void main() {
           logEntry: AddParentLogEntry(
               id: '$child-$parent',
               parentId: parent,
-              creationTime: DateTime.utc(2026)));
+              creationTime: DateTime.utc(2026),
+              displayedChildPath: child == 'c' ? ['a', 'c'] : null));
+      await client.modifyGoals([parent('x', 'a'), parent('y', 'a')]);
+      await _pump(persistence, store);
       String firstId;
       HLC time;
       if (localUndo) {
@@ -162,8 +166,15 @@ void main() {
       await _pump(persistence, store);
       void check(bool enabled) {
         final state = client.stateSubject.value;
-        expect(state['a']!.subGoalIds, enabled ? isEmpty : contains('c'));
+        expect(state['a']!.subGoalIds.toList(),
+            enabled ? ['x', 'y'] : ['x', 'y', 'c']);
         expect(state['c']!.superGoalIds, enabled ? isEmpty : contains('a'));
+        if (!enabled) {
+          final expected = (parent('c', 'a').logEntry as AddParentLogEntry)
+              .toJsonMap();
+          expect(state['a']!.subGoalRelationships['c']!.toJsonMap(), expected);
+          expect(state['c']!.superGoalRelationships['a']!.toJsonMap(), expected);
+        }
         expect(state['a']!.superGoalIds, enabled ? contains('b') : isEmpty);
         expect(state['b']!.subGoalIds, enabled ? contains('a') : isEmpty);
         final fresh = client.watchGoals(['a', 'b', 'c']);
