@@ -57,6 +57,29 @@ String _ms(Stopwatch sw) =>
 class SyncClient {
   final BehaviorSubject<Map<String, Goal>> stateSubject =
       BehaviorSubject.seeded({});
+
+  int _stateVersion = 0;
+
+  /// Changes whenever the goals this client shows may have changed: a local
+  /// edit, undo or redo, ops from the server, a sync, or logging out. It
+  /// changes as soon as such a change starts, before it is emitted, and
+  /// again when it is. Loading a goal into memory, evicting it and folding
+  /// the base leave it alone: they change which goals are resident and
+  /// which [Goal] instances hold them, not what any goal says.
+  ///
+  /// Anything computed from the state while this stayed the same can be
+  /// reused until it changes. A goal map handed in from elsewhere may be
+  /// older than the state; check it with [isCurrentGoal] first.
+  int get stateVersion => _stateVersion;
+
+  void _bumpStateVersion() => _stateVersion++;
+
+  /// Whether [goal] is the instance this client currently shows for its id,
+  /// in [stateSubject] or in a per-goal watch. A goal from an older
+  /// emission, a clone or a goal this client never emitted is not.
+  bool isCurrentGoal(Goal goal) =>
+      identical(stateSubject.value[goal.id], goal) ||
+      identical(_goalSubjects.get(goal.id)?.valueOrNull, goal);
   late HLC hlc;
 
   final PersistenceService? persistenceService;
@@ -250,6 +273,7 @@ class SyncClient {
           .listen((opsEvent) async {
         final (ops, _) = opsEvent;
         if (_disposed) return;
+        _bumpStateVersion();
         _pokeOpActivity();
         _remoteBatchesInFlight++;
         try {
@@ -1093,6 +1117,7 @@ class SyncClient {
     _logger?.log("Setting unsynced ops: ${newOps.map((e) => e.id)}");
 
     localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
+    _bumpStateVersion();
     _pokeOpActivity();
     _perfLog(
         'setUnsyncedOps ${_ms(phaseSw)} (existing=${unsyncedOps.length}, new=${newOps.length})');
@@ -1224,11 +1249,16 @@ class SyncClient {
     return null;
   }
 
+  /// [loadOnly] marks the emission of [loadGoal]: it adds a stored goal to
+  /// memory and changes nothing any goal says, so it leaves [stateVersion]
+  /// alone.
   Map<String, Goal> _computeAndEmitUnsyncedState(
     String trigger, {
     Set<String>? affectedGoalIds,
+    bool loadOnly = false,
   }) {
     _logger?.log('_computeAndEmitUnsyncedState: $trigger');
+    if (!loadOnly) _bumpStateVersion();
 
     final opsToApply = [..._workingOps.values, ...localStore.getUnsyncedOps()];
     final clonedBase = _computeStateFromBase(opsToApply);
@@ -1802,6 +1832,7 @@ class SyncClient {
     final newState = _computeAndEmitUnsyncedState(
       'loadGoal',
       affectedGoalIds: affectedIds,
+      loadOnly: true,
     );
     _goalLoadState[goalId] = _GoalLoadState.fullyLoaded;
     _touch(goalId);
@@ -2082,6 +2113,7 @@ class SyncClient {
   }
 
   Future<void> logOut() async {
+    _bumpStateVersion();
     try {
       await localStore.clear();
     } catch (e) {
@@ -2097,6 +2129,7 @@ class SyncClient {
     _goalNamesIndex.clear();
     hlc = HLC(timestamp: _nowMs(), count: 0, node: localStore.clientId);
     _cancelFoldTimers();
+    _bumpStateVersion();
     stateSubject.add({});
     syncSubject.add(null);
     syncFuture = Future.value();

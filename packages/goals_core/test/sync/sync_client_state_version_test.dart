@@ -1,0 +1,208 @@
+import 'dart:async';
+
+import 'package:goals_core/model.dart' show Goal;
+import 'package:goals_core/sync.dart';
+import 'package:hlc/hlc.dart';
+import 'package:test/test.dart';
+
+/// [SyncClient.stateVersion] changes whenever the goals the client shows
+/// may have changed, and only then: a cache keyed by it may keep anything
+/// computed from the state until it changes. Loading a goal into memory,
+/// evicting it and folding the base are not changes. See
+/// https://github.com/MEK-Org/glass_goals/issues/575.
+
+Future<void> _pump(
+    MemoryPersistenceService persistence, LocalStore store) async {
+  for (var i = 0; i < 3; i++) {
+    await persistence.settled;
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+  }
+  await store.settled();
+}
+
+/// A client over a parent and a child that are not loaded at startup: the
+/// parent is not a root and the child is below it.
+Future<(SyncClient, MemoryPersistenceService, MemoryLocalStore)> _client({
+  DateTime Function()? clock,
+  Duration? baseFoldWindow,
+}) async {
+  final persistence = MemoryPersistenceService();
+  final store = MemoryLocalStore();
+  final t0 = HLC.now('producer');
+  final t1 = t0.increment();
+  final ops = [
+    DeltaOp(
+      id: 'op-parent',
+      hlcTimestamp: t0.pack(),
+      delta: GoalDelta(
+        id: 'parent',
+        text: 'Parent',
+        logEntry: AddParentLogEntry(
+          id: 'add-grandparent',
+          creationTime: DateTime(2026, 12, 1),
+          parentId: 'unloaded-grandparent',
+        ),
+      ),
+    ),
+    DeltaOp(
+      id: 'op-child',
+      hlcTimestamp: t1.pack(),
+      delta: GoalDelta(
+        id: 'child',
+        text: 'Child',
+        logEntry: AddParentLogEntry(
+          id: 'add-parent',
+          creationTime: DateTime(2026, 12, 1),
+          parentId: 'parent',
+        ),
+      ),
+    ),
+  ];
+  await persistence.save(ops);
+  await store.storeSyncedOps(ops);
+  store.cursor = t1.pack();
+  await persistence.settled;
+
+  final client = SyncClient(
+    persistenceService: persistence,
+    localStore: store,
+    clock: clock,
+    baseFoldWindow: baseFoldWindow,
+  );
+  await client.init();
+  await _pump(persistence, store);
+  return (client, persistence, store);
+}
+
+void main() {
+  test('loading goals into memory does not change the version', () async {
+    final (client, persistence, store) = await _client();
+    final before = client.stateVersion;
+
+    expect((await client.loadGoal('parent'))?.text, 'Parent');
+    expect((await client.loadGoal('child'))?.text, 'Child');
+    await client.loadGoal('parent');
+    await _pump(persistence, store);
+
+    expect(client.stateVersion, before);
+    client.dispose();
+  });
+
+  test('a local edit changes the version, also while it is in flight',
+      () async {
+    final (client, persistence, store) = await _client();
+    await client.loadGoal('parent');
+    final before = client.stateVersion;
+
+    final edit = client.modifyGoal(GoalDelta(id: 'parent', text: 'Edited'));
+    // The new op is in the unsynced ops before modifyGoal returns, and a
+    // goal loaded now already shows it.
+    expect(client.stateVersion, isNot(before));
+    await edit;
+    final afterEdit = client.stateVersion;
+    expect(afterEdit, greaterThan(before));
+    expect(client.stateSubject.value['parent']?.text, 'Edited');
+
+    await _pump(persistence, store);
+    expect(client.stateSubject.value['parent']?.text, 'Edited');
+    client.dispose();
+  });
+
+  test('undo and redo change the version', () async {
+    final (client, persistence, store) = await _client();
+    await client.loadGoal('parent');
+    await client.modifyGoal(GoalDelta(id: 'parent', text: 'Edited'));
+    await _pump(persistence, store);
+
+    final beforeUndo = client.stateVersion;
+    await client.undo();
+    expect(client.stateSubject.value['parent']?.text, 'Parent');
+    expect(client.stateVersion, greaterThan(beforeUndo));
+
+    final beforeRedo = client.stateVersion;
+    await client.redo();
+    expect(client.stateSubject.value['parent']?.text, 'Edited');
+    expect(client.stateVersion, greaterThan(beforeRedo));
+    client.dispose();
+  });
+
+  test('ops from another client change the version', () async {
+    final (client, persistence, store) = await _client();
+    await client.loadGoal('parent');
+    final before = client.stateVersion;
+
+    await persistence.save([
+      DeltaOp(
+        id: 'remote-edit',
+        hlcTimestamp: HLC.now('other').pack(),
+        delta: GoalDelta(id: 'parent', text: 'Remote'),
+      ),
+    ]);
+    await _pump(persistence, store);
+
+    expect(client.stateSubject.value['parent']?.text, 'Remote');
+    expect(client.stateVersion, greaterThan(before));
+    client.dispose();
+  });
+
+  test('sync and log out change the version', () async {
+    final (client, persistence, store) = await _client();
+    await client.loadGoal('parent');
+
+    final beforeSync = client.stateVersion;
+    await client.sync();
+    expect(client.stateVersion, greaterThan(beforeSync));
+
+    final beforeLogOut = client.stateVersion;
+    await client.logOut();
+    expect(client.stateSubject.value, isEmpty);
+    expect(client.stateVersion, greaterThan(beforeLogOut));
+    client.dispose();
+  });
+
+  test('folding the base does not change the version', () async {
+    var now = DateTime.now();
+    final (client, persistence, store) = await _client(
+      clock: () => now,
+      baseFoldWindow: const Duration(minutes: 2),
+    );
+    await client.loadGoal('parent');
+    await client.modifyGoal(GoalDelta(id: 'parent', text: 'Edited'));
+    await _pump(persistence, store);
+
+    final before = client.stateVersion;
+    now = now.add(const Duration(minutes: 5));
+    expect(await client.debugAdvanceBase(), isTrue);
+    await _pump(persistence, store);
+
+    expect(client.stateSubject.value['parent']?.text, 'Edited');
+    expect(client.stateVersion, before);
+    client.dispose();
+  });
+
+  test('isCurrentGoal holds for the goals the client shows now only', () async {
+    final (client, persistence, store) = await _client();
+    final watch = client.watchGoals(['parent']);
+    await client.loadGoal('parent');
+    await _pump(persistence, store);
+
+    final shown = client.stateSubject.value['parent']!;
+    expect(client.isCurrentGoal(shown), isTrue);
+    final watched = watch.currentValue['parent']!;
+    expect(client.isCurrentGoal(watched), isTrue);
+    expect(client.isCurrentGoal(shown.clone()), isFalse);
+
+    await client.modifyGoal(GoalDelta(id: 'parent', text: 'Edited'));
+    await _pump(persistence, store);
+    expect(client.isCurrentGoal(shown), isFalse);
+    expect(client.isCurrentGoal(watched), isFalse);
+    expect(client.isCurrentGoal(client.stateSubject.value['parent']!), isTrue);
+    expect(client.isCurrentGoal(watch.currentValue['parent']!), isTrue);
+
+    final unknown =
+        Goal(id: 'unknown', text: 'Unknown', creationTime: DateTime.now());
+    expect(client.isCurrentGoal(unknown), isFalse);
+    watch.dispose();
+    client.dispose();
+  });
+}
