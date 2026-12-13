@@ -89,6 +89,61 @@ Future<(SyncClient, MemoryPersistenceService, MemoryLocalStore)> _client({
 }
 
 void main() {
+  for (final usePersistence in [false, true]) {
+    test(
+        'source changes update instances and watches (persistence=$usePersistence)',
+        () async {
+      final store = MemoryLocalStore();
+      final persistence = usePersistence ? MemoryPersistenceService() : null;
+      final client =
+          SyncClient(localStore: store, persistenceService: persistence);
+      await client.init();
+      addTearDown(client.dispose);
+      await client.modifyGoal(GoalDelta(id: 'source', text: 'Old'));
+      await client.modifyGoal(GoalDelta(
+        id: 'source',
+        logEntry: CreateInstanceLogEntry(
+            id: 'instance', creationTime: DateTime.now()),
+      ));
+      await client.modifyGoal(GoalDelta(
+        id: 'instance',
+        logEntry:
+            CreateInstanceLogEntry(id: 'derived', creationTime: DateTime.now()),
+      ));
+      if (persistence != null) await _pump(persistence, store);
+      final watch = client.watchGoals(['instance', 'derived']);
+      addTearDown(watch.dispose);
+      final oldInstance = watch.currentValue['instance']!;
+      final oldDerived = watch.currentValue['derived']!;
+      await client.modifyGoal(GoalDelta(id: 'source', text: 'New'));
+      if (persistence != null) await _pump(persistence, store);
+
+      void check(String text) {
+        final fresh = client.watchGoals(['instance', 'derived']);
+        addTearDown(fresh.dispose);
+        for (final id in ['instance', 'derived']) {
+          final resident = client.stateSubject.value[id]!;
+          expect(resident.text, text, reason: id);
+          expect(watch.currentValue[id], same(resident), reason: id);
+          expect(fresh.currentValue[id], same(resident), reason: id);
+          expect(client.isCurrentGoal(resident), isTrue, reason: id);
+        }
+      }
+
+      check('New');
+      expect(client.isCurrentGoal(oldInstance), isFalse);
+      expect(client.isCurrentGoal(oldDerived), isFalse);
+      final current = watch.currentValue['instance']!;
+      await client.modifyGoal(GoalDelta(id: 'other', text: 'Other'));
+      expect(watch.currentValue['instance'], same(current));
+      await client.undo(); // unrelated edit
+      await client.undo(); // source rename
+      check('Old');
+      await client.redo();
+      check('New');
+    });
+  }
+
   for (final editedId in ['parent', 'other']) {
     test('watched parent stays current after syncing edit to $editedId',
         () async {

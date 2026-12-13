@@ -1286,13 +1286,27 @@ class SyncClient {
     }
 
     final clonedBase = _computeStateFromBase(opsToApply);
+    final fanOutIds = affectedGoalIds?.toSet();
+    final previous = stateSubject.value;
+
+    void includeDerivedInstances(Set<String> ids) {
+      var changed = true;
+      while (changed) {
+        changed = false;
+        for (final entry in [...previous.entries, ...clonedBase.entries]) {
+          final goal = entry.value;
+          if (goal is GoalInstance && ids.contains(goal.goal.id)) {
+            if (ids.add(entry.key)) changed = true;
+          }
+        }
+      }
+    }
 
     // A nested load can expose an in-flight batch before its own fanout.
     // Preserve only goals outside both this emission and every newly visible
     // operation. Pulls may mutate the base without recording loaded IDs, so
     // they remain conservative until the pull completes.
     if (affectedGoalIds != null && _syncsInFlight == 0) {
-      final previous = stateSubject.value;
       final protected = <String>{...affectedGoalIds, ..._loadedSinceEmit};
       final opsById = {for (final op in opsToApply) op.id: op};
       var safeToPreserve = true;
@@ -1322,6 +1336,12 @@ class SyncClient {
         }
       }
       if (safeToPreserve) {
+        // An instance inherits from its source object. Reusing an old
+        // instance after its source changes retains the old source as well.
+        // Propagate through chains in both projections, then fan those
+        // instances out to watches along with the directly affected goals.
+        includeDerivedInstances(protected);
+        fanOutIds!.addAll(protected);
         for (final id in clonedBase.keys.toList()) {
           if (!protected.contains(id) && previous.containsKey(id)) {
             clonedBase[id] = previous[id]!;
@@ -1330,11 +1350,13 @@ class SyncClient {
       }
     }
 
+    if (fanOutIds != null) includeDerivedInstances(fanOutIds);
+
     for (final op in opsToApply) {
       _emittedWorkingStateOpIds.add(op.id);
     }
 
-    _emitState(clonedBase, affectedGoalIds: affectedGoalIds);
+    _emitState(clonedBase, affectedGoalIds: fanOutIds);
 
     return clonedBase;
   }
