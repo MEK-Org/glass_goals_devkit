@@ -11,6 +11,53 @@ enum DocumentContentsMergeStrategy {
   keepGoalId,
 }
 
+/// Converts one legacy Markdown document, already trimmed and non-empty, into
+/// Block-Tree document blocks when it is combined with a gg-doc.
+typedef LegacyDocumentToBlocks = List<DocBlock> Function(String markdown);
+
+final _blankLines = RegExp(r'\r?\n(?:[ \t]*\r?\n)+');
+
+/// The lossless fallback for [LegacyDocumentToBlocks]: each blank-line
+/// separated run of [markdown] becomes one plain paragraph holding its text
+/// verbatim, Markdown syntax included.
+List<DocBlock> legacyDocumentToPlainParagraphs(String markdown) => [
+      for (final paragraph in markdown.split(_blankLines))
+        DocParagraph(DocRichText(paragraph)),
+    ];
+
+/// Combines non-empty documents, oldest first.
+///
+/// All-Markdown documents keep the legacy trim and blank-line join. Once any
+/// document is a Block-Tree document the result is one canonical gg-doc:
+/// gg-doc blocks are concatenated as they are, and each Markdown document that
+/// is not blank after trimming becomes blocks via [legacyToBlocks] or
+/// [legacyDocumentToPlainParagraphs]. A gg-doc that cannot be read throws
+/// rather than be merged as text.
+String _combineDocuments(
+  List<String> documents,
+  LegacyDocumentToBlocks? legacyToBlocks,
+) {
+  final decoded = [
+    for (final document in documents) tryDecodeBlockTreeDocument(document),
+  ];
+  if (decoded.every((document) => document == null)) {
+    return documents.map((document) => document.trim()).join('\n\n');
+  }
+  final blocks = <DocBlock>[];
+  for (var i = 0; i < documents.length; i++) {
+    final document = decoded[i];
+    if (document != null) {
+      blocks.addAll(document.blocks);
+      continue;
+    }
+    final markdown = documents[i].trim();
+    if (markdown.isEmpty) continue;
+    final convert = legacyToBlocks ?? legacyDocumentToPlainParagraphs;
+    blocks.addAll(convert(markdown));
+  }
+  return encodeBlocks(blocks);
+}
+
 /// A deterministic, single-batch plan for merging two or more goals.
 ///
 /// The caller supplies the selected goals' materialized documents and operation
@@ -96,6 +143,13 @@ List<String>? _rewrittenPath(
 /// Goals are sorted by creation time, then id, so selection order never affects
 /// the survivor. The returned deltas are intended to be passed as one
 /// `SyncClient.modifyGoals` batch by the caller.
+///
+/// [DocumentContentsMergeStrategy.combine] joins legacy Markdown documents
+/// with blank lines; when any document is a Block-Tree document (gg-doc) it
+/// produces one gg-doc, converting Markdown documents with [legacyToBlocks]
+/// (default [legacyDocumentToPlainParagraphs]). It throws a
+/// [BlockTreeDocumentException] when a gg-doc is invalid or newer than v1, or
+/// when [legacyToBlocks] returns invalid blocks.
 GoalMergePlan planGoalMerge({
   required List<Goal> goals,
   Map<String, String> documentContents = const {},
@@ -105,6 +159,7 @@ GoalMergePlan planGoalMerge({
   String? documentContentsGoalId,
   DateTime? now,
   String Function()? newId,
+  LegacyDocumentToBlocks? legacyToBlocks,
 }) {
   final ids = <String>{};
   for (final goal in goals) {
@@ -162,8 +217,10 @@ GoalMergePlan planGoalMerge({
   final String mergedDocument;
   switch (documentContentsStrategy) {
     case DocumentContentsMergeStrategy.combine:
-      mergedDocument =
-          nonEmptyDocuments.map((entry) => entry.text.trim()).join('\n\n');
+      mergedDocument = _combineDocuments(
+        [for (final entry in nonEmptyDocuments) entry.text],
+        legacyToBlocks,
+      );
     case DocumentContentsMergeStrategy.keepOldest:
       mergedDocument = documentContents[survivingGoal.id] ?? '';
     case DocumentContentsMergeStrategy.keepNewest:

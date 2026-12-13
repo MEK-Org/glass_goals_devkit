@@ -1,3 +1,4 @@
 test-env/
 test-package.sh
 *.tgz
+scripts/

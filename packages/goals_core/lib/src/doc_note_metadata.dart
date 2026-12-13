@@ -106,6 +106,9 @@ class DocNoteLogEntryModule implements LogEntryModule {
       if (type == DOC_NOTE_ENTRY_TYPE || type == DOC_NOTE_ALIAS_ENTRY_TYPE) {
         return DocNoteLogEntry.fromJsonMap(json, version);
       }
+      if (type == DOC_SHOWN_SOURCES_ENTRY_TYPE) {
+        return DocShownSourcesLogEntry.fromJsonMap(json, version);
+      }
     }
     return null;
   }

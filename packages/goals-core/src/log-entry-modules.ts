@@ -13,6 +13,10 @@ import {
   reporterGoalLogEntryFromWire, reporterGoalLogEntryToWire,
   type CaseGoalLogEntry, type CitationShortNameLogEntry, type ReporterGoalLogEntry,
 } from "./case-metadata";
+import {
+  docShownSourcesLogEntryFromWire, docShownSourcesLogEntryToWire,
+  type DocShownSourcesLogEntry,
+} from "./doc-source-metadata";
 
 let registered = false;
 
@@ -39,6 +43,11 @@ export function registerCoreLogEntryModules(): void {
     wireTypes: ["cSN"], types: ["cSN"],
     fromWire: (wire) => citationShortNameLogEntryFromWire(wire)!,
     toWire: (entry) => citationShortNameLogEntryToWire(entry as CitationShortNameLogEntry),
+  });
+  registerLogEntryModule({
+    wireTypes: ["dSS"], types: ["dSS"],
+    fromWire: (wire) => docShownSourcesLogEntryFromWire(wire)!,
+    toWire: (entry) => docShownSourcesLogEntryToWire(entry as DocShownSourcesLogEntry),
   });
   const courseFields = {
     classesFolderGoalId: "cfGI", textbookGoalId: "tGI",
