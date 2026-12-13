@@ -1,3 +1,4 @@
+import 'package:goals_core/model.dart' show Goal;
 import 'package:goals_core/sync.dart';
 import 'package:test/test.dart';
 
