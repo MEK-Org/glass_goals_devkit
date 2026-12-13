@@ -1,6 +1,6 @@
 import 'dart:async' show StreamSubscription, Timer;
 import 'dart:math' as math;
-import 'dart:ui' show Color;
+import 'dart:ui' show Color, FontWeight, Offset, Shadow;
 
 import 'package:fade_shimmer/fade_shimmer.dart' show FadeShimmer;
 import 'package:flutter/material.dart'
@@ -48,6 +48,7 @@ import 'package:flutter/widgets.dart'
         GestureDetector,
         GlobalKey,
         Icon,
+        IconTheme,
         LayoutBuilder,
         MainAxisSize,
         MediaQuery,
@@ -59,6 +60,7 @@ import 'package:flutter/widgets.dart'
         SizedBox,
         State,
         StatefulWidget,
+        StatelessWidget,
         TapUpDetails,
         Text,
         ValueKey,
@@ -161,6 +163,9 @@ class Breadcrumb extends StatefulWidget {
   /// crumbs in between.
   final GoalPath? displayedPathRowPath;
 
+  /// Optional override for applying a `>` displayed-path pick (glass_goals#562).
+  final ValueChanged<GoalPath?>? onSelectDisplayedPath;
+
   /// What Enter in an [editable] crumb does once its name is saved, while
   /// the crumb still holds the typing focus: the containing row's own Enter
   /// action, as Enter in a row's single name runs it (glass_goals#538). A
@@ -180,6 +185,7 @@ class Breadcrumb extends StatefulWidget {
     this.onEditingChanged,
     this.onModifierTap,
     this.displayedPathRowPath,
+    this.onSelectDisplayedPath,
     this.onSubmitted,
   });
 
@@ -466,6 +472,7 @@ class _BreadcrumbState extends State<Breadcrumb> {
       _pathSearch.configure(
         builder: GoalWidgetsContext.of(context).displayedPathSearchBuilder,
         rowPath: widget.displayedPathRowPath,
+        onSelectPath: widget.onSelectDisplayedPath,
       );
       child = _pathSearch.wrap(
         GoalNameField(
@@ -567,6 +574,9 @@ class PathBreadcrumb extends StatefulWidget {
 
   final GoalPath renderedPath;
   final GoalPath contextPath;
+
+  /// The style the whole path reads in: its crumbs and, taking its weight,
+  /// the `…` it folds into and the `>` between crumbs (glass_goals#562).
   final TextStyle? style;
   final VoidCallback? onRemove;
   final bool allowTappingCrumbs;
@@ -590,6 +600,9 @@ class PathBreadcrumb extends StatefulWidget {
   /// only the last crumb takes `>`.
   final GoalPath? displayedPathRowPath;
 
+  /// Optional override for applying a `>` displayed-path pick (glass_goals#562).
+  final ValueChanged<GoalPath?>? onSelectDisplayedPath;
+
   /// What Enter in an [editableCrumbs] crumb does after saving its name:
   /// the row's own Enter action (glass_goals#538); see
   /// [Breadcrumb.onSubmitted].
@@ -608,6 +621,7 @@ class PathBreadcrumb extends StatefulWidget {
     this.onCrumbEditingChanged,
     this.onCrumbModifierTap,
     this.displayedPathRowPath,
+    this.onSelectDisplayedPath,
     this.onCrumbSubmitted,
   });
 
@@ -683,9 +697,10 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
     final goalMap =
         GoalWidgetsContext.of(context).syncClient.stateSubject.value;
     final defaultStyle = DefaultTextStyle.of(context).style;
-    final crumbStyle = defaultStyle.merge((widget.style ?? const TextStyle())
-        .copyWith(decoration: TextDecoration.underline));
     return List.generate(widget.renderedPath.length, (index) {
+      final crumbStyle = defaultStyle.merge(
+          (widget.style ?? const TextStyle())
+              .copyWith(decoration: TextDecoration.underline));
       final shouldAbbreviate = switch (widget.abbreviationStrategy) {
         CrumbAbbreviationStrategy.none => false,
         CrumbAbbreviationStrategy.show_last =>
@@ -776,6 +791,10 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
                         (index == 0 || index == pathLength - 1)
                     ? widget.displayedPathRowPath
                     : null,
+                onSelectDisplayedPath: widget.editableCrumbs &&
+                        (index == 0 || index == pathLength - 1)
+                    ? widget.onSelectDisplayedPath
+                    : null,
                 onSubmitted:
                     widget.editableCrumbs ? widget.onCrumbSubmitted : null,
               ));
@@ -784,9 +803,9 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
             void addOmission(List<int> omittedIndices) {
               plan.add((crumb: null, omitted: omittedIndices));
               if (omittedIndices.isEmpty) {
-                widgets.add(const SizedBox(
+                widgets.add(SizedBox(
                   width: _omissionWidth,
-                  child: Text('…', maxLines: 1),
+                  child: Text('…', maxLines: 1, style: _foldStyle(widget.style)),
                 ));
                 return;
               }
@@ -802,7 +821,7 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
 
             void addChevron() {
               plan.add((crumb: null, omitted: null));
-              widgets.add(const Icon(Icons.chevron_right));
+              widgets.add(_PathChevron(style: widget.style));
             }
 
             if (frozenPlan != null) {
@@ -827,7 +846,9 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
               final draftPainter = TextPainter(
                 text: TextSpan(
                   text: _editingDraft ?? '',
-                  style: DefaultTextStyle.of(context).style.merge(widget.style),
+                  style: DefaultTextStyle.of(context)
+                      .style
+                      .merge(widget.style),
                 ),
                 textDirection: Directionality.of(context),
                 textScaler: MediaQuery.textScalerOf(context),
@@ -954,6 +975,42 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
       );
     }
     return content;
+  }
+}
+
+/// The `…` a [PathBreadcrumb] folds crumbs into keeps its size but takes the
+/// weight of the path's style, so it reads bold in a bold title
+/// (glass_goals#562).
+TextStyle? _foldStyle(TextStyle? style) =>
+    style?.fontWeight == null ? null : TextStyle(fontWeight: style!.fontWeight);
+
+/// The `>` between two crumbs of a [PathBreadcrumb]. A path whose [style] is
+/// bold, as a card's title is (glass_goals#562), draws it bold too: the icon
+/// font has one weight, so its stroke is thickened by half a pixel each way.
+class _PathChevron extends StatelessWidget {
+  final TextStyle? style;
+
+  const _PathChevron({this.style});
+
+  @override
+  Widget build(BuildContext context) {
+    final weight = style?.fontWeight;
+    if (weight == null || weight.value < FontWeight.w600.value) {
+      return const Icon(Icons.chevron_right);
+    }
+    final color = IconTheme.of(context).color ?? const Color(0xFF000000);
+    return Icon(
+      Icons.chevron_right,
+      shadows: [
+        for (final offset in const [
+          Offset(-0.5, 0),
+          Offset(0.5, 0),
+          Offset(0, -0.5),
+          Offset(0, 0.5),
+        ])
+          Shadow(color: color, offset: offset),
+      ],
+    );
   }
 }
 
@@ -1160,9 +1217,9 @@ class _OmittedBreadcrumbsEllipsisState
         child: MouseRegion(
           onEnter: (_) => _onTargetEnter(),
           onExit: (_) => _onTargetExit(),
-          child: const SizedBox(
+          child: SizedBox(
             width: _PathBreadcrumbState._omissionWidth,
-            child: Text('…', maxLines: 1),
+            child: Text('…', maxLines: 1, style: _foldStyle(widget.style)),
           ),
         ),
       ),
