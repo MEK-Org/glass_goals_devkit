@@ -8,9 +8,7 @@ import { SyncClient } from "./sync-client";
  * over unsynced ops, the first `loadGoal` of a resident child takes the
  * empty indexed-op path.
  *
- * The Dart client is fixed in the same PR. The TypeScript fix is tracked
- * separately, so the first-read expectation is marked `it.fails`: it records
- * that TypeScript reproduces today and must be flipped to `it` with the fix.
+ * Both clients should return the resident goal on the first read.
  */
 async function reloadOverUnsyncedOps() {
   const writer = new SyncClient();
@@ -61,12 +59,14 @@ describe("first loadGoal of a goal with only unsynced ops (#91)", () => {
     writer.dispose();
   });
 
-  it.fails("returns the resident child on the first read", async () => {
+  it("returns the resident child on the first read", async () => {
     const { writer, reader } = await reloadOverUnsyncedOps();
     await reader.loadGoal("ch3");
     try {
       const first = await reader.loadGoal("source");
       expect(first?.id).toBe("source");
+      expect(first).toBe(reader.stateSubject.value.get("source"));
+      expect(await reader.loadGoal("source")).toBe(first);
     } finally {
       reader.dispose();
       writer.dispose();
