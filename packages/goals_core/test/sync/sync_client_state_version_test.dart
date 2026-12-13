@@ -113,6 +113,61 @@ void main() {
     });
   }
 
+  for (final scenario in ['local', 'remote', 'load', 'fold-load']) {
+    test('unaffected watch stays current without emissions after $scenario',
+        () async {
+      var now = DateTime.now();
+      final (client, persistence, store) = await _client(
+        clock: () => now,
+        baseFoldWindow: const Duration(minutes: 2),
+      );
+      await client.loadGoal('parent');
+      if (scenario == 'local' || scenario == 'remote') {
+        await client.loadGoal('other');
+      }
+      await client.modifyGoal(GoalDelta(id: 'parent', text: 'Edited parent'));
+      await _pump(persistence, store);
+      final watch = client.watchGoals(['parent']);
+      final original = watch.currentValue['parent']!;
+      var emissions = 0;
+      final subscription = watch.stream.listen((_) => emissions++);
+      await Future<void>.delayed(Duration.zero);
+      final initialEmissions = emissions;
+      if (scenario == 'fold-load') {
+        now = now.add(const Duration(minutes: 5));
+        expect(await client.debugAdvanceBase(), isTrue);
+        await _pump(persistence, store);
+      }
+      final version = client.stateVersion;
+      if (scenario == 'local') {
+        await client.modifyGoal(GoalDelta(id: 'other', text: 'Local other'));
+      } else if (scenario == 'remote') {
+        await persistence.save([
+          DeltaOp(
+            id: 'remote-other-watch',
+            hlcTimestamp: HLC.now('remote').pack(),
+            delta: GoalDelta(id: 'other', text: 'Remote other'),
+          )
+        ]);
+        await _pump(persistence, store);
+      } else {
+        await client.loadGoal('other');
+        expect(client.stateVersion, version);
+      }
+      await Future<void>.delayed(Duration.zero);
+      final fresh = client.watchGoals(['parent']);
+      expect(client.stateSubject.value['parent'], same(original));
+      expect(watch.currentValue['parent'], same(original));
+      expect(fresh.currentValue['parent'], same(original));
+      expect(client.isCurrentGoal(original), isTrue);
+      expect(emissions, initialEmissions);
+      await subscription.cancel();
+      fresh.dispose();
+      watch.dispose();
+      client.dispose();
+    });
+  }
+
   test('loading goals into memory does not change the version', () async {
     final (client, persistence, store) = await _client();
     final before = client.stateVersion;
@@ -236,12 +291,8 @@ void main() {
     expect(client.isCurrentGoal(watched), isFalse);
     expect(client.isCurrentGoal(client.stateSubject.value['parent']!), isTrue);
     final watchedAfterEdit = watch.currentValue['parent']!;
-    final residentAfterEdit = client.stateSubject.value['parent']!;
     expect(watchedAfterEdit.text, 'Edited');
-    // Separate projections can have equal content without sharing identity.
-    // In that case, conservatively skip caching the watch projection.
-    expect(client.isCurrentGoal(watchedAfterEdit),
-        identical(watchedAfterEdit, residentAfterEdit));
+    expect(client.isCurrentGoal(watchedAfterEdit), isTrue);
 
     final unknown =
         Goal(id: 'unknown', text: 'Unknown', creationTime: DateTime.now());

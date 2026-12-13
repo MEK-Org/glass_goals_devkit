@@ -338,6 +338,8 @@ class SyncClient {
           _computeAndEmitUnsyncedState(
             "remote ops received",
             affectedGoalIds: affectedIds,
+            coveredOpIds: ops.map((op) => op.id).toSet(),
+            ownRemoteBatch: true,
           );
         } finally {
           _remoteBatchesInFlight--;
@@ -1189,6 +1191,8 @@ class SyncClient {
     _computeAndEmitUnsyncedState(
       "new unsynced ops, after goal loads",
       affectedGoalIds: affectedGoalIds,
+      coveredOpIds: newOps.map((op) => op.id).toSet(),
+      ownLocalChange: true,
     );
     _perfLog('emit (post-load) ${_ms(phaseSw)}');
 
@@ -1275,6 +1279,9 @@ class SyncClient {
     String trigger, {
     Set<String>? affectedGoalIds,
     bool loadOnly = false,
+    Set<String> coveredOpIds = const {},
+    bool ownLocalChange = false,
+    bool ownRemoteBatch = false,
   }) {
     _logger?.log('_computeAndEmitUnsyncedState: $trigger');
     final opsToApply = [..._workingOps.values, ...localStore.getUnsyncedOps()];
@@ -1287,6 +1294,27 @@ class SyncClient {
     }
 
     final clonedBase = _computeStateFromBase(opsToApply);
+
+    // Preserve unaffected identities only when this scope accounts for every
+    // new operation and no other change can have updated the base. Otherwise
+    // a concurrent pull or batch may already be visible in the new projection.
+    final canPreserve = affectedGoalIds != null &&
+        _syncsInFlight == 0 &&
+        _localChangesInFlight == (ownLocalChange ? 1 : 0) &&
+        _remoteBatchesInFlight == (ownRemoteBatch ? 1 : 0) &&
+        opsToApply.every((op) =>
+            _emittedWorkingStateOpIds.contains(op.id) ||
+            coveredOpIds.contains(op.id));
+    if (canPreserve) {
+      final previous = stateSubject.value;
+      for (final id in clonedBase.keys.toList()) {
+        if (!affectedGoalIds.contains(id) &&
+            !_loadedSinceEmit.contains(id) &&
+            previous.containsKey(id)) {
+          clonedBase[id] = previous[id]!;
+        }
+      }
+    }
 
     for (final op in opsToApply) {
       _emittedWorkingStateOpIds.add(op.id);
@@ -1862,6 +1890,7 @@ class SyncClient {
     final newState = _computeAndEmitUnsyncedState(
       'loadGoal',
       affectedGoalIds: affectedIds,
+      coveredOpIds: opsToApply.map((op) => op.id).toSet(),
       loadOnly: true,
     );
     _goalLoadState[goalId] = _GoalLoadState.fullyLoaded;
