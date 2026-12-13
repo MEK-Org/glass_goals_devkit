@@ -60,12 +60,17 @@ class SyncClient {
 
   int _stateVersion = 0;
 
+  // A load may publish pending local, remote, or pulled changes before the
+  // operation responsible for them reaches its own state emission.
+  int _localChangesInFlight = 0;
+  int _syncsInFlight = 0;
+
   /// Changes whenever the goals this client shows may have changed: a local
   /// edit, undo or redo, ops from the server, a sync, or logging out. It
   /// changes as soon as such a change starts, before it is emitted, and
-  /// again when it is. Loading a goal into memory, evicting it and folding
-  /// the base leave it alone: they change which goals are resident and
-  /// which [Goal] instances hold them, not what any goal says.
+  /// again when it is. A plain load, eviction or base fold leaves it alone.
+  /// A load overlapping a mutation may also advance it conservatively,
+  /// because the load can expose that mutation before its own emission.
   ///
   /// Anything computed from the state while this stayed the same can be
   /// reused until it changes. A goal map handed in from elsewhere may be
@@ -379,6 +384,7 @@ class SyncClient {
     final unsyncedOps = [...localStore.getUnsyncedOps(), ...opMap.values];
 
     localStore.setUnsyncedOps(unsyncedOps);
+    if (opMap.isNotEmpty) _bumpStateVersion();
     _push();
   }
 
@@ -1106,6 +1112,15 @@ class SyncClient {
   }
 
   Future<void> _handleNewUnsyncedOps(Iterable<Op> newOps) async {
+    _localChangesInFlight++;
+    try {
+      await _applyNewUnsyncedOps(newOps);
+    } finally {
+      _localChangesInFlight--;
+    }
+  }
+
+  Future<void> _applyNewUnsyncedOps(Iterable<Op> newOps) async {
     _logger?.log("_handleNewUnsyncedOps");
     final totalSw = Stopwatch()..start();
 
@@ -1249,18 +1264,23 @@ class SyncClient {
     return null;
   }
 
-  /// [loadOnly] marks the emission of [loadGoal]: it adds a stored goal to
-  /// memory and changes nothing any goal says, so it leaves [stateVersion]
-  /// alone.
+  /// A plain load leaves the version alone. During an in-flight mutation,
+  /// however, the projection can reveal that mutation before its own emit.
   Map<String, Goal> _computeAndEmitUnsyncedState(
     String trigger, {
     Set<String>? affectedGoalIds,
     bool loadOnly = false,
   }) {
     _logger?.log('_computeAndEmitUnsyncedState: $trigger');
-    if (!loadOnly) _bumpStateVersion();
-
     final opsToApply = [..._workingOps.values, ...localStore.getUnsyncedOps()];
+    if (!loadOnly ||
+        _localChangesInFlight > 0 ||
+        _remoteBatchesInFlight > 0 ||
+        _syncsInFlight > 0 ||
+        opsToApply.any((op) => !_emittedWorkingStateOpIds.contains(op.id))) {
+      _bumpStateVersion();
+    }
+
     final clonedBase = _computeStateFromBase(opsToApply);
 
     for (final op in opsToApply) {
@@ -2092,6 +2112,7 @@ class SyncClient {
     final currentSyncFuture = syncFuture;
     final syncCompleter = Completer<void>();
     syncFuture = syncCompleter.future;
+    _syncsInFlight++;
     try {
       await currentSyncFuture;
 
@@ -2108,6 +2129,7 @@ class SyncClient {
 
       _computeAndEmitUnsyncedState("sync");
     } finally {
+      _syncsInFlight--;
       syncCompleter.complete();
     }
   }
