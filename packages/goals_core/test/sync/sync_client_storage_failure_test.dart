@@ -1,0 +1,409 @@
+// glass_goals#496: a batch the local store fails to store must not let a
+// later batch move the cursor past it. Storage fails closed, and the client
+// re-fetches from the store cursor at most twice before it halts and reports
+// the error; a manual retry resumes it.
+//
+// The recovery API is reached through `dynamic` so this file also compiles
+// against a SyncClient without it, where these tests fail on behavior.
+import 'dart:async';
+
+import 'package:collection/collection.dart';
+import 'package:goals_core/sync.dart';
+import 'package:hlc/hlc.dart';
+import 'package:test/test.dart';
+
+final _t0 = DateTime.utc(2026, 1, 1);
+var _opCount = 0;
+
+String _nextHlc() => HLC(
+        timestamp: _t0.millisecondsSinceEpoch + (++_opCount) * 1000,
+        count: 0,
+        node: 'server')
+    .pack();
+
+DeltaOp _textOp(String id, String goalId, String text) => DeltaOp(
+    id: id,
+    hlcTimestamp: _nextHlc(),
+    delta: GoalDelta(id: goalId, text: text));
+
+dynamic _api(SyncClient client) => client;
+
+/// A server that keeps every op and counts loads; loads can be held.
+class _FakeServer implements PersistenceService {
+  final history = <Op>[];
+  final _controller = StreamController<(Iterable<Op>, String)>.broadcast();
+  int loadCount = 0;
+  Future<void>? loadGate;
+
+  _FakeServer(Iterable<Op> seed) {
+    history.addAll(seed);
+  }
+
+  @override
+  Future<void> save(Iterable<Op> ops) async {
+    history.addAll(ops);
+  }
+
+  @override
+  Future<LoadOpsResp> load({String? cursor, int? limit}) async {
+    loadCount++;
+    final gate = loadGate;
+    if (gate != null) await gate;
+    final ops = history
+        .where((op) => cursor == null || op.hlcTimestamp.compareTo(cursor) > 0)
+        .sorted((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp))
+        .take(limit ?? 1 << 30)
+        .toList();
+    return LoadOpsResp(
+        ops: ops, cursor: ops.isEmpty ? cursor : ops.last.hlcTimestamp);
+  }
+
+  @override
+  Future<String?> loadString(String entryId) async => null;
+
+  @override
+  Future<int> count({String? cursor}) async => history.length;
+
+  @override
+  Stream<(Iterable<Op>, String)> stream(String? cursor) => _controller.stream;
+
+  /// Publishes a new batch to the live stream.
+  void deliver(List<Op> ops) {
+    history.addAll(ops);
+    _controller.add((ops, ops.last.hlcTimestamp));
+  }
+}
+
+/// Fails to store any batch holding [failOpId], [failuresLeft] times, and
+/// records every cursor write that covers a [watched] op not yet stored.
+class _FaultyRepository extends MemorySyncRepository {
+  String? failOpId;
+  int failuresLeft = 0;
+  int failures = 0;
+  final stored = <String>{};
+  final watched = <Op>[];
+  final leapfrogs = <String>[];
+
+  @override
+  Future<void> storeSyncedOps(Iterable<Op> ops) async {
+    final batch = ops.toList();
+    if (failuresLeft > 0 && batch.any((op) => op.id == failOpId)) {
+      failuresLeft--;
+      failures++;
+      throw StateError('disk full');
+    }
+    await super.storeSyncedOps(batch);
+    stored.addAll(batch.map((op) => op.id));
+  }
+
+  @override
+  set cursor(String? value) {
+    if (value != null) {
+      for (final op in watched) {
+        if (op.hlcTimestamp.compareTo(value) <= 0 && !stored.contains(op.id)) {
+          leapfrogs.add('cursor $value passed unstored ${op.id}');
+        }
+      }
+    }
+    super.cursor = value;
+  }
+}
+
+const _forever = 1 << 30;
+
+Future<void> _flush() async {
+  for (var i = 0; i < 20; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+Future<void> _waitFor(FutureOr<bool> Function() condition, String what,
+    {Duration timeout = const Duration(seconds: 2)}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!await condition()) {
+    if (DateTime.now().isAfter(deadline)) {
+      fail('Timed out waiting for $what');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+  }
+}
+
+/// A restart that reads only the local store: no server to fill gaps.
+Future<Map<String, String?>> _offlineTexts(
+    MemorySyncRepository repo, List<String> goalIds) async {
+  final client = SyncClient(localStore: CachingLocalStore(repo: repo));
+  await client.init();
+  final texts = <String, String?>{};
+  for (final goalId in goalIds) {
+    texts[goalId] = (await client.loadGoal(goalId))?.text;
+  }
+  client.dispose();
+  return texts;
+}
+
+class _Setup {
+  final _FakeServer server;
+  final _FaultyRepository repo;
+  final CachingLocalStore store;
+  final SyncClient client;
+  final String seedCursor;
+  _Setup(this.server, this.repo, this.store, this.client, this.seedCursor);
+}
+
+Future<_Setup> _setUp({Duration? baseFoldWindow}) async {
+  final seed = _textOp('s0', 'g', 'zero');
+  final server = _FakeServer([seed]);
+  final repo = _FaultyRepository();
+  final store = CachingLocalStore(repo: repo);
+  final client = SyncClient(
+    persistenceService: server,
+    localStore: store,
+    baseFoldWindow: baseFoldWindow,
+    clock: baseFoldWindow == null
+        ? null
+        : () => _t0.add(const Duration(hours: 1)),
+  );
+  await client.init();
+  await store.settled();
+  expect(repo.cursor, equals(seed.hlcTimestamp));
+  return _Setup(server, repo, store, client, seed.hlcTimestamp);
+}
+
+List<String> _storedIds(_FaultyRepository repo) =>
+    ['s0', 'b1', 'b2', 'b3', 'b4'].where(repo.stored.contains).toList();
+
+void main() {
+  group('SyncClient storage failure recovery (glass_goals#496)', () {
+    for (final failures in [1, 2]) {
+      test(
+          'recovers from a batch that fails to store $failures time(s) '
+          'without moving the cursor past it', () async {
+        final s = await _setUp();
+        final loadsBefore = s.server.loadCount;
+        final b1 = _textOp('b1', 'g', 'one');
+        final b2 = _textOp('b2', 'h', 'two');
+        s.repo
+          ..failOpId = b1.id
+          ..failuresLeft = failures
+          ..watched.add(b1);
+
+        s.server.deliver([b1]);
+        s.server.deliver([b2]);
+        await _flush();
+        expect(s.repo.leapfrogs, isEmpty,
+            reason: 'a later batch moved the cursor past the failed one');
+
+        await _waitFor(() => s.repo.stored.contains(b1.id),
+            'the failed batch to be stored by a re-fetch');
+        await _waitFor(() => _api(s.client).isRecoveringSync == false,
+            'recovery to end');
+        await s.store.settled();
+
+        expect(s.repo.failures, equals(failures));
+        final refetches = s.server.loadCount - loadsBefore;
+        expect(refetches, inInclusiveRange(1, 2));
+        expect(s.repo.leapfrogs, isEmpty);
+        expect(_storedIds(s.repo), equals(['s0', 'b1', 'b2']));
+        expect(s.repo.cursor, equals(b2.hlcTimestamp));
+        expect(_api(s.client).syncError, isNull);
+        expect(_api(s.client).syncErrorStream.value, isNull);
+        expect(_api(s.client).isSyncHalted, isFalse);
+        expect(s.client.stateSubject.value['g']?.text, equals('one'));
+
+        // The live stream resumes.
+        final b3 = _textOp('b3', 'g', 'three');
+        s.server.deliver([b3]);
+        await _waitFor(() => s.repo.cursor == b3.hlcTimestamp,
+            'the live batch to be stored');
+        s.client.dispose();
+
+        // A restart sees the failed batch's ops and the later ones.
+        expect(await _offlineTexts(s.repo, ['g', 'h']),
+            equals({'g': 'three', 'h': 'two'}));
+      });
+    }
+
+    test('halts after two re-fetches when storage keeps failing', () async {
+      final s = await _setUp(baseFoldWindow: const Duration(minutes: 1));
+      final loadsBefore = s.server.loadCount;
+      final b1 = _textOp('b1', 'g', 'one');
+      final b2 = _textOp('b2', 'h', 'two');
+      s.repo
+        ..failOpId = b1.id
+        ..failuresLeft = _forever
+        ..watched.add(b1);
+
+      s.server.deliver([b1]);
+      s.server.deliver([b2]);
+      await _flush();
+      expect(s.repo.leapfrogs, isEmpty,
+          reason: 'a later batch moved the cursor past the failed one');
+      expect(s.repo.cursor, equals(s.seedCursor));
+
+      await _waitFor(
+          () => _api(s.client).isSyncHalted == true, 'the client to halt');
+      expect(s.server.loadCount - loadsBefore, equals(2));
+      expect(s.repo.failures, equals(3));
+      expect(s.repo.cursor, equals(s.seedCursor));
+      expect(_storedIds(s.repo), equals(['s0']));
+
+      // Later live batches neither move the cursor nor trigger reads.
+      s.server.deliver([_textOp('b3', 'g', 'three')]);
+      await _flush();
+      expect(s.repo.cursor, equals(s.seedCursor));
+      expect(s.server.loadCount - loadsBefore, equals(2));
+
+      await expectLater(s.store.settled(),
+          throwsA(predicate((e) => '$e'.contains('disk full'))));
+      expect('${_api(s.client).syncError}', contains('disk full'));
+      expect('${_api(s.client).syncErrorStream.value}', contains('disk full'));
+
+      // The base fold keeps the unstored ops in memory.
+      expect(await s.client.debugAdvanceBase(), isFalse);
+      expect(s.client.stateSubject.value['g']?.text, equals('one'));
+      expect(s.client.stateSubject.isClosed, isFalse);
+      expect(s.repo.leapfrogs, isEmpty);
+      s.client.dispose();
+    });
+
+    test('resumes on a manual retry once storage works again', () async {
+      final s = await _setUp();
+      final b1 = _textOp('b1', 'g', 'one');
+      final b2 = _textOp('b2', 'h', 'two');
+      s.repo
+        ..failOpId = b1.id
+        ..failuresLeft = _forever
+        ..watched.add(b1);
+      s.server.deliver([b1]);
+      s.server.deliver([b2]);
+      await _waitFor(
+          () => _api(s.client).isSyncHalted == true, 'the client to halt');
+
+      // A sync while halted is one clean pull, not a retry storm.
+      final loadsBeforeSync = s.server.loadCount;
+      await expectLater(s.client.sync(), throwsA(anything));
+      expect(s.server.loadCount - loadsBeforeSync, equals(1));
+      expect(_api(s.client).isSyncHalted, isTrue);
+
+      s.repo.failuresLeft = 0;
+      expect(await _api(s.client).retrySync(), isTrue);
+      await s.store.settled();
+      expect(_storedIds(s.repo), equals(['s0', 'b1', 'b2']));
+      expect(s.repo.cursor, equals(b2.hlcTimestamp));
+      expect(_api(s.client).syncError, isNull);
+      expect(_api(s.client).isSyncHalted, isFalse);
+
+      final b3 = _textOp('b3', 'g', 'three');
+      s.server.deliver([b3]);
+      await _waitFor(() => s.repo.cursor == b3.hlcTimestamp,
+          'the live stream to resume');
+      await s.client.sync();
+      s.client.dispose();
+      expect(s.repo.leapfrogs, isEmpty);
+
+      expect(await _offlineTexts(s.repo, ['g', 'h']),
+          equals({'g': 'three', 'h': 'two'}));
+    });
+
+    test('takes in a batch holding orphan and non-delta toggles', () async {
+      final s = await _setUp();
+      final delta = _textOp('b1', 'g', 'kept');
+      final orphan =
+          DisableOp(id: 't1', hlcTimestamp: _nextHlc(), opId: 'never-stored');
+      final toggleOfToggle =
+          EnableOp(id: 't2', hlcTimestamp: _nextHlc(), opId: 't1');
+      final sibling = _textOp('b2', 'h', 'later');
+
+      s.server.deliver([delta, orphan, toggleOfToggle, sibling]);
+      await _waitFor(() => s.repo.cursor == sibling.hlcTimestamp,
+          'the mixed batch to be stored');
+      await s.store.settled();
+      expect((s.store as dynamic).storageError, isNull);
+      expect(_api(s.client).isSyncHalted, isFalse);
+      s.client.dispose();
+
+      expect(await _offlineTexts(s.repo, ['g', 'h']),
+          equals({'g': 'kept', 'h': 'later'}));
+    });
+
+    test('disposes cleanly while a re-fetch is running', () async {
+      final s = await _setUp();
+      s.repo
+        ..failOpId = 'b1'
+        ..failuresLeft = _forever;
+      final gate = Completer<void>();
+      s.server.loadGate = gate.future;
+      s.server.deliver([_textOp('b1', 'g', 'one')]);
+      await _waitFor(() => _api(s.client).isRecoveringSync == true,
+          'a re-fetch to start');
+
+      s.client.dispose();
+      gate.complete();
+      await _flush();
+      expect(_api(s.client).isRecoveringSync, isFalse);
+      expect(_api(s.client).isSyncHalted, isFalse);
+    });
+
+    test('logs out cleanly while halted and while a re-fetch is running',
+        () async {
+      final s = await _setUp();
+      s.repo
+        ..failOpId = 'b1'
+        ..failuresLeft = _forever;
+      s.server.deliver([_textOp('b1', 'g', 'one')]);
+      await _waitFor(
+          () => _api(s.client).isSyncHalted == true, 'the client to halt');
+
+      await s.client.logOut();
+      expect(_api(s.client).isSyncHalted, isFalse);
+      expect(_api(s.client).syncError, isNull);
+      expect((s.store as dynamic).storageError, isNull);
+
+      // The cleared store pulls everything again. Then fail on a new batch,
+      // and log out while its re-fetch waits on the server.
+      s.repo.failOpId = 'b2';
+      await s.client.sync();
+      expect(s.repo.stored, containsAll(['s0', 'b1']));
+      final gate = Completer<void>();
+      s.server.loadGate = gate.future;
+      s.server.deliver([_textOp('b2', 'g', 'two')]);
+      await _waitFor(() => _api(s.client).isRecoveringSync == true,
+          'a re-fetch to start');
+      await s.client.logOut();
+      gate.complete();
+      await _flush();
+      expect(_api(s.client).isRecoveringSync, isFalse);
+      expect(_api(s.client).isSyncHalted, isFalse);
+      expect(_api(s.client).syncError, isNull);
+
+      s.server.loadGate = null;
+      s.repo.failuresLeft = 0;
+      await s.client.sync();
+      expect((s.store as dynamic).storageError, isNull);
+      s.client.dispose();
+    });
+  });
+
+  group('CachingLocalStore toggles without a delta target (glass_goals#496)',
+      () {
+    test('indexes the rest of a batch holding orphan and non-delta toggles',
+        () async {
+      final repo = MemorySyncRepository();
+      final store = CachingLocalStore(repo: repo);
+      final delta = _textOp('d1', 'g', 'kept');
+      final orphan =
+          DisableOp(id: 't1', hlcTimestamp: _nextHlc(), opId: 'never-stored');
+      final toggleOfToggle =
+          EnableOp(id: 't2', hlcTimestamp: _nextHlc(), opId: 't1');
+      final sibling = _textOp('d2', 'g', 'later');
+
+      await store.storeSyncedOps([delta, orphan, toggleOfToggle, sibling]);
+      await store.settled();
+
+      expect(repo.cursor, equals(sibling.hlcTimestamp));
+      final restarted = CachingLocalStore(repo: repo);
+      expect((await restarted.loadOpsForGoal('g')).map((op) => op.id),
+          unorderedEquals(['d1', 'd2']));
+    });
+  });
+}
