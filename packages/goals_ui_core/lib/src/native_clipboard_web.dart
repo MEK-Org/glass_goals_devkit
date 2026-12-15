@@ -1,6 +1,7 @@
 import 'dart:convert';
-import 'dart:html' as html;
 import 'dart:js_interop';
+
+import 'package:web/web.dart' as web;
 
 import 'native_clipboard_stub.dart' hide nativeClipboardEventsAvailable;
 
@@ -38,18 +39,18 @@ class NativeClipboardBridge {
   }) {
     _installOwnershipGuards();
     for (final MapEntry(key: type, value: listener) in _listeners.entries) {
-      html.document.addEventListener(type, listener, true);
+      web.document.addEventListener(type, listener, true.toJS);
     }
   }
 
-  // Each tear-off is a distinct closure, and dart:html wraps every distinct
-  // closure in a new JavaScript function, so removeEventListener only
-  // detaches the exact objects that were added. Hold them for dispose.
-  late final Map<String, html.EventListener> _listeners = {
-    'copy': _copy,
-    'cut': _cut,
-    'paste': _paste,
-    'keydown': _keyDown,
+  // Each .toJS conversion creates a distinct JS function, so
+  // removeEventListener only detaches the exact functions that were added.
+  // Hold them for dispose.
+  late final Map<String, web.EventListener> _listeners = {
+    'copy': _copy.toJS,
+    'cut': _cut.toJS,
+    'paste': _paste.toJS,
+    'keydown': _keyDown.toJS,
   };
 
   final bool Function() isActive;
@@ -82,7 +83,8 @@ class NativeClipboardBridge {
   static Map<String, String>? _fromNativeHtml(String? markup) {
     if (markup == null || !markup.contains(_envelopeAttribute)) return null;
     try {
-      final document = html.DomParser().parseFromString(markup, 'text/html');
+      final document =
+          web.DOMParser().parseFromString(markup.toJS, 'text/html');
       final encoded = document
           .querySelector('[$_envelopeAttribute]')
           ?.getAttribute(_envelopeAttribute);
@@ -123,28 +125,28 @@ class NativeClipboardBridge {
   static void _installOwnershipGuards() {
     if (_ownershipGuardsInstalled) return;
     _ownershipGuardsInstalled = true;
-    void forget(html.Event _) => _lastAppCopy = null;
-    html.window.addEventListener('copy', forget, true);
-    html.window.addEventListener('cut', forget, true);
-    html.window.addEventListener('blur', forget);
-    html.document.addEventListener('visibilitychange', forget);
+    final forget = ((web.Event _) => _lastAppCopy = null).toJS;
+    web.window.addEventListener('copy', forget, true.toJS);
+    web.window.addEventListener('cut', forget, true.toJS);
+    web.window.addEventListener('blur', forget);
+    web.document.addEventListener('visibilitychange', forget);
   }
 
   /// Cmd/Ctrl+Shift+V is the explicit plain-paste route. ClipboardEvent does
   /// not expose modifiers, so remember it only until the matching paste.
-  void _keyDown(html.Event rawEvent) {
+  void _keyDown(web.Event rawEvent) {
     if (!isActive()) {
       _preferPlainText = false;
       return;
     }
-    final event = rawEvent as html.KeyboardEvent;
+    final event = rawEvent as web.KeyboardEvent;
     _preferPlainText = event.shiftKey &&
         (event.ctrlKey || event.metaKey) &&
-        event.key?.toLowerCase() == 'v';
+        event.key.toLowerCase() == 'v';
   }
 
-  void _write(html.Event rawEvent) {
-    final event = rawEvent as html.ClipboardEvent;
+  void _write(web.Event rawEvent) {
+    final event = rawEvent as web.ClipboardEvent;
     if (!isActive()) return;
     final payload = onCopy();
     final clipboard = event.clipboardData;
@@ -159,10 +161,10 @@ class NativeClipboardBridge {
     event.preventDefault();
   }
 
-  void _copy(html.Event event) => _write(event);
+  void _copy(web.Event event) => _write(event);
 
-  void _cut(html.Event rawEvent) {
-    final event = rawEvent as html.ClipboardEvent;
+  void _cut(web.Event rawEvent) {
+    final event = rawEvent as web.ClipboardEvent;
     if (!isActive()) return;
     final payload = onCopy();
     final clipboard = event.clipboardData;
@@ -178,8 +180,8 @@ class NativeClipboardBridge {
     onCut();
   }
 
-  void _paste(html.Event rawEvent) {
-    final event = rawEvent as html.ClipboardEvent;
+  void _paste(web.Event rawEvent) {
+    final event = rawEvent as web.ClipboardEvent;
     if (!isActive()) return;
     final clipboard = event.clipboardData;
     if (clipboard == null) return;
@@ -187,8 +189,8 @@ class NativeClipboardBridge {
     _preferPlainText = false;
     event.preventDefault();
     final representations = {
-      for (final type in clipboard.types ?? const <String>[])
-        type: clipboard.getData(type),
+      for (final type in clipboard.types.toDart)
+        type.toDart: clipboard.getData(type.toDart),
     };
     final restored = _specialPasteRepresentations(
       representations,
@@ -196,7 +198,7 @@ class NativeClipboardBridge {
     );
     final sequence = ++_pasteSequence;
     if (preferPlainText &&
-        event.isTrusted == true &&
+        event.isTrusted &&
         !restored.keys.any((type) => type.startsWith('application/'))) {
       _readSpecialPaste(representations, sequence);
       return;
@@ -273,7 +275,7 @@ class NativeClipboardBridge {
     _disposed = true;
     _pasteSequence++;
     for (final MapEntry(key: type, value: listener) in _listeners.entries) {
-      html.document.removeEventListener(type, listener, true);
+      web.document.removeEventListener(type, listener, true.toJS);
     }
   }
 }

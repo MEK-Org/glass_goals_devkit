@@ -4,7 +4,7 @@ import 'package:flutter_dropzone/flutter_dropzone.dart'
     show DropzoneViewController;
 import 'package:flutter/material.dart'
     show Colors, IconButton, Icons, Theme;
-import 'dart:ui' show Color, FontWeight;
+import 'dart:ui' show FontWeight;
 import 'package:flutter/painting.dart'
     show
         Border,
@@ -26,7 +26,6 @@ import 'package:flutter/widgets.dart'
         BuildContext,
         CallbackAction,
         Center,
-        ColoredBox,
         Container,
         DragTarget,
         Draggable,
@@ -48,7 +47,10 @@ import 'package:flutter/widgets.dart'
         Text,
         GlobalKey,
         TapUpDetails,
+        ValueChanged,
+        ValueKey,
         Widget,
+        WidgetsBinding,
         pointerDragAnchorStrategy;
 import 'package:goals_core/model.dart'
     show
@@ -83,6 +85,20 @@ typedef FileDropOnGoalCallback = Future<void> Function({
   required Map<String, Goal> goalMap,
 });
 
+/// Builds what leads a goal row, before its name, from the row's own
+/// [bullet] (glass_goals#562). Returning null leads with nothing, so the row
+/// starts with its name.
+typedef GoalItemPrefixBuilder = Widget? Function(
+    BuildContext context, Widget bullet);
+
+/// The default [GoalItemPrefixBuilder]: the goal's bullet.
+Widget? goalItemBulletPrefix(BuildContext context, Widget bullet) => bullet;
+
+/// A [GoalItemPrefixBuilder] for a row that leads with its name, such as a
+/// goal reference's row in a document, where a bullet in front of it is the
+/// document's own list bullet (glass_goals#562).
+Widget? goalItemNoPrefix(BuildContext context, Widget bullet) => null;
+
 enum GoalItemDragHandle {
   none,
   bullet,
@@ -90,7 +106,13 @@ enum GoalItemDragHandle {
 }
 
 class GoalItemWidget extends StatefulWidget {
-  final HoverActionsBuilder hoverActionsBuilder;
+  /// The default prefix's bullet.
+  static const bulletKey = ValueKey('goal-item-bullet');
+
+  /// The actions the row shows at its trailing edge while hovered. A row
+  /// without them, such as a reference card's title whose card holds the
+  /// actions (glass_goals#562), keeps its whole width on hover.
+  final HoverActionsBuilder? hoverActionsBuilder;
   final bool hasRenderableChildren;
   final bool showExpansionArrow;
   final GoalItemDragHandle dragHandle;
@@ -108,10 +130,32 @@ class GoalItemWidget extends StatefulWidget {
   final EdgeInsetsGeometry padding;
   final bool pendingShiftSelect;
   final FileDropOnGoalCallback? onFileDropOnGoal;
+  final void Function(GoalPath? path)? onSelectDisplayedPath;
+
+  /// Whether the row is being written in: its name, a `>` search for the
+  /// path it shows, or one of its crumbs. Called as that changes, for a host
+  /// that keeps the row on screen meanwhile, such as a hover card
+  /// (glass_goals#562).
+  final ValueChanged<bool>? onEditingChanged;
+
+  /// Whether the row is being dragged. Called as a drag of it starts and
+  /// ends, for a host that keeps the row on screen meanwhile (glass_goals#562).
+  final ValueChanged<bool>? onDraggingChanged;
+
+  /// What leads the row before its name; by default the goal's bullet
+  /// ([goalItemBulletPrefix]). With [GoalItemDragHandle.bullet], the prefix
+  /// is what drags.
+  final GoalItemPrefixBuilder prefixBuilder;
+
+  /// Merged into the style the row names its goal in: its name and the field
+  /// it is renamed in or, for a row showing a path, the whole path (every
+  /// crumb, the `>` between them and the `…` it folds into). For a row used as
+  /// a card's title, which reads in the title's bold (glass_goals#562).
+  final TextStyle? nameStyle;
 
   const GoalItemWidget({
     super.key,
-    required this.hoverActionsBuilder,
+    this.hoverActionsBuilder,
     required this.hasRenderableChildren,
     this.showExpansionArrow = true,
     this.dragHandle = GoalItemDragHandle.none,
@@ -122,6 +166,11 @@ class GoalItemWidget extends StatefulWidget {
     this.renderedPath,
     this.onEnter,
     this.onFileDropOnGoal,
+    this.onSelectDisplayedPath,
+    this.onEditingChanged,
+    this.onDraggingChanged,
+    this.prefixBuilder = goalItemBulletPrefix,
+    this.nameStyle,
   });
 
   @override
@@ -170,7 +219,29 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     goalName: () => goal?.text,
     onPicked: _cancelEditing,
     isMounted: () => mounted,
+    onActiveChanged: (_) => _scheduleReportEditing(),
   );
+
+  /// Whether [GoalItemWidget.onEditingChanged] last heard the row was being
+  /// written in.
+  bool _reportedEditing = false;
+
+  bool get _writtenIn => _editing || _crumbEditing || _pathSearch.active;
+
+  /// Tells [GoalItemWidget.onEditingChanged] whether the row is being
+  /// written in, once that has changed: after the frame, as the change can
+  /// come in the middle of one and the host may rebuild for it.
+  void _scheduleReportEditing() {
+    if (widget.onEditingChanged == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final editing = _writtenIn;
+      if (editing == _reportedEditing) return;
+      _reportedEditing = editing;
+      widget.onEditingChanged?.call(editing);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   /// Escape: out of `>` mode back to the name, otherwise out of the edit.
   void _onEscape() {
@@ -412,7 +483,10 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
   }) {
     return Draggable<GoalDragDetails>(
       maxSimultaneousDrags: enabled ? null : 0,
-      data: GoalDragDetails(path: this.widget.path),
+      data: GoalDragDetails(
+        path: this.widget.path,
+        referencePath: this.widget.renderedPath,
+      ),
       hitTestBehavior: HitTestBehavior.opaque,
       dragAnchorStrategy: pointerDragAnchorStrategy,
       onDragStarted: () {
@@ -424,6 +498,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
         setState(() {
           this._dragging = true;
         });
+        widget.onDraggingChanged?.call(true);
       },
       onDragCompleted: () {
         if (dragEventProvider.value == DragEventType.start) {
@@ -440,6 +515,10 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
         setState(() {
           this._dragging = false;
         });
+      },
+      // After either of the above, accepted or not.
+      onDragEnd: (_) {
+        if (mounted) widget.onDraggingChanged?.call(false);
       },
       feedback: _GoalDragFeedback(
         count: goalsActedOn(selectedGoals, widget.path).length,
@@ -513,6 +592,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
 
   @override
   Widget build(BuildContext context) {
+    if (_writtenIn != _reportedEditing) _scheduleReportEditing();
     final theme = Theme.of(context);
     final goalsTheme = theme.extension<GoalsTheme>();
     double uiUnit([double numUnits = 1]) =>
@@ -536,6 +616,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     _pathSearch.configure(
       builder: GoalWidgetsContext.maybeOf(context)?.displayedPathSearchBuilder,
       rowPath: widget.path,
+      onSelectPath: widget.onSelectDisplayedPath,
     );
     final onExpanded = GoalActionsContext.of(context).onExpanded;
     final onFocused = GoalActionsContext.of(context).onFocused;
@@ -543,19 +624,11 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     final pathParentEntry = getPathParentEntry(_goalMap, widget.path);
     final isInstanceSpecific = pathParentEntry?.path != null;
     final isGoalInstance = goal is GoalInstance;
-    // Narrow viewports never show the hover actions. Elsewhere a toolbar that
-    // reports its width gets that space reserved, plus its trailing padding,
-    // so the row looks the same with or without it (glass_goals#478).
+    // Narrow viewports never show the hover actions.
     final hoverActions =
-        isNarrow ? null : widget.hoverActionsBuilder(widget.path);
-    final hoverActionsWidth = switch (hoverActions) {
-      HoverActionsExtent extent => extent.hoverActionsWidth(context),
-      _ => 0.0,
-    };
-    final reservedActionsWidth = hoverActionsWidth > 0
-        ? hoverActionsWidth + _hoverActionsTrailingPadding
-        : 0.0;
+        isNarrow ? null : widget.hoverActionsBuilder?.call(widget.path);
     final bullet = SizedBox(
+      key: GoalItemWidget.bulletKey,
       width: uiUnit(10),
       height: uiUnit(hasMouse ? 8 : 12),
       child: Center(
@@ -572,6 +645,12 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
         ),
       )),
     );
+    final prefix = widget.prefixBuilder(context, bullet);
+    final nameStyle = widget.nameStyle;
+    final ownNameStyle = (isSelected
+            ? mainTextStyle.merge(focusedFontStyle)
+            : mainTextStyle)
+        .merge(nameStyle);
     final content = MouseRegion(
       cursor: SystemMouseCursors.click,
       onHover: (event) {
@@ -602,24 +681,27 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
           ),
           child: Padding(
             padding: widget.padding,
-            // GoalRowLayout keeps the hover actions' reserved width free, so
-            // showing/hiding them never changes the lead's constraints or
-            // reflows PathBreadcrumb. The expansion arrow stays anchored to the
-            // right edge of the name and the actions never cover it
-            // (glass_goals#478).
+            // The hover actions join the row at its trailing edge and the
+            // name or breadcrumb contracts from its start to make room; at
+            // rest the row uses its full width. The status chip and the
+            // expansion arrow stay anchored to the right edge of the name,
+            // before the actions (glass_goals#549). During an inline edit
+            // the row holds the actions' width, so the text under the caret
+            // never reflows as they come and go.
             child: GoalRowLayout(
-              reservedActionsWidth: reservedActionsWidth,
+              holdActionsWidth: _editing || _crumbEditing,
               leadMinWidth: uiUnit(goal == null ? 40 : 10),
               nameMinWidth: uiUnit(12),
               lead: Row(mainAxisSize: MainAxisSize.min, children: [
-                        widget.dragHandle == GoalItemDragHandle.bullet &&
-                                !this._editing
-                            ? _dragWrapWidget(
-                                child: bullet,
-                                selectedGoals: selectedGoals,
-                                enabled: !_crumbEditing,
-                              )
-                            : bullet,
+                        if (prefix != null)
+                          widget.dragHandle == GoalItemDragHandle.bullet &&
+                                  !this._editing
+                              ? _dragWrapWidget(
+                                  child: prefix,
+                                  selectedGoals: selectedGoals,
+                                  enabled: !_crumbEditing,
+                                )
+                              : prefix,
                         goal == null
                             ? FadeShimmer(
                                 width: uiUnit(30),
@@ -633,10 +715,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                         tapRegionGroupId: this,
                                         controller: _textController,
                                         focusNode: _focusNode,
-                                        style: isSelected
-                                            ? mainTextStyle
-                                                .merge(focusedFontStyle)
-                                            : mainTextStyle,
+                                        style: ownNameStyle,
                                         shrinkWrap: true,
                                         wrap: hasMouse,
                                         onSubmit: () =>
@@ -651,13 +730,20 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                     ? Flexible(
                                         child: PathBreadcrumb(
                                           renderedPath: widget.renderedPath!,
-                                          style: mainTextStyle,
+                                          style: mainTextStyle
+                                              .merge(nameStyle),
                                           contextPath: widget.path,
                                           maxWidth: null,
                                           editableCrumbs: true,
                                           // `>` on the row's own goal sets
                                           // the path shown (#505).
                                           displayedPathRowPath: widget.path,
+                                          onSelectDisplayedPath:
+                                              widget.onSelectDisplayedPath,
+                                          // Enter in a crumb, once saved,
+                                          // does what Enter in the row's
+                                          // single name does (#538).
+                                          onCrumbSubmitted: widget.onEnter,
                                           onCrumbEditingChanged: (editing) =>
                                               setState(() =>
                                                   _crumbEditing = editing),
@@ -666,8 +752,6 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                             onSelected.call(widget.path);
                                             onFocused.call(widget.path);
                                           },
-                                          omissionStrategy:
-                                              PathOmissionStrategy.middle,
                                           abbreviationStrategy:
                                               CrumbAbbreviationStrategy
                                                   .show_last,
@@ -692,10 +776,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                                     goal?.text.length == 0
                                                         ? " "
                                                         : goal?.text ?? " ",
-                                                    style: (isSelected
-                                                            ? mainTextStyle.merge(
-                                                                focusedFontStyle)
-                                                            : mainTextStyle)
+                                                    style: ownNameStyle
                                                         .copyWith(
                                                       overflow:
                                                           TextOverflow.ellipsis,
@@ -733,20 +814,10 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                       !_editing &&
                       !_crumbEditing &&
                       _hovering
-                  ? ColoredBox(
-                      color: Color.alphaBlend(
-                        emphasizedLightBackground,
-                        theme.scaffoldBackgroundColor,
-                      ),
-                      child: Padding(
-                        // A reserved toolbar never overlaps the name, so it
-                        // needs no leading gap.
-                        padding: EdgeInsets.only(
-                          left: reservedActionsWidth > 0 ? 0.0 : 8.0,
-                          right: _hoverActionsTrailingPadding,
-                        ),
-                        child: Center(child: hoverActions),
-                      ),
+                  ? Padding(
+                      padding: const EdgeInsets.only(
+                          right: _hoverActionsTrailingPadding),
+                      child: Center(child: hoverActions),
                     )
                   : null,
             ),
