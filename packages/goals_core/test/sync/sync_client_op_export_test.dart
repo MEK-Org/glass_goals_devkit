@@ -131,4 +131,134 @@ void main() {
       client.dispose();
     });
   });
+
+  group('SyncClient.getAllOpStrings checks entry.text before loadString (#93)',
+      () {
+    test(
+        'exports unsynced inline text for all kinds and empty string when strings store misses them',
+        () async {
+      final repo = _DroppingStringsRepo();
+      final first = SyncClient(localStore: CachingLocalStore(repo: repo));
+      await first.init();
+      await first.modifyGoal(GoalDelta(id: 'g', text: 'Goal'));
+      await first.modifyGoals([
+        GoalDelta(
+            id: 'g',
+            logEntry:
+                NoteLogEntry(id: 'n1', creationTime: _time, text: _noteBody)),
+        GoalDelta(
+            id: 'g',
+            logEntry: NoteLogEntry(id: 'n-empty', creationTime: _time, text: '')),
+        GoalDelta(
+            id: 'g',
+            logEntry: SetSummaryEntry(
+                id: 's1', creationTime: _time, text: 'Summary body')),
+        GoalDelta(
+            id: 'g',
+            logEntry: ParentContextCommentEntry(
+                id: 'p1',
+                creationTime: _time,
+                parentId: 'parent',
+                text: 'Parent context body')),
+        GoalDelta(
+            id: 'g',
+            logEntry: DocumentContentsEntry(
+                id: 'd1', creationTime: _time, text: _docBody)),
+      ]);
+      first.dispose();
+
+      // Cold restart over the same repo: unsynced ops still carry inline text,
+      // while the strings store has none of them.
+      final cold = SyncClient(localStore: CachingLocalStore(repo: repo));
+      await cold.init();
+      repo.loadedKeys.clear();
+
+      for (final id in ['n1', 'n-empty', 's1', 'p1', 'd1']) {
+        expect(await cold.localStore.loadString(id), isNull);
+      }
+      repo.loadedKeys.clear();
+
+      final strings = (await _exportChunks(cold)).expand((c) => c).toList();
+      expect(_exportedEntry(strings, 'n1')?['te'], equals(_noteBody));
+      expect(_exportedEntry(strings, 'n-empty')?['te'], equals(''));
+      expect(_exportedEntry(strings, 's1')?['te'], equals('Summary body'));
+      expect(
+          _exportedEntry(strings, 'p1')?['te'], equals('Parent context body'));
+      expect(_exportedEntry(strings, 'd1')?['te'], equals(_docBody));
+      expect(repo.loadedKeys, isEmpty,
+          reason: 'inline entry.text should be used without calling loadString');
+      cold.dispose();
+    });
+
+    test(
+        'falls back to loadString for stripped synced ops while keeping inline unsynced text',
+        () async {
+      final persistence = MemoryPersistenceService();
+      final repo = _CountingStringsRepo();
+      final first = SyncClient(
+          persistenceService: persistence,
+          localStore: CachingLocalStore(repo: repo));
+      await first.init();
+      await first.modifyGoal(GoalDelta(id: 'g', text: 'Goal'));
+      await first.modifyGoal(GoalDelta(
+          id: 'g',
+          logEntry: NoteLogEntry(
+              id: 'synced-note', creationTime: _time, text: _noteBody)));
+      await _settle(persistence);
+      first.dispose();
+
+      // Now drop string writes for an unsynced edit added while offline.
+      repo.dropWrites = true;
+      final offline = SyncClient(localStore: CachingLocalStore(repo: repo));
+      await offline.init();
+      await offline.modifyGoal(GoalDelta(
+          id: 'g',
+          logEntry: DocumentContentsEntry(
+              id: 'unsynced-doc', creationTime: _time, text: _docBody)));
+      offline.dispose();
+
+      final cold = SyncClient(localStore: CachingLocalStore(repo: repo));
+      await cold.init();
+      repo.loadedKeys.clear();
+
+      final strings = (await _exportChunks(cold)).expand((c) => c).toList();
+      expect(_exportedEntry(strings, 'synced-note')?['te'], equals(_noteBody));
+      expect(_exportedEntry(strings, 'unsynced-doc')?['te'], equals(_docBody));
+      expect(repo.loadedKeys, contains('synced-note'));
+      expect(repo.loadedKeys, isNot(contains('unsynced-doc')));
+      cold.dispose();
+    });
+  });
+}
+
+class _DroppingStringsRepo extends MemorySyncRepository {
+  final List<String> loadedKeys = [];
+
+  @override
+  Future<void> storeString(String key, String value) async {
+    // Drop string writes to simulate reload/export beating the separate write.
+  }
+
+  @override
+  Future<String?> loadString(String key) {
+    loadedKeys.add(key);
+    return super.loadString(key);
+  }
+}
+
+class _CountingStringsRepo extends MemorySyncRepository {
+  bool dropWrites = false;
+  final List<String> loadedKeys = [];
+
+  @override
+  Future<void> storeString(String key, String value) async {
+    if (dropWrites) return;
+    await super.storeString(key, value);
+  }
+
+  @override
+  Future<String?> loadString(String key) {
+    loadedKeys.add(key);
+    return super.loadString(key);
+  }
 }
