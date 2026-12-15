@@ -34,6 +34,7 @@ The scenarios cover:
 - exact redelivery;
 - Disable/Enable before and after the base cursor;
 - mutate, echo, undo and redo across a restart;
+- a re-enabled op that is disabled again, in HLC order (#38);
 - the root index;
 - LRU touches and eviction;
 - pin, release and watch disposal;
@@ -115,13 +116,28 @@ Other modules:
   pending; the Dart writes the repository copy unconditionally. Because a
   concurrent read of the same goal joins the pending request, no known
   sequence reaches this, so the guard is defensive only.
-- `CachingLocalStore.settled()` is TS only. It resolves once queued op storage
-  has reached the repository, so scripts and tests can wait for it. The Dart
-  `SyncClient` does not await storage, and neither does the TS client.
+- `CachingLocalStore.settled()` exists in both clients. It drains queued op
+  storage, including batches queued while it waits, so the repository and its
+  cursor cover those batches when it resolves. `SyncClient.sync()` awaits this
+  barrier after its pull and push in both clients. It covers storage already
+  queued by the pull or an echo; a pushed operation whose server echo arrives
+  only after that drain can still remain pending/acknowledged when `sync()`
+  returns.
 - `MemoryPersistenceService.settled()` is a method; the Dart's is a getter.
 - After `dispose`, a late emission is dropped. The Dart throws "Cannot add new
   events after calling close" into the zone.
 - A failed push goes to `onError`; the Dart prints it.
+
+## Dart only: moving the base forward in session
+
+When the app passes a `baseFoldWindow` (Glass Goals passes two minutes; the
+default is off), the Dart client folds working ops older than it into the
+base and drops them from memory, on a timer that runs 10 s after the last op
+or 60 s after the first, whichever comes first. It also stamps each
+new local op from the wall clock, where the port increments the last HLC.
+The TS client does not fold: its base stays where startup left it. Both
+clients handle an op behind the base the same way (1 and 2 below), which is
+all the shared fixture can observe.
 
 ## Known Dart behaviors the port keeps
 
@@ -129,25 +145,24 @@ These are observed in the shared fixture. The TS client reproduces each one,
 because the two clients are meant to behave identically. Fixing any of them
 belongs in the Dart first, with the fixture regenerated.
 
-1. **Late op older than the base cursor.** It is a working op, so it is
-   replayed after the base. In session it wins over a newer op already folded
-   into the base. After a restart, the op is folded in HLC order and loses.
-   See `late_older_hlc_batch`.
-2. **Enable/Disable of an op at or before the base cursor.** The target is in
-   the base, not the working set, so in session the Enable/Disable has no
-   effect. It applies after a restart. See `disable_enable_across_cursor`.
-3. **The cursor can move backward.** A remote batch sets the cursor to the
-   server cursor. The store then sets it to the batch's highest HLC when it
-   writes the batch.
-4. **An edge to a parent created later in HLC order stays one-sided.** The
+1. **Late op older than the base cursor.** Fixed in both clients. The op is
+   kept out of the working ops and each loaded goal it touches is recomputed
+   from the store, so it is ordered by its HLC in session as it is after a
+   restart. An exact redelivery of a stored op is skipped. See
+   `late_older_hlc_batch`.
+2. **Enable/Disable of an op at or before the base cursor.** Fixed in both
+   clients. The goals the target touches are recomputed from the store, with
+   disables and enables paired across the base cursor, so the Enable/Disable
+   applies in session. See `disable_enable_across_cursor`.
+3. **An edge to a parent created later in HLC order stays one-sided.** The
    child records the parent, but the parent gets no child. This holds in
    session and after a restart. See `remote_edges_in_session`. An earlier TS
    port deferred such down edges; that was removed for parity.
-5. **The cycle guard rejects both sides of a cycle-closing edge.** It fails
+4. **The cycle guard rejects both sides of a cycle-closing edge.** It fails
    open when a frontier parent is not loaded. A partial load can therefore
    admit an edge the full graph would reject, and the result can depend on load
    order. See `cycle_guard`.
-6. **The memory test double keeps only the latest batch.**
+5. **The memory test double keeps only the latest batch.**
    `MemoryPersistenceService.save` rebuilds its op list from the batch being
    saved. Both test doubles do this.
 

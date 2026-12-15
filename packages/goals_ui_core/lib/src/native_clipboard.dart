@@ -1,2 +1,2 @@
 export 'native_clipboard_stub.dart'
-    if (dart.library.html) 'native_clipboard_web.dart';
+    if (dart.library.js_interop) 'native_clipboard_web.dart';

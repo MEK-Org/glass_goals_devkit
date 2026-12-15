@@ -1,0 +1,375 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+
+enum GoalRowSlot { lead, status, arrow, actions }
+
+/// Lays out a goal row: [lead] (bullet and name), the [status] chip after it,
+/// the expansion [arrow] anchored to the right edge of whichever of those is
+/// last, and the hover [actions] at the row's trailing edge.
+///
+/// The [actions] are an ordinary member of the row: no width is kept for
+/// them while they are absent, so a row at rest uses its full width. When
+/// they show, at their natural width (a button they add later included),
+/// they join at the trailing edge and the lead, status and arrow share what
+/// is left of the row, so the name or breadcrumb contracts from its start
+/// and the status and arrow move left; the order stays lead, status, arrow,
+/// actions, and nothing is covered (glass_goals#549). The status keeps its
+/// natural width and the name truncates, but the name keeps at least
+/// [nameMinWidth] (or its natural width, if smaller); when the status no
+/// longer fits beside it, the status is hidden rather than clipped, and the
+/// name takes its room. In a row too narrow for the lead's minimum, the
+/// arrow and the actions, the actions still end at the trailing edge (never
+/// starting before the row's start), the arrow stays to their left, and it
+/// paints and hit-tests above them, so it stays visible and clickable.
+///
+/// While [holdActionsWidth] is set (an inline edit is in progress), the row
+/// keeps laying out with the width the actions last had, even after they
+/// are removed, so neither starting the edit nor the pointer leaving or
+/// entering moves the text under the caret. The held width is dropped at the
+/// first layout after the hold ends without actions.
+class GoalRowLayout
+    extends SlottedMultiChildRenderObjectWidget<GoalRowSlot, RenderBox> {
+  const GoalRowLayout({
+    super.key,
+    required this.lead,
+    this.arrow,
+    this.status,
+    this.actions,
+    this.holdActionsWidth = false,
+    this.leadMinWidth = 0,
+    this.nameMinWidth = 0,
+  })  : assert(leadMinWidth >= 0),
+        assert(nameMinWidth >= 0);
+
+  final Widget lead;
+  final Widget? status;
+  final Widget? arrow;
+  final Widget? actions;
+
+  /// Whether to keep the width the [actions] last had while they are absent.
+  final bool holdActionsWidth;
+
+  /// Width the [lead] needs with an empty name (the bullet). The lead is never
+  /// given less, even if the row is narrower.
+  final double leadMinWidth;
+
+  /// Width the name keeps before the [status] is hidden to make room.
+  final double nameMinWidth;
+
+  @override
+  Iterable<GoalRowSlot> get slots => GoalRowSlot.values;
+
+  @override
+  Widget? childForSlot(GoalRowSlot slot) => switch (slot) {
+        GoalRowSlot.lead => lead,
+        GoalRowSlot.status => status,
+        GoalRowSlot.arrow => arrow,
+        GoalRowSlot.actions => actions,
+      };
+
+  @override
+  RenderGoalRowLayout createRenderObject(BuildContext context) =>
+      RenderGoalRowLayout(
+        holdActionsWidth: holdActionsWidth,
+        leadMinWidth: leadMinWidth,
+        nameMinWidth: nameMinWidth,
+      );
+
+  @override
+  void updateRenderObject(
+      BuildContext context, RenderGoalRowLayout renderObject) {
+    renderObject
+      ..holdActionsWidth = holdActionsWidth
+      ..leadMinWidth = leadMinWidth
+      ..nameMinWidth = nameMinWidth;
+  }
+}
+
+class RenderGoalRowLayout extends RenderBox
+    with SlottedContainerRenderObjectMixin<GoalRowSlot, RenderBox> {
+  RenderGoalRowLayout({
+    bool holdActionsWidth = false,
+    double leadMinWidth = 0,
+    double nameMinWidth = 0,
+  })  : _holdActionsWidth = holdActionsWidth,
+        _leadMinWidth = leadMinWidth,
+        _nameMinWidth = nameMinWidth;
+
+  bool _holdActionsWidth;
+  bool get holdActionsWidth => _holdActionsWidth;
+  set holdActionsWidth(bool value) {
+    if (value == _holdActionsWidth) return;
+    _holdActionsWidth = value;
+    markNeedsLayout();
+  }
+
+  /// The width the actions took in the last layout that had them, kept
+  /// while [holdActionsWidth] is set.
+  double _heldActionsWidth = 0;
+
+  double _leadMinWidth;
+  double get leadMinWidth => _leadMinWidth;
+  set leadMinWidth(double value) {
+    if (value == _leadMinWidth) return;
+    _leadMinWidth = value;
+    markNeedsLayout();
+  }
+
+  double _nameMinWidth;
+  double get nameMinWidth => _nameMinWidth;
+  set nameMinWidth(double value) {
+    if (value == _nameMinWidth) return;
+    _nameMinWidth = value;
+    markNeedsLayout();
+  }
+
+  /// The width available to the lead and status, the status's width and
+  /// the lead's least width, in the last fit where the status did not fit.
+  (double, double, double)? _hiddenStatusFit;
+
+  /// Whether the status fit beside the lead in the last layout.
+  bool _statusShown = false;
+
+  /// Whether the last layout showed the status (it is hidden, not clipped,
+  /// when the name has no room left beside it).
+  bool get statusShown => _statusShown;
+
+  RenderBox? get _lead => childForSlot(GoalRowSlot.lead);
+  RenderBox? get _status => childForSlot(GoalRowSlot.status);
+  RenderBox? get _arrow => childForSlot(GoalRowSlot.arrow);
+  RenderBox? get _actions => childForSlot(GoalRowSlot.actions);
+
+  /// Paint order, bottom to top. The arrow paints last so nothing covers it.
+  @override
+  Iterable<RenderBox> get children =>
+      [_lead, _status, _actions, _arrow].whereType<RenderBox>();
+
+  /// In paint order: the arrow last, above the actions.
+  Iterable<RenderBox> get _visibleChildren => [
+        _lead,
+        if (_statusShown) _status,
+        _actions,
+        _arrow,
+      ].whereType<RenderBox>();
+
+  static Size _sizeOf(RenderBox? box, BoxConstraints constraints,
+      {required bool dry}) {
+    if (box == null) return Size.zero;
+    if (dry) return box.getDryLayout(constraints);
+    box.layout(constraints, parentUsesSize: true);
+    return box.size;
+  }
+
+  /// Lays out (or dry-lays out) the lead within [available], the width
+  /// left for it and the status, and returns its size and whether the
+  /// status fits beside it. The lead is never narrower than [leadMin].
+  (Size, bool) _fitLead(
+      double available, Size statusSize, BoxConstraints loose,
+      {required bool dry, required double leadMin}) {
+    if (!dry &&
+        _status != null &&
+        _hiddenStatusFit == (available, statusSize.width, leadMin)) {
+      // As last time the status did not fit: lay the lead out once, at the
+      // width it ended with, rather than first at a narrower one (a lead
+      // that builds from its constraints would rebuild at both widths each
+      // frame). If the lead has since got short enough for the status, fit
+      // again below.
+      final leadSize = _sizeOf(
+          _lead, loose.copyWith(maxWidth: math.max(leadMin, available)),
+          dry: false);
+      if (leadSize.width + statusSize.width > available + _epsilon) {
+        return (leadSize, false);
+      }
+    }
+    var leadMaxWidth = math.max(leadMin, available - statusSize.width);
+    if (leadMaxWidth - leadMin < nameMinWidth) {
+      leadMaxWidth = math.max(
+          leadMaxWidth, math.min(available, leadMin + nameMinWidth));
+    }
+    var leadSize =
+        _sizeOf(_lead, loose.copyWith(maxWidth: leadMaxWidth), dry: dry);
+    final statusShown = _status != null &&
+        leadSize.width + statusSize.width <= available + _epsilon;
+    if (_status != null && !statusShown && available > leadMaxWidth) {
+      // The hidden status gives its width back to the name.
+      leadSize = _sizeOf(
+          _lead, loose.copyWith(maxWidth: math.max(leadMin, available)),
+          dry: dry);
+    }
+    if (!dry) {
+      _hiddenStatusFit = _status != null && !statusShown
+          ? (available, statusSize.width, leadMin)
+          : null;
+    }
+    return (leadSize, statusShown);
+  }
+
+  /// Lays out (or dry-lays out) the row and returns its geometry. The
+  /// actions' size is their natural width at the row's height; with no
+  /// actions it is the held width, if any.
+  _RowGeometry _computeLayout(BoxConstraints constraints,
+      {required bool dry}) {
+    final loose = BoxConstraints(maxHeight: constraints.maxHeight);
+    final arrowSize = _sizeOf(_arrow, constraints.loosen(), dry: dry);
+    final actionsWidth = _actions != null
+        ? _sizeOf(_actions, loose, dry: dry).width
+        : (holdActionsWidth ? _heldActionsWidth : 0.0);
+    final statusSize = _sizeOf(_status, loose, dry: dry);
+    Size leadSize;
+    bool statusShown;
+    final double width;
+    if (constraints.hasBoundedWidth) {
+      (leadSize, statusShown) = _fitLead(
+          math.max(
+              0.0, constraints.maxWidth - arrowSize.width - actionsWidth),
+          statusSize,
+          loose,
+          dry: dry,
+          leadMin: leadMinWidth);
+      width = constraints.maxWidth;
+    } else {
+      leadSize = _sizeOf(_lead, loose, dry: dry);
+      statusShown = _status != null;
+      width = leadSize.width +
+          statusSize.width +
+          arrowSize.width +
+          actionsWidth;
+    }
+    final height = math.max(
+        math.max(leadSize.height, statusSize.height), arrowSize.height);
+    return (
+      size: constraints.constrain(Size(width, height)),
+      lead: leadSize,
+      status: statusSize,
+      arrow: arrowSize,
+      actions: Size(actionsWidth, height),
+      statusShown: statusShown,
+    );
+  }
+
+  static const _epsilon = 1e-6;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      _computeLayout(constraints, dry: true).size;
+
+  @override
+  void performLayout() {
+    final geometry = _computeLayout(constraints, dry: false);
+    final leadSize = geometry.lead;
+    final statusSize = geometry.status;
+    final arrowSize = geometry.arrow;
+    size = geometry.size;
+    _statusShown = geometry.statusShown;
+    _heldActionsWidth =
+        _actions != null || holdActionsWidth ? geometry.actions.width : 0.0;
+
+    final lead = _lead;
+    if (lead != null) {
+      (lead.parentData! as BoxParentData).offset =
+          Offset(0, (size.height - leadSize.height) / 2);
+    }
+
+    final status = _status;
+    if (status != null) {
+      (status.parentData! as BoxParentData).offset =
+          Offset(leadSize.width, (size.height - statusSize.height) / 2);
+    }
+
+    final arrow = _arrow;
+    final arrowLeft =
+        leadSize.width + (geometry.statusShown ? statusSize.width : 0.0);
+    if (arrow != null) {
+      (arrow.parentData! as BoxParentData).offset =
+          Offset(arrowLeft, (size.height - arrowSize.height) / 2);
+    }
+
+    final actions = _actions;
+    if (actions != null) {
+      // The row's height (it is as tall as its other members). The width
+      // stays loose: tight constraints would make the actions a relayout
+      // boundary, and a button they add later (a PDF check landing) would
+      // then overflow them instead of laying the row out again. They end
+      // at the trailing edge at every width; where the row is too narrow
+      // for them after the arrow, the arrow (painted above) overlaps them.
+      actions.layout(BoxConstraints.tightFor(height: size.height),
+          parentUsesSize: true);
+      (actions.parentData! as BoxParentData).offset =
+          Offset(math.max(0.0, size.width - actions.size.width), 0);
+    }
+  }
+
+  Iterable<RenderBox> get _measuredChildren =>
+      [_lead, _status, _arrow].whereType<RenderBox>();
+
+  double _sumOfWidths(double Function(RenderBox) measure) =>
+      _measuredChildren.fold(0.0, (sum, box) => sum + measure(box));
+
+  double _maxHeight(double Function(RenderBox) measure) => _measuredChildren
+      .fold(0.0, (height, box) => math.max(height, measure(box)));
+
+  /// The row at rest: the hover actions are not measured.
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      _sumOfWidths((box) => box.getMinIntrinsicWidth(height));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      _sumOfWidths((box) => box.getMaxIntrinsicWidth(height));
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      _maxHeight((box) => box.getMinIntrinsicHeight(width));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      _maxHeight((box) => box.getMaxIntrinsicHeight(width));
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) {
+    final lead = _lead;
+    if (lead == null) return null;
+    final distance = lead.getDistanceToActualBaseline(baseline);
+    if (distance == null) return null;
+    return distance + (lead.parentData! as BoxParentData).offset.dy;
+  }
+
+  /// A hidden status is not painted, hit or announced.
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) =>
+      _visibleChildren.forEach(visitor);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    for (final child in _visibleChildren) {
+      context.paintChild(
+          child, offset + (child.parentData! as BoxParentData).offset);
+    }
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    for (final child in _visibleChildren.toList().reversed) {
+      final childOffset = (child.parentData! as BoxParentData).offset;
+      final hit = result.addWithPaintOffset(
+        offset: childOffset,
+        position: position,
+        hitTest: (result, transformed) =>
+            child.hitTest(result, position: transformed),
+      );
+      if (hit) return true;
+    }
+    return false;
+  }
+}
+
+typedef _RowGeometry = ({
+  Size size,
+  Size lead,
+  Size status,
+  Size arrow,
+  Size actions,
+  bool statusShown,
+});

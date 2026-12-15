@@ -73,18 +73,21 @@ class BookSectionLogEntry extends GoalLogEntry {
         bookGoalId
       ];
 
+  // Older sections can store either page number as a numeric string.
+  static int _parsePage(Object? value) =>
+      value is int ? value : int.parse(value.toString());
+
   static BookSectionLogEntry fromJsonMap(dynamic json, int? version) {
     if (json is! Map) {
       throw Exception('Invalid data: $json is not a map');
     }
+    final endPage = json[END_PAGE_JSON_KEY];
     return BookSectionLogEntry(
       id: json[GoalLogEntry.ID_JSON_KEY],
       creationTime: DateTime.fromMillisecondsSinceEpoch(
           json[GoalLogEntry.CREATION_TIME_JSON_KEY]!),
-      startPage: json[START_PAGE_JSON_KEY] is int
-          ? json[START_PAGE_JSON_KEY]
-          : int.parse(json[START_PAGE_JSON_KEY].toString()),
-      endPage: json[END_PAGE_JSON_KEY],
+      startPage: _parsePage(json[START_PAGE_JSON_KEY]),
+      endPage: endPage == null ? null : _parsePage(endPage),
       startPageFormat:
           json[START_PAGE_FORMAT_JSON_KEY] ?? json['pF'] ?? 'arabic',
       endPageFormat: json[END_PAGE_FORMAT_JSON_KEY],

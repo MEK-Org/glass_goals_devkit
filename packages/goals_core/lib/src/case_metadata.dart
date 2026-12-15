@@ -3,6 +3,7 @@ import 'model.dart';
 
 const CASE_ENTRY_TYPE = 'case';
 const REPORTER_ENTRY_TYPE = 'rep';
+const CITATION_SHORT_NAME_ENTRY_TYPE = 'cSN';
 
 /// Stores canonical case citation/declaration metadata attached to an extracted case goal.
 class CaseGoalLogEntry extends GoalLogEntry {
@@ -144,6 +145,49 @@ class ReporterGoalLogEntry extends GoalLogEntry {
   }
 }
 
+/// The name a case's short-form citations use in place of the one derived
+/// from its caption, such as `Google Books` for `Authors Guild v. Google,
+/// Inc.` (glass_goals#447). The newest entry on a goal wins; one with no
+/// [shortName] clears the name, so the derived one applies again.
+class CitationShortNameLogEntry extends GoalLogEntry {
+  static const FIRST_VERSION = 1;
+  static const SHORT_NAME_JSON_KEY = 'sN';
+
+  final String? shortName;
+
+  const CitationShortNameLogEntry({
+    required super.id,
+    required super.creationTime,
+    required this.shortName,
+    super.path,
+  });
+
+  @override
+  List<Object?> get props => [id, creationTime, shortName, path];
+
+  static CitationShortNameLogEntry fromJsonMap(dynamic json, int? version) {
+    if (json is! Map) {
+      throw Exception('Invalid data: $json is not a map');
+    }
+    return CitationShortNameLogEntry(
+      id: json[GoalLogEntry.ID_JSON_KEY],
+      creationTime: DateTime.fromMillisecondsSinceEpoch(
+          json[GoalLogEntry.CREATION_TIME_JSON_KEY]!),
+      shortName: json[SHORT_NAME_JSON_KEY],
+      path: json[GoalLogEntry.PATH_JSON_KEY]?.cast<String>(),
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJsonMap() {
+    return {
+      ...super.toJsonMap(),
+      GoalLogEntry.TYPE_JSON_KEY: CITATION_SHORT_NAME_ENTRY_TYPE,
+      if (shortName != null) SHORT_NAME_JSON_KEY: shortName,
+    };
+  }
+}
+
 class CaseLogEntryModule implements LogEntryModule {
   @override
   GoalLogEntry? fromJsonMap(dynamic json, int? version) {
@@ -154,6 +198,9 @@ class CaseLogEntryModule implements LogEntryModule {
       }
       if (type == REPORTER_ENTRY_TYPE) {
         return ReporterGoalLogEntry.fromJsonMap(json, version);
+      }
+      if (type == CITATION_SHORT_NAME_ENTRY_TYPE) {
+        return CitationShortNameLogEntry.fromJsonMap(json, version);
       }
     }
     return null;
@@ -180,4 +227,17 @@ List<ReporterGoalLogEntry> getReporterEntries(Goal goal) {
   }
   entries.sort((a, b) => a.reporterIndex.compareTo(b.reporterIndex));
   return entries;
+}
+
+/// The citation short name set on [goal] by its newest
+/// [CitationShortNameLogEntry], trimmed; null when none is set or the newest
+/// entry clears it.
+String? getCitationShortName(Goal goal) {
+  for (final entry in goal.log) {
+    if (entry is CitationShortNameLogEntry) {
+      final name = entry.shortName?.trim();
+      return name == null || name.isEmpty ? null : name;
+    }
+  }
+  return null;
 }

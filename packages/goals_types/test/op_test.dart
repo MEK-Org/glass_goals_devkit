@@ -190,6 +190,27 @@ void main() {
     await expectValidOpJson(jsonObj, ref: 'WireReporterGoalLogEntry');
   });
 
+  test('WireCitationShortNameLogEntry validation (#447)', () async {
+    await expectValidOpJson({
+      'i': 'short-name-1',
+      'cT': 12345,
+      't': 'cSN',
+      'sN': 'Google Books',
+    }, ref: 'WireCitationShortNameLogEntry');
+    // Cleared: no name, or an explicit null.
+    await expectValidOpJson({
+      'i': 'short-name-2',
+      'cT': 12345,
+      't': 'cSN',
+    }, ref: 'WireCitationShortNameLogEntry');
+    await expectValidOpJson({
+      'i': 'short-name-3',
+      'cT': 12345,
+      't': 'cSN',
+      'sN': null,
+    }, ref: 'WireCitationShortNameLogEntry');
+  });
+
   test('WireDocNoteLogEntry validation', () async {
     final jsonObj = {
       'i': 'note-1',

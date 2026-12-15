@@ -761,6 +761,32 @@
         }
       ]
     },
+    "WireCitationShortNameLogEntry": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/WireGoalLogEntry"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "cSN",
+              "description": "Entry type: citation short name of a case (CITATION_SHORT_NAME_ENTRY_TYPE in Dart)"
+            },
+            "sN": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Short name for short-form citations; absent or null clears it (CitationShortNameLogEntry.shortName in Dart)"
+            }
+          },
+          "required": [
+            "t"
+          ]
+        }
+      ]
+    },
     "WireDocNoteLogEntry": {
       "allOf": [
         {

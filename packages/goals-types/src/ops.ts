@@ -380,6 +380,20 @@ export type WireReporterGoalLogEntry = WireGoalLogEntry & {
 };
 /**
  * This interface was referenced by `OpSchema`'s JSON-Schema
+ * via the `definition` "WireCitationShortNameLogEntry".
+ */
+export type WireCitationShortNameLogEntry = WireGoalLogEntry & {
+  /**
+   * Entry type: citation short name of a case (CITATION_SHORT_NAME_ENTRY_TYPE in Dart)
+   */
+  t: "cSN";
+  /**
+   * Short name for short-form citations; absent or null clears it (CitationShortNameLogEntry.shortName in Dart)
+   */
+  sN?: string | null;
+};
+/**
+ * This interface was referenced by `OpSchema`'s JSON-Schema
  * via the `definition` "WireDocNoteLogEntry".
  */
 export type WireDocNoteLogEntry = WireGoalLogEntry & {

@@ -34,4 +34,24 @@ void main() {
     expect(parsed, isA<BookSectionLogEntry>());
     expect(parsed, entry);
   });
+
+  test('reads legacy numeric strings on both ends of a book section', () {
+    final entry = BookSectionLogEntry(
+      id: 'section',
+      creationTime: DateTime.fromMillisecondsSinceEpoch(1000),
+      startPage: 3,
+      endPage: 5,
+    );
+    final json = entry.toJsonMap()
+      ..[BookSectionLogEntry.START_PAGE_JSON_KEY] = '3'
+      ..[BookSectionLogEntry.END_PAGE_JSON_KEY] = '5';
+
+    final parsed = GoalLogEntry.fromJsonMap(json, TYPES_VERSION);
+    expect(parsed, entry);
+    expect(parsed.toJsonMap(), entry.toJsonMap());
+
+    json[BookSectionLogEntry.END_PAGE_JSON_KEY] = '5.5';
+    expect(() => GoalLogEntry.fromJsonMap(json, TYPES_VERSION),
+        throwsFormatException);
+  });
 }
