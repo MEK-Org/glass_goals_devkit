@@ -29,7 +29,21 @@ class _DecodingServer
   Set<String> skipped = {};
   int loadCount = 0;
 
-  _DecodingServer(this.history, this.badOp);
+  /// Whether [badOp] is on the server yet; see [breakStream].
+  bool badVisible;
+
+  _DecodingServer(this.history, this.badOp, {bool live = false})
+      : badVisible = !live;
+
+  /// Makes a `live` server's bad op, and [later] ops, readable, and fails
+  /// the live stream on the bad op the way a listener that cannot decode it
+  /// would.
+  void breakStream([List<Op> later = const []]) {
+    badVisible = true;
+    history.addAll(later);
+    _controller.addError(OpDecodeException(badOp.id, badOp.hlcTimestamp,
+        cause: const FormatException('unreadable doc')));
+  }
 
   @override
   void setQuarantinedOpIds(Set<String> opIds) {
@@ -44,7 +58,7 @@ class _DecodingServer
   @override
   Future<LoadOpsResp> load({String? cursor, int? limit}) async {
     loadCount++;
-    final ops = [...history, badOp]
+    final ops = [...history, if (badVisible) badOp]
         .where((op) => cursor == null || op.hlcTimestamp.compareTo(cursor) > 0)
         .sorted((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp))
         .take(limit ?? 1 << 30)
@@ -128,5 +142,65 @@ void main() {
     expect(restarted.isSyncHalted, isFalse);
     expect(restarted.quarantinedOps.map((r) => r.opId), equals([bad.id]));
     restarted.dispose();
+  });
+  group('live stream (glass_goals#496)', () {
+    /// A client synced to s0 and p1 whose server cannot decode `bad` later.
+    Future<(_DecodingServer, _RecordingRepository, CachingLocalStore,
+        SyncClient, Op, Op)> liveSetUp() async {
+      final s0 = _textOp('s0', 'g', 'zero');
+      final p1 = _textOp('p1', 'g', 'one');
+      final bad = _textOp('bad', 'h', 'unreadable');
+      final server = _DecodingServer([s0, p1], bad, live: true);
+      final repo = _RecordingRepository();
+      final store = CachingLocalStore(repo: repo);
+      final client = SyncClient(persistenceService: server, localStore: store);
+      await client.init();
+      await store.settled();
+      expect(repo.cursor, equals(p1.hlcTimestamp));
+      expect(server.loadCount, equals(1));
+      return (server, repo, store, client, p1, bad);
+    }
+
+    test('recovers from an op the live stream cannot decode', () async {
+      final (server, repo, store, client, p1, bad) = await liveSetUp();
+      final p2 = _textOp('p2', 'k', 'two');
+
+      server.breakStream([p2]);
+      // Two re-fetches from the cursor, then a halt the user can act on.
+      await _waitFor(() => client.isSyncHalted, 'the client to halt');
+      expect(server.loadCount, equals(3));
+      expect(client.syncError, isA<OpDecodeException>());
+      expect(repo.cursor, equals(p1.hlcTimestamp));
+
+      final record = await client.quarantineFailingOpAndResume();
+      expect(record?.opId, equals(bad.id));
+      await store.settled();
+      expect(repo.stored.toSet(), equals({'s0', 'p1', 'p2'}));
+      expect(repo.cursor, equals(p2.hlcTimestamp));
+      expect(client.isSyncHalted, isFalse);
+      expect(client.stateSubject.value['k']?.text, equals('two'));
+      client.dispose();
+    });
+
+    test('moves the cursor past an undecodable last op, and back on clear',
+        () async {
+      final (server, repo, store, client, p1, bad) = await liveSetUp();
+
+      server.breakStream();
+      await _waitFor(() => client.isSyncHalted, 'the client to halt');
+      final record = await client.quarantineFailingOpAndResume();
+      expect(record?.opId, equals(bad.id));
+      expect(record?.resumeCursor, equals(p1.hlcTimestamp));
+      await store.settled();
+      // Nothing after the bad op is stored, yet the cursor moves past it.
+      expect(repo.stored.toSet(), equals({'s0', 'p1'}));
+      expect(repo.cursor, equals(bad.hlcTimestamp));
+      expect(client.isSyncHalted, isFalse);
+
+      await client.clearQuarantinedOps();
+      expect(client.quarantinedOps, isEmpty);
+      expect(repo.cursor, equals(p1.hlcTimestamp));
+      client.dispose();
+    });
   });
 }

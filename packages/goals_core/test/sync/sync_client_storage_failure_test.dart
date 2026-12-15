@@ -70,6 +70,11 @@ class _FakeServer implements PersistenceService {
   /// Publishes a new batch to the live stream.
   void deliver(List<Op> ops) {
     history.addAll(ops);
+    publish(ops);
+  }
+
+  /// Sends ops the server already holds down the live stream again.
+  void publish(List<Op> ops) {
     _controller.add((ops, ops.last.hlcTimestamp));
   }
 }
@@ -522,6 +527,91 @@ void main() {
 
       expect(await _offlineTexts(s.repo, ['g', 'h', 'k']),
           equals({'g': 'one', 'h': 'poison', 'k': 'two'}));
+    });
+
+    test("drops a quarantined op's goal from the goal indexes", () async {
+      final (s, _, bad, _) = await haltOnPoison();
+      // The poison op created a root goal named "poison" in memory.
+      expect(s.client.getRootGoalIds(), contains('h'));
+      expect(s.client.searchGoalsByName('poison'), equals(['h']));
+
+      final dynamic record =
+          await _api(s.client).quarantineFailingOpAndResume();
+      expect(record?.opId, equals(bad.id));
+      await s.store.settled();
+      expect(s.store.getIndexGoalIds('rootGoals'), isNot(contains('h')));
+      expect(s.client.getRootGoalIds(), isNot(contains('h')));
+      expect(s.client.getRootGoalIds(), contains('k'));
+      expect(s.client.searchGoalsByName('poison'), isEmpty);
+      expect(s.client.searchGoalsByName('two'), equals(['k']));
+      s.client.dispose();
+
+      // A restart on the same store does not bring them back.
+      final restarted = SyncClient(
+          persistenceService: s.server,
+          localStore: CachingLocalStore(repo: s.repo));
+      await restarted.init();
+      expect(restarted.getRootGoalIds(), isNot(contains('h')));
+      expect(restarted.searchGoalsByName('poison'), isEmpty);
+      expect(restarted.searchGoalsByName('two'), equals(['k']));
+      restarted.dispose();
+    });
+  });
+
+  group('SyncClient echo acknowledgement (glass_goals#496)', () {
+    test('keeps an echoed own op unsynced and acked until its batch is stored',
+        () async {
+      final s = await _setUp();
+      await s.client.modifyGoal(GoalDelta(id: 'm', text: 'mine'));
+      // Pushed: the server holds it, and it stays unsynced and acked until
+      // the echo is stored.
+      final echo = s.store.getUnsyncedOps().single;
+      expect(s.store.getAckedOpIds(), equals({echo.id}));
+
+      // A later server op moves the cursor past the echo before it arrives.
+      final later = DeltaOp(
+          id: 'later',
+          hlcTimestamp: HLC(
+                  timestamp: HLC.unpack(echo.hlcTimestamp).timestamp + 1000,
+                  count: 0,
+                  node: 'server')
+              .pack(),
+          delta: GoalDelta(id: 'g', text: 'later'));
+      s.server.deliver([later]);
+      await _waitFor(() => s.repo.cursor == later.hlcTimestamp,
+          'the later op to be stored');
+      await s.store.settled();
+
+      // The echo fails to store once; the re-fetch waits on the server.
+      s.repo
+        ..failOpId = echo.id
+        ..failuresLeft = 1;
+      final gate = Completer<void>();
+      s.server.loadGate = gate.future;
+      final loadsBefore = s.server.loadCount;
+      s.server.publish([echo]);
+      await _waitFor(
+          () => s.server.loadCount > loadsBefore, 'a re-fetch to start');
+      expect(s.repo.failures, equals(1));
+      expect(s.repo.stored, isNot(contains(echo.id)));
+      expect(s.store.getUnsyncedOps().map((op) => op.id), equals([echo.id]));
+      expect(s.store.getAckedOpIds(), equals({echo.id}));
+
+      // The re-fetch starts before the echo, stores it, and only then clears
+      // it.
+      gate.complete();
+      await _waitFor(() => _api(s.client).isRecoveringSync == false,
+          'recovery to end');
+      await s.store.settled();
+      expect(_api(s.client).isSyncHalted, isFalse);
+      expect(s.repo.stored, contains(echo.id));
+      expect(s.store.getUnsyncedOps(), isEmpty);
+      expect(s.store.getAckedOpIds(), isEmpty);
+      expect(s.repo.cursor, equals(later.hlcTimestamp));
+      s.client.dispose();
+
+      expect(await _offlineTexts(s.repo, ['m', 'g']),
+          equals({'m': 'mine', 'g': 'later'}));
     });
   });
 }
