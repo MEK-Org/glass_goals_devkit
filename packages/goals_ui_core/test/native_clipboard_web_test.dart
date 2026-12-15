@@ -1,27 +1,29 @@
-// ignore_for_file: deprecated_member_use, uri_does_not_exist
-
 @TestOn('browser')
 library;
 
-import 'dart:html' as html;
-import 'dart:js_util' as js_util;
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_ui_core/core.dart';
+import 'package:web/web.dart' as web;
 
-html.KeyboardEvent _specialPasteKeyDown() =>
-    js_util.callConstructor<html.KeyboardEvent>(
-      js_util.getProperty(html.window, 'KeyboardEvent'),
-      [
-        'keydown',
-        js_util.jsify({
-          'key': 'v',
-          'code': 'KeyV',
-          'ctrlKey': true,
-          'shiftKey': true,
-          'bubbles': true,
-        }),
-      ],
+web.KeyboardEvent _specialPasteKeyDown() => web.KeyboardEvent(
+      'keydown',
+      web.KeyboardEventInit(
+        key: 'v',
+        code: 'KeyV',
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+      ),
+    );
+
+web.ClipboardEvent _clipboardEvent(String type, web.DataTransfer data) =>
+    web.ClipboardEvent(
+      type,
+      web.ClipboardEventInit(
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      ),
     );
 
 const _appCopy = NativeClipboardData(representations: {
@@ -29,21 +31,16 @@ const _appCopy = NativeClipboardData(representations: {
   'text/plain': 'source',
 });
 
-void _dispatchCopy(html.EventTarget target) {
-  target.dispatchEvent(html.ClipboardEvent('copy', {
-    'clipboardData': html.DataTransfer(),
-    'bubbles': true,
-    'cancelable': true,
-  }));
+void _dispatchCopy(web.EventTarget target) {
+  target.dispatchEvent(_clipboardEvent('copy', web.DataTransfer()));
 }
 
 void _dispatchSpecialPaste(String plainText) {
-  html.document.dispatchEvent(_specialPasteKeyDown());
-  html.document.dispatchEvent(html.ClipboardEvent('paste', {
-    'clipboardData': html.DataTransfer()..setData('text/plain', plainText),
-    'bubbles': true,
-    'cancelable': true,
-  }));
+  web.document.dispatchEvent(_specialPasteKeyDown());
+  web.document.dispatchEvent(_clipboardEvent(
+    'paste',
+    web.DataTransfer()..setData('text/plain', plainText),
+  ));
 }
 
 void main() {
@@ -62,31 +59,19 @@ void main() {
       onPaste: (data) => received = data,
     );
     addTearDown(bridge.dispose);
-    final copied = html.DataTransfer();
-    html.document.dispatchEvent(html.ClipboardEvent('copy', {
-      'clipboardData': copied,
-      'bubbles': true,
-      'cancelable': true,
-    }));
-    html.window.dispatchEvent(html.Event('blur'));
+    final copied = web.DataTransfer();
+    web.document.dispatchEvent(_clipboardEvent('copy', copied));
+    web.window.dispatchEvent(web.Event('blur'));
     // A new page can receive HTML from the clipboard without having copied.
-    final incoming = html.DataTransfer()
+    final incoming = web.DataTransfer()
       ..setData('text/html', copied.getData('text/html'))
       ..setData('text/plain', 'source');
-    html.document.dispatchEvent(html.ClipboardEvent('paste', {
-      'clipboardData': incoming,
-      'bubbles': true,
-      'cancelable': true,
-    }));
+    web.document.dispatchEvent(_clipboardEvent('paste', incoming));
     expect(received?.read('application/x-example-private'), 'source-record');
     expect(received?.read('text/html'), '<strong>source</strong>');
 
     incoming.setData('text/plain', 'different');
-    html.document.dispatchEvent(html.ClipboardEvent('paste', {
-      'clipboardData': incoming,
-      'bubbles': true,
-      'cancelable': true,
-    }));
+    web.document.dispatchEvent(_clipboardEvent('paste', incoming));
     expect(received?.read('application/x-example-private'), isEmpty);
     expect(received?.read('text/plain'), 'different');
   });
@@ -105,15 +90,11 @@ void main() {
       'W10=',
       'eyJ0ZXh0L3BsYWluIjoxfQ=='
     ]) {
-      final incoming = html.DataTransfer()
+      final incoming = web.DataTransfer()
         ..setData('text/html',
             '<span data-goals-clipboard-v1="$envelope"></span>source')
         ..setData('text/plain', 'source');
-      html.document.dispatchEvent(html.ClipboardEvent('paste', {
-        'clipboardData': incoming,
-        'bubbles': true,
-        'cancelable': true,
-      }));
+      web.document.dispatchEvent(_clipboardEvent('paste', incoming));
       expect(received?.read('application/x-example-private'), isEmpty);
       expect(received?.read('text/plain'), 'source');
     }
@@ -133,42 +114,26 @@ void main() {
     );
     addTearDown(bridge.dispose);
 
-    final copyData = html.DataTransfer();
-    html.document.dispatchEvent(html.ClipboardEvent('copy', {
-      'clipboardData': copyData,
-      'bubbles': true,
-      'cancelable': true,
-    }));
+    final copyData = web.DataTransfer();
+    web.document.dispatchEvent(_clipboardEvent('copy', copyData));
 
-    html.document.dispatchEvent(_specialPasteKeyDown());
-    final stripped = html.DataTransfer()..setData('text/plain', 'source');
-    html.document.dispatchEvent(html.ClipboardEvent('paste', {
-      'clipboardData': stripped,
-      'bubbles': true,
-      'cancelable': true,
-    }));
+    web.document.dispatchEvent(_specialPasteKeyDown());
+    final stripped = web.DataTransfer()..setData('text/plain', 'source');
+    web.document.dispatchEvent(_clipboardEvent('paste', stripped));
     expect(received?.preferPlainText, isTrue);
     expect(received?.read('application/x-example-private'), 'source-record');
     expect(received?.read('text/plain'), 'source');
 
-    html.document.dispatchEvent(_specialPasteKeyDown());
-    final external = html.DataTransfer()..setData('text/plain', 'external');
-    html.document.dispatchEvent(html.ClipboardEvent('paste', {
-      'clipboardData': external,
-      'bubbles': true,
-      'cancelable': true,
-    }));
+    web.document.dispatchEvent(_specialPasteKeyDown());
+    final external = web.DataTransfer()..setData('text/plain', 'external');
+    web.document.dispatchEvent(_clipboardEvent('paste', external));
     expect(received?.read('application/x-example-private'), isEmpty);
     expect(received?.read('text/plain'), 'external');
 
-    final ordinary = html.DataTransfer()
+    final ordinary = web.DataTransfer()
       ..setData('application/x-example-private', 'ordinary-private')
       ..setData('text/plain', 'source');
-    html.document.dispatchEvent(html.ClipboardEvent('paste', {
-      'clipboardData': ordinary,
-      'bubbles': true,
-      'cancelable': true,
-    }));
+    web.document.dispatchEvent(_clipboardEvent('paste', ordinary));
     expect(received?.preferPlainText, isFalse);
     expect(received?.read('application/x-example-private'), 'ordinary-private');
   });
@@ -185,7 +150,7 @@ void main() {
       onPaste: (_) => fail('disposed bridge must not receive paste'),
     ).dispose();
 
-    _dispatchCopy(html.document);
+    _dispatchCopy(web.document);
     _dispatchSpecialPaste('source');
 
     expect(consulted, 0);
@@ -203,11 +168,11 @@ void main() {
       onPaste: (data) => received = data,
     );
     addTearDown(bridge.dispose);
-    final external = html.TextAreaElement()..value = 'source';
-    html.document.body!.append(external);
-    addTearDown(external.remove);
+    final external = web.HTMLTextAreaElement()..value = 'source';
+    web.document.body!.append(external);
+    addTearDown(() => external.remove());
 
-    _dispatchCopy(html.document);
+    _dispatchCopy(web.document);
     active = false;
     _dispatchCopy(external);
     active = true;
@@ -235,7 +200,7 @@ void main() {
     );
     addTearDown(inactive.dispose);
 
-    _dispatchCopy(html.document);
+    _dispatchCopy(web.document);
     _dispatchSpecialPaste('source');
 
     expect(received?.read('application/x-example-private'), 'source-record');
@@ -252,11 +217,10 @@ void main() {
       );
       addTearDown(bridge.dispose);
 
-      _dispatchCopy(html.document);
-      final target = transition == 'blur'
-          ? html.window as html.EventTarget
-          : html.document;
-      target.dispatchEvent(html.Event(transition));
+      _dispatchCopy(web.document);
+      final web.EventTarget target =
+          transition == 'blur' ? web.window : web.document;
+      target.dispatchEvent(web.Event(transition));
       _dispatchSpecialPaste('source');
 
       expect(received?.read('application/x-example-private'), isEmpty);

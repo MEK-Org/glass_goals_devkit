@@ -19,6 +19,7 @@ import 'package:goals_ui_core/core.dart'
         selectedGoalsProvider,
         textFocusProvider;
 import 'package:goals_widgets/src/goal_item.dart';
+import 'package:goals_widgets/src/goal_name_field.dart';
 
 void main() {
   late SyncClient client;
@@ -137,7 +138,7 @@ void main() {
     await tester.pump(Duration.zero);
     await tester.pump();
 
-    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byType(GoalNameField), findsOneWidget);
     expect(find.byKey(const ValueKey(('name-hover', rowPath))), findsNothing);
   });
 

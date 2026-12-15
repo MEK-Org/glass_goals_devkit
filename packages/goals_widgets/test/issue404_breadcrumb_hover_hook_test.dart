@@ -23,7 +23,7 @@ import 'package:goals_ui_core/core.dart'
         textFocusProvider,
         worldContextProvider;
 import 'package:goals_widgets/goals_widgets.dart'
-    show Breadcrumb, PathBreadcrumb, PathOmissionStrategy;
+    show Breadcrumb, PathBreadcrumb;
 
 void main() {
   late SyncClient client;
@@ -109,13 +109,12 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
   }
 
-  // Narrow enough that the middle crumbs fold into `…`.
-  const middlePath = SizedBox(
+  // Narrow enough that the leading crumbs fold into `…` (`… > Leaf Goal`).
+  const contractedPath = SizedBox(
     width: 280,
     child: PathBreadcrumb(
       contextPath: GoalPath(['ctx']),
       renderedPath: GoalPath(['g0', 'g1', 'g2', 'g3']),
-      omissionStrategy: PathOmissionStrategy.middle,
       maxWidth: null,
     ),
   );
@@ -160,18 +159,18 @@ void main() {
       'at the same size it has inside a hover', (tester) async {
     narrowView(tester);
     final focused = <GoalPath>[];
-    await tester.pumpWidget(host(middlePath, onFocused: focused.add));
+    await tester.pumpWidget(host(contractedPath, onFocused: focused.add));
     await tester.pumpAndSettle();
     final plainSize = tester.getSize(find.byType(PathBreadcrumb));
     final plainDots = tester.getTopLeft(find.text('…'));
-    await tester.tap(find.text('Root'));
+    await tester.tap(find.text('Leaf Goal'));
     await tester.pump();
     expect(focused, [
-      const GoalPath(['ctx', 'g0'])
+      const GoalPath(['ctx', 'g0', 'g1', 'g2', 'g3'])
     ]);
 
     final requests = <GoalPath, BreadcrumbHoverRequest>{};
-    await tester.pumpWidget(host(middlePath,
+    await tester.pumpWidget(host(contractedPath,
         hoverBuilder: recordingBuilder(requests), onFocused: focused.add));
     await tester.pumpAndSettle();
     expect(requests, isNotEmpty);
@@ -185,11 +184,10 @@ void main() {
     narrowView(tester);
     final requests = <GoalPath, BreadcrumbHoverRequest>{};
     await tester
-        .pumpWidget(host(middlePath, hoverBuilder: recordingBuilder(requests)));
+        .pumpWidget(host(contractedPath, hoverBuilder: recordingBuilder(requests)));
     await tester.pumpAndSettle();
 
     expect(requests.keys.toSet(), {
-      const GoalPath(['ctx', 'g0']),
       const GoalPath(['ctx', 'g0', 'g1', 'g2', 'g3']),
     });
 
@@ -206,9 +204,14 @@ void main() {
       const GoalPath(['ctx', 'g0', 'g1', 'g2', 'g3']),
     });
     // Each omitted crumb reports to the … list it is listed in.
+    expect(requests[const GoalPath(['ctx', 'g0'])]!.onShowingChanged,
+        isNotNull);
     expect(requests[const GoalPath(['ctx', 'g0', 'g1'])]!.onShowingChanged,
         isNotNull);
-    expect(requests[const GoalPath(['ctx', 'g0'])]!.onShowingChanged, isNull);
+    expect(
+        requests[const GoalPath(['ctx', 'g0', 'g1', 'g2', 'g3'])]!
+            .onShowingChanged,
+        isNull);
   });
 
   testWidgets(
@@ -218,7 +221,7 @@ void main() {
     narrowView(tester);
     final requests = <GoalPath, BreadcrumbHoverRequest>{};
     final focused = <GoalPath>[];
-    await tester.pumpWidget(host(middlePath,
+    await tester.pumpWidget(host(contractedPath,
         hoverBuilder: recordingBuilder(requests), onFocused: focused.add));
     await tester.pumpAndSettle();
 
@@ -261,7 +264,7 @@ void main() {
     narrowView(tester);
     final requests = <GoalPath, BreadcrumbHoverRequest>{};
     final focused = <GoalPath>[];
-    await tester.pumpWidget(host(middlePath,
+    await tester.pumpWidget(host(contractedPath,
         hoverBuilder: recordingBuilder(requests), onFocused: focused.add));
     await tester.pumpAndSettle();
 

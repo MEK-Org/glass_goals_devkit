@@ -9,9 +9,11 @@ import 'time_slice.dart';
 
 class GoalDragDetails {
   final GoalPath path;
+  final GoalPath? referencePath;
 
   const GoalDragDetails({
     required this.path,
+    this.referencePath,
   });
 }
 
