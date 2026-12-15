@@ -275,3 +275,81 @@ describe("SyncClient.getAllOpStrings exports text log entries (#39)", () => {
     client.dispose();
   });
 });
+
+class CountingStringsRepo extends MemorySyncRepository {
+  dropWrites = false;
+  readonly loadedKeys: string[] = [];
+
+  override async storeString(key: string, value: string): Promise<void> {
+    if (this.dropWrites) return;
+    await super.storeString(key, value);
+  }
+
+  override async loadString(key: string): Promise<string | null> {
+    this.loadedKeys.push(key);
+    return super.loadString(key);
+  }
+}
+
+describe("SyncClient.getAllOpStrings checks entry.text before loadString (#93)", () => {
+  it("exports unsynced inline text (including empty string) when strings store misses them", async () => {
+    const repo = new CountingStringsRepo();
+    repo.dropWrites = true;
+    const first = new SyncClient(null, new CachingLocalStore(repo));
+    await first.init();
+    await first.modifyGoal({ id: "g", text: "Goal" });
+    await first.modifyGoals([
+      { id: "g", logEntry: note("n1", NOTE_BODY) },
+      { id: "g", logEntry: note("n-empty", "") },
+      { id: "g", logEntry: docContents("d1", DOC_BODY) },
+    ]);
+    first.dispose();
+
+    // Cold restart: unsynced ops still have inline text, strings store has none.
+    const cold = new SyncClient(null, new CachingLocalStore(repo));
+    await cold.init();
+    for (const id of ["n1", "n-empty", "d1"]) {
+      expect(await cold.localStore.loadString(id)).toBeNull();
+    }
+    repo.loadedKeys.length = 0;
+
+    const strings = await exportAll(cold);
+    expect(entryText(strings, "n1")).toBe(NOTE_BODY);
+    expect(entryText(strings, "n-empty")).toBe("");
+    expect(entryText(strings, "d1")).toBe(DOC_BODY);
+    expect(repo.loadedKeys).toEqual([]);
+    cold.dispose();
+  });
+
+  it("falls back to loadString for stripped synced ops while keeping inline unsynced text", async () => {
+    const persistence = new MemoryPersistenceService();
+    const repo = new CountingStringsRepo();
+    const first = new SyncClient(persistence, new CachingLocalStore(repo));
+    await first.init();
+    await first.modifyGoal({ id: "g", text: "Goal" });
+    await first.modifyGoal({ id: "g", logEntry: note("synced-note", NOTE_BODY) });
+    await settle(persistence);
+    first.dispose();
+
+    // Add an unsynced op while string writes are dropped.
+    repo.dropWrites = true;
+    const offline = new SyncClient(null, new CachingLocalStore(repo));
+    await offline.init();
+    await offline.modifyGoal({
+      id: "g",
+      logEntry: docContents("unsynced-doc", DOC_BODY),
+    });
+    offline.dispose();
+
+    const cold = new SyncClient(null, new CachingLocalStore(repo));
+    await cold.init();
+    repo.loadedKeys.length = 0;
+
+    const strings = await exportAll(cold);
+    expect(entryText(strings, "synced-note")).toBe(NOTE_BODY);
+    expect(entryText(strings, "unsynced-doc")).toBe(DOC_BODY);
+    expect(repo.loadedKeys).toContain("synced-note");
+    expect(repo.loadedKeys).not.toContain("unsynced-doc");
+    cold.dispose();
+  });
+});
