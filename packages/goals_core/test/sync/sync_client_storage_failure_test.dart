@@ -74,12 +74,14 @@ class _FakeServer implements PersistenceService {
   }
 }
 
-/// Fails to store any batch holding [failOpId], [failuresLeft] times, and
-/// records every cursor write that covers a [watched] op not yet stored.
+/// Fails to store any batch holding [failOpId], [failuresLeft] times, or
+/// every batch while [failAll] is set, and records every cursor write that
+/// covers a [watched] op not yet stored.
 class _FaultyRepository extends MemorySyncRepository {
   String? failOpId;
   int failuresLeft = 0;
   int failures = 0;
+  bool failAll = false;
   final stored = <String>{};
   final watched = <Op>[];
   final leapfrogs = <String>[];
@@ -87,8 +89,9 @@ class _FaultyRepository extends MemorySyncRepository {
   @override
   Future<void> storeSyncedOps(Iterable<Op> ops) async {
     final batch = ops.toList();
-    if (failuresLeft > 0 && batch.any((op) => op.id == failOpId)) {
-      failuresLeft--;
+    if (failAll ||
+        (failuresLeft > 0 && batch.any((op) => op.id == failOpId))) {
+      if (!failAll) failuresLeft--;
       failures++;
       throw StateError('disk full');
     }
@@ -169,8 +172,16 @@ Future<_Setup> _setUp({Duration? baseFoldWindow}) async {
   return _Setup(server, repo, store, client, seed.hlcTimestamp);
 }
 
-List<String> _storedIds(_FaultyRepository repo) =>
-    ['s0', 'b1', 'b2', 'b3', 'b4'].where(repo.stored.contains).toList();
+List<String> _storedIds(_FaultyRepository repo,
+        [List<String> inOrder = const ['s0', 'b1', 'b2', 'b3', 'b4']]) =>
+    inOrder.where(repo.stored.contains).toList();
+
+/// Ids of the ops the client quarantined, read through `dynamic` like the
+/// recovery API.
+List<String> _quarantinedIds(SyncClient client) => [
+      for (final record in (_api(client).quarantinedOps as List))
+        (record as dynamic).opId as String
+    ];
 
 void main() {
   group('SyncClient storage failure recovery (glass_goals#496)', () {
@@ -404,6 +415,113 @@ void main() {
       final restarted = CachingLocalStore(repo: repo);
       expect((await restarted.loadOpsForGoal('g')).map((op) => op.id),
           unorderedEquals(['d1', 'd2']));
+    });
+  });
+
+  group('SyncClient poison op quarantine (glass_goals#496)', () {
+    const poisonOrder = ['s0', 'p1', 'bad', 'p2', 'p3'];
+
+    /// Halts on `bad`, which can never be stored, delivered between p1 and
+    /// p2.
+    Future<(_Setup, Op, Op, Op)> haltOnPoison() async {
+      final s = await _setUp();
+      final loadsBefore = s.server.loadCount;
+      final p1 = _textOp('p1', 'g', 'one');
+      final bad = _textOp('bad', 'h', 'poison');
+      final p2 = _textOp('p2', 'k', 'two');
+      s.repo
+        ..failOpId = bad.id
+        ..failuresLeft = _forever;
+      s.server.deliver([p1, bad, p2]);
+      await _waitFor(
+          () => _api(s.client).isSyncHalted == true, 'the client to halt');
+      // Never quarantines on its own.
+      expect(s.server.loadCount - loadsBefore, equals(2));
+      expect(_quarantinedIds(s.client), isEmpty);
+      return (s, p1, bad, p2);
+    }
+
+    test('quarantines only the op that keeps failing, on request, and moves on',
+        () async {
+      final (s, _, bad, p2) = await haltOnPoison();
+
+      final dynamic record =
+          await _api(s.client).quarantineFailingOpAndResume();
+      expect(record?.opId, equals(bad.id));
+      expect(record?.hlcTimestamp, equals(bad.hlcTimestamp));
+      expect('${record?.error}', contains('disk full'));
+      expect((record?.rawOp as Map?)?['id'], equals(bad.id));
+      expect(_quarantinedIds(s.client), equals([bad.id]));
+      await s.store.settled();
+      expect(_storedIds(s.repo, poisonOrder), equals(['s0', 'p1', 'p2']));
+      expect(s.repo.cursor, equals(p2.hlcTimestamp));
+      expect(_api(s.client).syncError, isNull);
+      expect(_api(s.client).isSyncHalted, isFalse);
+      expect(s.client.stateSubject.value['h']?.text, isNull);
+
+      // The live stream resumes.
+      final p3 = _textOp('p3', 'g', 'three');
+      s.server.deliver([p3]);
+      await _waitFor(() => s.repo.cursor == p3.hlcTimestamp,
+          'the live stream to resume');
+      s.client.dispose();
+
+      // A restart on the same store stays unblocked and keeps the record.
+      final restarted = SyncClient(
+          persistenceService: s.server,
+          localStore: CachingLocalStore(repo: s.repo));
+      await restarted.init();
+      expect(_api(restarted).isSyncHalted, isFalse);
+      expect(_quarantinedIds(restarted), equals([bad.id]));
+      expect((await restarted.loadGoal('g'))?.text, equals('three'));
+      expect((await restarted.loadGoal('k'))?.text, equals('two'));
+      restarted.dispose();
+    });
+
+    test('quarantines at most one op when every op fails, then halts again',
+        () async {
+      final s = await _setUp();
+      final p1 = _textOp('p1', 'g', 'one');
+      final p2 = _textOp('p2', 'h', 'two');
+      final p3 = _textOp('p3', 'k', 'three');
+      s.repo.failAll = true;
+      s.server.deliver([p1, p2, p3]);
+      await _waitFor(
+          () => _api(s.client).isSyncHalted == true, 'the client to halt');
+      expect(s.repo.cursor, equals(s.seedCursor));
+
+      final dynamic record =
+          await _api(s.client).quarantineFailingOpAndResume();
+      expect(record?.opId, equals(p1.id));
+      expect(_quarantinedIds(s.client), equals([p1.id]));
+      expect(_api(s.client).isSyncHalted, isTrue);
+      expect('${_api(s.client).syncError}', contains('disk full'));
+      expect(_storedIds(s.repo, ['s0', 'p1', 'p2', 'p3']), equals(['s0']));
+      // Past the quarantined op only.
+      expect(s.repo.cursor, equals(p1.hlcTimestamp));
+      s.client.dispose();
+    });
+
+    test(
+        'replays a quarantined op after clearQuarantinedOps once it can be '
+        'stored', () async {
+      final (s, _, bad, p2) = await haltOnPoison();
+      final dynamic record =
+          await _api(s.client).quarantineFailingOpAndResume();
+      expect(record?.opId, equals(bad.id));
+
+      s.repo.failuresLeft = 0;
+      await _api(s.client).clearQuarantinedOps();
+      expect(_quarantinedIds(s.client), isEmpty);
+      await s.client.sync();
+      await s.store.settled();
+      expect(_storedIds(s.repo, poisonOrder),
+          equals(['s0', 'p1', 'bad', 'p2']));
+      expect(s.repo.cursor, equals(p2.hlcTimestamp));
+      s.client.dispose();
+
+      expect(await _offlineTexts(s.repo, ['g', 'h', 'k']),
+          equals({'g': 'one', 'h': 'poison', 'k': 'two'}));
     });
   });
 }

@@ -4,6 +4,7 @@ import { HLC } from "./hlc";
 import { CachingLocalStore } from "./local-store";
 import { byHlc, compareHlc } from "./op-utils";
 import { LoadOpsResp, PersistenceService } from "./persistence";
+import * as persistence from "./persistence";
 import { MemorySyncRepository } from "./sync-repository";
 import { SyncClient } from "./sync-client";
 
@@ -94,19 +95,23 @@ class FakeServer implements PersistenceService {
   }
 }
 
-/** Fails to store any batch holding `failOpId`, `failuresLeft` times. */
+/**
+ * Fails to store any batch holding `failOpId`, `failuresLeft` times, or every
+ * batch while `failAll` is set.
+ */
 class FaultyRepository extends MemorySyncRepository {
   failOpId: string | null = null;
   failuresLeft = 0;
   failures = 0;
+  failAll = false;
 
   override async storeSyncedOps(ops: Iterable<AnyOp>): Promise<void> {
     const batch = [...ops];
     if (
-      this.failuresLeft > 0 &&
-      batch.some((op) => op.id === this.failOpId)
+      this.failAll ||
+      (this.failuresLeft > 0 && batch.some((op) => op.id === this.failOpId))
     ) {
-      this.failuresLeft--;
+      if (!this.failAll) this.failuresLeft--;
       this.failures++;
       throw new Error("disk full");
     }
@@ -418,5 +423,208 @@ describe("CachingLocalStore toggles without a delta target (glass_goals#496)", (
       "d1",
       "d2",
     ]);
+  });
+});
+
+/**
+ * The quarantine API, read through a cast like the recovery API so this file
+ * compiles against a SyncClient without it.
+ */
+interface QuarantineRecord {
+  readonly opId: string;
+  readonly hlcTimestamp: string;
+  readonly error: string;
+  readonly rawOp?: unknown;
+}
+interface QuarantineApi {
+  readonly quarantinedOps: readonly QuarantineRecord[] | undefined;
+  quarantineFailingOpAndResume(): Promise<QuarantineRecord | null>;
+  clearQuarantinedOps(): Promise<void>;
+}
+const quarantine = (client: SyncClient) => client as unknown as QuarantineApi;
+const quarantinedIds = (client: SyncClient) =>
+  (quarantine(client).quarantinedOps ?? []).map((record) => record.opId);
+
+type OpDecodeCtor = new (
+  opId: string,
+  hlcTimestamp: string,
+  cause?: unknown,
+) => Error;
+
+/** A server holding one op it cannot decode until the client skips it. */
+class DecodingServer extends FakeServer {
+  skipped = new Set<string>();
+
+  constructor(
+    seed: AnyOp[],
+    private readonly badOp: AnyOp,
+    private readonly Decode: OpDecodeCtor,
+  ) {
+    super([...seed, badOp]);
+  }
+
+  setQuarantinedOpIds(opIds: ReadonlySet<string>): void {
+    this.skipped = new Set(opIds);
+  }
+
+  override async load(options: {
+    cursor?: string | null;
+    limit?: number;
+  }): Promise<LoadOpsResp> {
+    const resp = await super.load(options);
+    if (!resp.ops.some((op) => op.id === this.badOp.id)) return resp;
+    if (!this.skipped.has(this.badOp.id)) {
+      throw new this.Decode(
+        this.badOp.id,
+        this.badOp.hlcTimestamp,
+        new Error("unreadable doc"),
+      );
+    }
+    return {
+      ops: resp.ops.filter((op) => op.id !== this.badOp.id),
+      cursor: resp.cursor,
+    };
+  }
+}
+
+describe("SyncClient poison op quarantine (glass_goals#496)", () => {
+  /** Halts on `bad`, which can never be stored, delivered between p1 and p2. */
+  async function haltOnPoison() {
+    const setup = await setUp();
+    const { server, repo, client } = setup;
+    const loadsBefore = server.loadCount;
+    const p1 = textOp("p1", "g", "one");
+    const bad = textOp("bad", "h", "poison");
+    const p2 = textOp("p2", "k", "two");
+    repo.failOpId = bad.id;
+    repo.failuresLeft = Number.POSITIVE_INFINITY;
+    server.deliver([p1, bad, p2]);
+    await waitFor(() => recovery(client).isSyncHalted === true, "the client to halt");
+    // Never quarantines on its own.
+    expect(server.loadCount - loadsBefore).toBe(2);
+    expect(quarantinedIds(client)).toEqual([]);
+    return { ...setup, p1, bad, p2 };
+  }
+
+  it("quarantines only the op that keeps failing, on request, and moves on", async () => {
+    const { server, repo, store, client, bad, p2 } = await haltOnPoison();
+
+    const record = await quarantine(client).quarantineFailingOpAndResume();
+    expect(record?.opId).toBe(bad.id);
+    expect(record?.hlcTimestamp).toBe(bad.hlcTimestamp);
+    expect(record?.error).toMatch(/disk full/);
+    expect(record?.rawOp).toMatchObject({ id: bad.id });
+    expect(quarantinedIds(client)).toEqual([bad.id]);
+    await store.settled();
+    expect(await repo.storedIds()).toEqual(["s0", "p1", "p2"]);
+    expect(repo.cursor).toBe(p2.hlcTimestamp);
+    expect(recovery(client).syncError).toBeNull();
+    expect(recovery(client).isSyncHalted).toBe(false);
+    expect(client.getGoals().get("h")?.text).toBeUndefined();
+
+    // The live stream resumes.
+    const p3 = textOp("p3", "g", "three");
+    server.deliver([p3]);
+    await waitFor(() => repo.cursor === p3.hlcTimestamp, "the live stream to resume");
+    client.dispose();
+
+    // A restart on the same store stays unblocked and keeps the record.
+    const restarted = new SyncClient(server, new CachingLocalStore(repo));
+    await restarted.init();
+    expect(recovery(restarted).isSyncHalted).toBe(false);
+    expect(quarantinedIds(restarted)).toEqual([bad.id]);
+    expect((await restarted.loadGoal("g"))?.text).toBe("three");
+    expect((await restarted.loadGoal("k"))?.text).toBe("two");
+    restarted.dispose();
+    expect(unhandled).toEqual([]);
+  });
+
+  it("quarantines at most one op when every op fails, then halts again", async () => {
+    const { server, repo, client, seedCursor } = await setUp();
+    const p1 = textOp("p1", "g", "one");
+    const p2 = textOp("p2", "h", "two");
+    const p3 = textOp("p3", "k", "three");
+    repo.failAll = true;
+    server.deliver([p1, p2, p3]);
+    await waitFor(() => recovery(client).isSyncHalted === true, "the client to halt");
+    expect(repo.cursor).toBe(seedCursor);
+
+    const record = await quarantine(client).quarantineFailingOpAndResume();
+    expect(record?.opId).toBe(p1.id);
+    expect(quarantinedIds(client)).toEqual([p1.id]);
+    expect(recovery(client).isSyncHalted).toBe(true);
+    expect(String(recovery(client).syncError)).toMatch(/disk full/);
+    expect(await repo.storedIds()).toEqual(["s0"]);
+    // Past the quarantined op only.
+    expect(repo.cursor).toBe(p1.hlcTimestamp);
+
+    client.dispose();
+    expect(unhandled).toEqual([]);
+  });
+
+  it("replays a quarantined op after clearQuarantinedOps once it can be stored", async () => {
+    const { repo, store, client, bad, p2 } = await haltOnPoison();
+    expect((await quarantine(client).quarantineFailingOpAndResume())?.opId).toBe(bad.id);
+
+    repo.failuresLeft = 0;
+    await quarantine(client).clearQuarantinedOps();
+    expect(quarantinedIds(client)).toEqual([]);
+    await client.sync();
+    await store.settled();
+    expect(await repo.storedIds()).toEqual(["s0", "p1", "bad", "p2"]);
+    expect(repo.cursor).toBe(p2.hlcTimestamp);
+    client.dispose();
+
+    expect(await offlineTexts(repo, ["g", "h", "k"])).toEqual({
+      g: "one",
+      h: "poison",
+      k: "two",
+    });
+    expect(unhandled).toEqual([]);
+  });
+
+  it("quarantines an op the server cannot decode", async () => {
+    const Decode = (persistence as unknown as Record<string, unknown>)
+      .OpDecodeException as OpDecodeCtor | undefined;
+    expect(Decode, "OpDecodeException is exported").toBeDefined();
+
+    const s0 = textOp("s0", "g", "zero");
+    const p1 = textOp("p1", "g", "one");
+    const bad = textOp("bad", "h", "unreadable");
+    const p2 = textOp("p2", "k", "two");
+    const server = new DecodingServer([s0, p1, p2], bad, Decode!);
+    const repo = new FaultyRepository();
+    const store = new CachingLocalStore(repo);
+    const errors: unknown[] = [];
+    const client = new SyncClient(server, store, {
+      onError: (error) => errors.push(error),
+    });
+    await client.init();
+    await waitFor(() => recovery(client).isSyncHalted === true, "the client to halt");
+    // The first pull and two re-fetches, then nothing.
+    expect(server.loadCount).toBe(3);
+    expect(recovery(client).syncError).toBeInstanceOf(Decode!);
+    expect(quarantinedIds(client)).toEqual([]);
+
+    const record = await quarantine(client).quarantineFailingOpAndResume();
+    expect(record?.opId).toBe(bad.id);
+    expect(record?.hlcTimestamp).toBe(bad.hlcTimestamp);
+    expect(server.skipped).toEqual(new Set([bad.id]));
+    await store.settled();
+    expect(await repo.storedIds()).toEqual(["s0", "p1", "p2"]);
+    expect(repo.cursor).toBe(p2.hlcTimestamp);
+    expect(recovery(client).isSyncHalted).toBe(false);
+    expect(recovery(client).syncError).toBeNull();
+    client.dispose();
+
+    // A restart tells the server what to skip before it pulls.
+    server.skipped = new Set();
+    const restarted = new SyncClient(server, new CachingLocalStore(repo));
+    await restarted.init();
+    expect(server.skipped).toEqual(new Set([bad.id]));
+    expect(recovery(restarted).isSyncHalted).toBe(false);
+    expect(quarantinedIds(restarted)).toEqual([bad.id]);
+    restarted.dispose();
+    expect(unhandled).toEqual([]);
   });
 });
