@@ -8,6 +8,7 @@ import 'package:goals_core/src/sync/local_store.dart'
         LocalStore,
         MemoryLocalStore,
         CachingLocalStore,
+        QuarantinedOp,
         StorageFailedException;
 import 'package:goals_core/src/sync/sync_logger.dart' show SyncEventLogger;
 import 'package:goals_core/src/util/iterable_utils.dart';
@@ -36,7 +37,12 @@ import 'package:queue/queue.dart' show Queue;
 
 import 'goal_subject_registry.dart' show GoalSubjectRegistry;
 import 'op_history.dart' show OpHistoryEntry, OpHistorySyncState;
-import 'persistence_service.dart' show LoadOpsResp, PersistenceService;
+import 'persistence_service.dart'
+    show
+        LoadOpsResp,
+        OpDecodeException,
+        PersistenceService,
+        QuarantineAwarePersistenceService;
 
 enum _GoalLoadState {
   loading,
@@ -203,6 +209,12 @@ class SyncClient {
   /// Clean re-fetches run since the client was made. For tests.
   int _refetchCount = 0;
 
+  /// The ops the user quarantined with [quarantineFailingOpAndResume],
+  /// oldest first. They are kept out of the store and out of the goal state.
+  final BehaviorSubject<List<QuarantinedOp>> _quarantinedOpsSubject =
+      BehaviorSubject<List<QuarantinedOp>>.seeded(const []);
+  Set<String> _quarantinedOpIds = const {};
+
   SyncClient({
     this.persistenceService,
     LocalStore? localStore,
@@ -242,6 +254,8 @@ class SyncClient {
   Future<void> init() async {
     print('[SYNC-DIAG] SyncClient.init: start');
     await localStore.init();
+    // The service learns what to skip before the first pull.
+    _publishQuarantine();
     hlc = HLC(timestamp: _nowMs(), count: 0, node: localStore.clientId);
     if (localStore.cursor != null) {
       hlc = hlc.receive(HLC.unpack(localStore.cursor!), now: _nowMs());
@@ -290,7 +304,7 @@ class SyncClient {
   }
 
   Future<void> _onStreamBatch(Iterable<Op> ops) async {
-    if (_disposed || _halted) return;
+    if (_disposed) return;
     final heldBatches = _heldBatches;
     if (_recovery != null && heldBatches != null) {
       // The recovery reads from the store cursor; storing this batch now
@@ -298,12 +312,15 @@ class SyncClient {
       heldBatches.add(ops);
       return;
     }
+    if (_halted) return;
     await _receiveRemoteOps(ops);
   }
 
   /// Takes in a batch from the server, as received live or by a clean
   /// re-fetch. A storage failure starts a recovery instead of escaping.
-  Future<void> _receiveRemoteOps(Iterable<Op> ops) async {
+  Future<void> _receiveRemoteOps(Iterable<Op> receivedOps) async {
+    // Quarantined ops stay out of memory; the store skips them too.
+    final ops = _withoutQuarantined(receivedOps);
     _pokeOpActivity();
     _remoteBatchesInFlight++;
     try {
@@ -340,7 +357,7 @@ class SyncClient {
         lateOps.removeWhere(
             (op) => storedHlcs[op.id] == op.hlcTimestamp);
       }
-      await _persistOps(ops);
+      await _persistOps(receivedOps);
       final affectedIds = await _computeAffectedGoalIds(ops);
 
       final behindBase = <Op, String>{
@@ -421,8 +438,186 @@ class SyncClient {
     return recoveryFuture;
   }
 
-  /// Runs up to [attempts] clean re-fetches. Never throws.
-  Future<bool> _recover(Object? error, {required int attempts}) async {
+  /// The ops the user quarantined, oldest first. See
+  /// [quarantineFailingOpAndResume].
+  ValueStream<List<QuarantinedOp>> get quarantinedOpsStream =>
+      _quarantinedOpsSubject.stream;
+
+  /// The current value of [quarantinedOpsStream].
+  List<QuarantinedOp> get quarantinedOps => _quarantinedOpsSubject.value;
+
+  /// The user's way past an op sync keeps halting on (glass_goals#496).
+  /// While halted, pulls from the store cursor again, taking the ops in one
+  /// at a time; the first op that cannot be stored, or that the service
+  /// cannot decode, is quarantined: recorded with the store, skipped, and
+  /// the cursor moves past it. The ops after it are taken in as usual. At
+  /// most one op is quarantined per call: if another fails, the client
+  /// halts again with that error.
+  ///
+  /// Resolves to the op it quarantined, or null when it quarantined nothing
+  /// (the client was not halted, or the pull failed before any op did).
+  Future<QuarantinedOp?> quarantineFailingOpAndResume() async {
+    while (_recovery != null) {
+      await _recovery;
+    }
+    if (_disposed || !_halted) return null;
+    QuarantinedOp? added;
+    final recovery = _recover(
+      _syncErrorSubject.value ?? localStore.storageError,
+      attempts: 1,
+      refetch: (epoch) =>
+          _isolatingRefetch(epoch, (record) => added = record),
+    );
+    _recovery = recovery;
+    await recovery;
+    return added;
+  }
+
+  /// Empties the quarantine list. The store cursor moves back to where the
+  /// first quarantined op was, so the next sync pulls those ops again.
+  Future<void> clearQuarantinedOps() async {
+    await localStore.clearQuarantinedOps();
+    _publishQuarantine();
+  }
+
+  /// Reads the quarantine list from the store into [quarantinedOpsStream]
+  /// and passes the ids to the service.
+  void _publishQuarantine() {
+    final records = localStore.getQuarantinedOps();
+    _quarantinedOpIds = {for (final record in records) record.opId};
+    if (!_quarantinedOpsSubject.isClosed) {
+      _quarantinedOpsSubject.add(List.unmodifiable(records));
+    }
+    if (persistenceService case final QuarantineAwarePersistenceService aware) {
+      aware.setQuarantinedOpIds(Set.of(_quarantinedOpIds));
+    }
+  }
+
+  Iterable<Op> _withoutQuarantined(Iterable<Op> ops) {
+    final quarantined = _quarantinedOpIds;
+    return quarantined.isEmpty
+        ? ops
+        : ops.where((op) => !quarantined.contains(op.id)).toList();
+  }
+
+  QuarantinedOp _quarantineRecord(
+      String opId, String hlcTimestamp, Object? error, Object? rawOp) {
+    return QuarantinedOp(
+      opId: opId,
+      hlcTimestamp: hlcTimestamp,
+      error: '$error',
+      quarantinedAt: _clock().toUtc(),
+      resumeCursor: localStore.cursor,
+      rawOp: rawOp,
+    );
+  }
+
+  /// Records [record] with the store and drops the op from memory: the goals
+  /// it touched are rebuilt from the store and emitted without it.
+  Future<void> _quarantine(QuarantinedOp record, Op? op) async {
+    // ignore: avoid_print
+    print('[SYNC-DIAG] quarantining op ${record.opId} at '
+        '${record.hlcTimestamp}: ${record.error}');
+    await localStore.quarantineOp(record);
+    _publishQuarantine();
+    final inMemory = _workingOps.remove(record.opId) ?? op;
+    if (inMemory == null || _disposed) return;
+    final affectedIds = await _computeAffectedGoalIds([inMemory]);
+    await _recomputeGoalsBehindBase({inMemory: 'quarantined'},
+        source: 'quarantine');
+    _loadedSinceEmit.addAll(affectedIds);
+    if (_disposed) return;
+    _computeAndEmitUnsyncedState('quarantine', affectedGoalIds: affectedIds);
+  }
+
+  /// Like [_cleanRefetch], but takes the pulled ops in one at a time until
+  /// one fails, quarantines it, and takes the rest in as usual. An op the
+  /// service cannot decode is quarantined and the page loaded again without
+  /// it. At most one op is quarantined; any later failure throws.
+  Future<void> _isolatingRefetch(
+      int epoch, void Function(QuarantinedOp record) onQuarantined) async {
+    _refetchCount++;
+    localStore.clearStorageError();
+    bool aborted() => _disposed || epoch != _sessionEpoch;
+    var quarantined = false;
+    final persistenceService = this.persistenceService;
+    if (persistenceService != null) {
+      const batchSize = 4000;
+      String? cursor = _pullStartCursor();
+      while (true) {
+        final LoadOpsResp result;
+        try {
+          result =
+              await persistenceService.load(cursor: cursor, limit: batchSize);
+        } on OpDecodeException catch (error) {
+          if (quarantined) rethrow;
+          if (aborted()) throw _RefetchAborted();
+          final record = _quarantineRecord(
+              error.opId, error.hlcTimestamp, error, error.rawOp);
+          await _quarantine(record, null);
+          quarantined = true;
+          onQuarantined(record);
+          if (aborted()) throw _RefetchAborted();
+          // Load the same page again; the service now leaves the op out.
+          continue;
+        }
+        if (aborted()) throw _RefetchAborted();
+        for (final op in result.ops) {
+          hlc = hlc.receive(HLC.unpack(op.hlcTimestamp), now: _nowMs());
+        }
+        var rest = result.ops;
+        if (!quarantined) {
+          rest = const [];
+          for (var i = 0; i < result.ops.length; i++) {
+            final op = result.ops[i];
+            Object? failure;
+            try {
+              await _receiveRemoteOps([op]);
+              await localStore.settled();
+            } on Object catch (error) {
+              failure = error;
+            }
+            if (aborted()) throw _RefetchAborted();
+            if (failure == null) continue;
+            final cause = failure is StorageFailedException
+                ? (failure.cause ?? failure)
+                : failure;
+            final record = _quarantineRecord(
+                op.id, op.hlcTimestamp, cause, op.toJsonMap());
+            await _quarantine(record, op);
+            quarantined = true;
+            onQuarantined(record);
+            if (aborted()) throw _RefetchAborted();
+            // Skips the op and moves the cursor past it.
+            localStore.clearStorageError();
+            await localStore.storeSyncedOps([op]);
+            rest = result.ops.sublist(i + 1);
+            break;
+          }
+        }
+        if (rest.isNotEmpty) {
+          await _receiveRemoteOps(rest);
+          if (aborted()) throw _RefetchAborted();
+          final storageError = localStore.storageError;
+          if (storageError != null) throw StorageFailedException(storageError);
+        }
+        if (result.cursor != null &&
+            (cursor == null || result.cursor!.compareTo(cursor) > 0)) {
+          cursor = result.cursor;
+        }
+        if (result.ops.length < batchSize) break;
+      }
+    }
+    await localStore.settled();
+  }
+
+  /// Runs up to [attempts] re-fetches, clean ones unless [refetch] says
+  /// otherwise. Never throws.
+  Future<bool> _recover(
+    Object? error, {
+    required int attempts,
+    Future<void> Function(int epoch)? refetch,
+  }) async {
     final epoch = _sessionEpoch;
     _heldBatches = [];
     var succeeded = false;
@@ -441,7 +636,7 @@ class SyncClient {
       for (var attempt = 1; attempt <= attempts; attempt++) {
         if (_disposed || epoch != _sessionEpoch) return false;
         try {
-          await _cleanRefetch(epoch);
+          await (refetch ?? _cleanRefetch)(epoch);
           if (_disposed || epoch != _sessionEpoch) return false;
           succeeded = true;
           _halted = false;
@@ -513,6 +708,7 @@ class SyncClient {
     _disposed = true;
     _heldBatches = null;
     _syncErrorSubject.close();
+    _quarantinedOpsSubject.close();
     _cancelFoldTimers();
     stateSubject.close();
     syncSubject.close();
@@ -1812,13 +2008,22 @@ class SyncClient {
   }
 
   Future<void> _persistOps(
-    Iterable<Op> newSyncedOps, {
+    Iterable<Op> receivedOps, {
     bool loadAffectedGoals = true,
     bool asBase = false,
   }) async {
+    // The store gets every op, so its cursor moves past quarantined ones;
+    // memory gets only the rest.
+    final newSyncedOps = _withoutQuarantined(receivedOps);
     if (newSyncedOps.isEmpty) {
       if (asBase) {
         _baseState = _computeStateFromBase(_workingOps.values);
+      }
+      if (receivedOps.isNotEmpty) {
+        _acknowledgeReceivedOps(receivedOps);
+        unawaited(localStore.storeSyncedOps(receivedOps).then((_) {},
+            onError: (Object error) => _onStorageFailure(error)));
+        _storeSeq++;
       }
       return;
     }
@@ -1920,12 +2125,12 @@ class SyncClient {
 
     // The indexes now include the received ops, so they can leave the
     // unsynced ops without disappearing from any view.
-    _acknowledgeReceivedOps(newSyncedOps);
+    _acknowledgeReceivedOps(receivedOps);
 
     // Synchronously updates the caches and queues storage to hive, so we
     // don't need to wait. A failure stops storage in the store and starts a
     // clean re-fetch from its cursor (glass_goals#496).
-    unawaited(localStore.storeSyncedOps(newSyncedOps).then((_) {},
+    unawaited(localStore.storeSyncedOps(receivedOps).then((_) {},
         onError: (Object error) => _onStorageFailure(error)));
     _storeSeq++;
 
@@ -2300,8 +2505,20 @@ class SyncClient {
       try {
         await _syncOnce();
         return;
-      } on Object catch (_) {
-        final recovery = _recovery;
+      } on Object catch (error) {
+        var recovery = _recovery;
+        if (recovery == null &&
+            error is OpDecodeException &&
+            !_halted &&
+            !_disposed) {
+          // The service could not read an op. Like a storage failure:
+          // re-fetch from the cursor, then halt until the user acts.
+          // ignore: avoid_print
+          print('[SYNC-DIAG] could not decode op ${error.opId}, re-fetching '
+              'from cursor=${localStore.cursor}: $error');
+          recovery = _recover(error, attempts: maxAutomaticRefetches);
+          _recovery = recovery;
+        }
         if (recovery == null) rethrow;
         // A storage failure during this sync started a recovery.
         if (!await recovery) {
@@ -2348,6 +2565,8 @@ class SyncClient {
     } catch (e) {
       print('Failed to clear local store: $e');
     }
+    // The cleared store has no quarantine list either.
+    _publishQuarantine();
     undoStack.clear();
     redoStack.clear();
     _baseState = {};

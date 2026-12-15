@@ -1,5 +1,5 @@
 import 'dart:async' show Completer, Timer;
-import 'dart:convert' show jsonDecode;
+import 'dart:convert' show jsonDecode, jsonEncode;
 
 import 'package:collection/collection.dart';
 import 'package:goals_core/src/sync/sync_repository.dart'
@@ -78,6 +78,18 @@ abstract class LocalStore {
   Future<String?> loadSearchIndex(String indexKey);
   Future<void> setSearchIndex(String indexKey, String indexData);
 
+  /// The quarantined ops, oldest first. Persisted with the store.
+  List<QuarantinedOp> getQuarantinedOps();
+
+  /// Adds [record] to the quarantine list. From then on [storeSyncedOps]
+  /// skips the op but still moves the cursor past it.
+  Future<void> quarantineOp(QuarantinedOp record);
+
+  /// Empties the quarantine list and moves the cursor back to the earliest
+  /// record's [QuarantinedOp.resumeCursor], so the next sync pulls those ops
+  /// again.
+  Future<void> clearQuarantinedOps();
+
   Future<Iterable<Op>> getAllOps();
 
   Iterable<Op> getOpsById(Iterable<String> opIds);
@@ -101,6 +113,74 @@ class CacheMissException implements Exception {
 /// Thrown by [LocalStore.settled], and by [LocalStore.storeSyncedOps] for a
 /// batch it rejected, while op storage is stopped after a failed batch. See
 /// [LocalStore.storageError].
+/// The [SyncRepository] search index key the quarantine list is kept under.
+const quarantinedOpsKey = 'quarantinedOps';
+
+/// A remote op the user chose to skip after sync halted on it
+/// (glass_goals#496). Quarantined ops are neither stored nor indexed, and
+/// the cursor moves past them.
+class QuarantinedOp {
+  final String opId;
+  final String hlcTimestamp;
+
+  /// The error the op failed with.
+  final String error;
+
+  /// When it was quarantined.
+  final DateTime quarantinedAt;
+
+  /// The store cursor when the op was quarantined.
+  /// [LocalStore.clearQuarantinedOps] moves the cursor back here so the next
+  /// sync pulls the op again. Null when nothing had been stored yet.
+  final String? resumeCursor;
+
+  /// The op as it was received (its JSON map), when the client had it.
+  final Object? rawOp;
+
+  const QuarantinedOp({
+    required this.opId,
+    required this.hlcTimestamp,
+    required this.error,
+    required this.quarantinedAt,
+    this.resumeCursor,
+    this.rawOp,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'opId': opId,
+        'hlcTimestamp': hlcTimestamp,
+        'error': error,
+        'quarantinedAt': quarantinedAt.toUtc().toIso8601String(),
+        'resumeCursor': resumeCursor,
+        if (rawOp != null) 'rawOp': rawOp,
+      };
+
+  /// Null when [json] is not a quarantine record.
+  static QuarantinedOp? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final opId = json['opId'];
+    final hlcTimestamp = json['hlcTimestamp'];
+    if (opId is! String || hlcTimestamp is! String) return null;
+    final error = json['error'];
+    final quarantinedAt = json['quarantinedAt'];
+    final resumeCursor = json['resumeCursor'];
+    return QuarantinedOp(
+      opId: opId,
+      hlcTimestamp: hlcTimestamp,
+      error: error is String ? error : '',
+      quarantinedAt: (quarantinedAt is String
+              ? DateTime.tryParse(quarantinedAt)
+              : null) ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      resumeCursor: resumeCursor is String ? resumeCursor : null,
+      rawOp: json['rawOp'],
+    );
+  }
+
+  @override
+  String toString() => 'QuarantinedOp($opId at $hlcTimestamp: $error)';
+}
+
 class StorageFailedException implements Exception {
   /// The error the failed batch threw.
   final Object? cause;
@@ -573,7 +653,9 @@ class CachingLocalStore implements LocalStore {
 
   @override
   void cacheOps(Iterable<Op> ops) {
+    final quarantined = _loadQuarantine();
     for (final op in ops) {
+      if (quarantined.containsKey(op.id)) continue;
       final opLogger = Logger(op.id);
       opLogger.fine("Putting Op Into Cache");
       _opCache[op.id] = op;
@@ -639,11 +721,81 @@ class CachingLocalStore implements LocalStore {
     }
   }
 
+  /// The quarantine list, read from the repository on first use.
+  Map<String, QuarantinedOp>? _quarantine;
+
+  Map<String, QuarantinedOp> _loadQuarantine() {
+    final loaded = _quarantine;
+    if (loaded != null) return loaded;
+    final quarantine = <String, QuarantinedOp>{};
+    final json = repo.loadSearchIndex(quarantinedOpsKey);
+    if (json != null && json.isNotEmpty) {
+      try {
+        final parsed = jsonDecode(json);
+        for (final value in parsed is List ? parsed : const []) {
+          final record = QuarantinedOp.fromJson(value);
+          if (record != null) quarantine[record.opId] = record;
+        }
+      } catch (error) {
+        Logger('LocalStore')
+            .warning('ignoring an unreadable quarantine list: $error');
+      }
+    }
+    _quarantine = quarantine;
+    return quarantine;
+  }
+
+  @override
+  List<QuarantinedOp> getQuarantinedOps() =>
+      _loadQuarantine().values.toList();
+
+  @override
+  Future<void> quarantineOp(QuarantinedOp record) async {
+    final next = {..._loadQuarantine(), record.opId: record};
+    await repo.setSearchIndex(quarantinedOpsKey,
+        jsonEncode([for (final r in next.values) r.toJson()]));
+    _quarantine = next;
+    _opCache.remove(record.opId);
+  }
+
+  @override
+  Future<void> clearQuarantinedOps() async {
+    final records = getQuarantinedOps();
+    if (records.isEmpty) return;
+    // A batch still queued could otherwise move the cursor past the rewind.
+    await _drainStorageQueue();
+    await repo.setSearchIndex(quarantinedOpsKey, '[]');
+    _quarantine = {};
+    // The earliest resume cursor; null (pull everything) wins.
+    String? rewind = records.first.resumeCursor;
+    for (final record in records) {
+      final resume = record.resumeCursor;
+      if (rewind == null || resume == null) {
+        rewind = null;
+        break;
+      }
+      if (resume.compareTo(rewind) < 0) rewind = resume;
+    }
+    final current = repo.cursor;
+    if (current != null && (rewind == null || rewind.compareTo(current) < 0)) {
+      repo.cursor = rewind;
+    }
+  }
+
+  /// Waits for every queued batch, whether it was stored or not.
+  Future<void> _drainStorageQueue() async {
+    while (_opStorageQueue.remainingItemCount > 0) {
+      try {
+        await _opStorageQueue.onComplete;
+      } catch (_) {
+        // The batch's caller sees its error.
+      }
+    }
+  }
+
   @override
   Future<void> settled() async {
-    while (_opStorageQueue.remainingItemCount > 0) {
-      await _opStorageQueue.onComplete;
-    }
+    await _drainStorageQueue();
     final storageError = _storageError;
     if (storageError != null) {
       throw StorageFailedException(storageError);
@@ -681,16 +833,24 @@ class CachingLocalStore implements LocalStore {
   }
 
   Future<void> _doOpStorage(Iterable<Op> ops) async {
-    final sortedOps = ops.toList()
+    final allOps = ops.toList()
       ..sort((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp));
+    // Quarantined ops are skipped, but the cursor still moves past them so a
+    // later pull does not stop on them again (glass_goals#496).
+    final quarantined = _loadQuarantine();
+    final sortedOps = quarantined.isEmpty
+        ? allOps
+        : allOps.where((op) => !quarantined.containsKey(op.id)).toList();
     final stringsToWrite = <String, String>{};
     final addedOpIds = <String, Set<String>>{};
     final opsToWrite = <Op>[];
     String? maxHlc;
-    for (final op in sortedOps) {
+    for (final op in allOps) {
       maxHlc = maxHlc == null
           ? op.hlcTimestamp
           : (op.hlcTimestamp.comesAfter(maxHlc) ? op.hlcTimestamp : maxHlc);
+    }
+    for (final op in sortedOps) {
       final opLogger = Logger(op.id);
       opLogger.fine("Storing Op");
 
@@ -709,8 +869,10 @@ class CachingLocalStore implements LocalStore {
     }
 
     try {
-      await _storeAndIndexBatch(
-          sortedOps, stringsToWrite, opsToWrite, addedOpIds);
+      if (sortedOps.isNotEmpty) {
+        await _storeAndIndexBatch(
+            sortedOps, stringsToWrite, opsToWrite, addedOpIds);
+      }
     } catch (_) {
       // The batch's entries in the index cache may hold op ids that never
       // reached the repository. Drop them; the next read loads the durable
@@ -724,7 +886,7 @@ class CachingLocalStore implements LocalStore {
     // Echoed ops leave unsyncedOps only once they are stored and indexed, so
     // a failed batch never loses one. Read and write in one step so no other
     // update to unsyncedOps is clobbered.
-    final batchOpIds = sortedOps.map((op) => op.id).toSet();
+    final batchOpIds = allOps.map((op) => op.id).toSet();
     final unsyncedOps = repo.getUnsyncedOps();
     if (unsyncedOps.any((op) => batchOpIds.contains(op.id))) {
       await setUnsyncedOps(
@@ -869,6 +1031,7 @@ class CachingLocalStore implements LocalStore {
     }
     await repo.clear();
     clearCaches();
+    _quarantine = null;
     // A cleared store starts over; a latched failure from the old data must
     // not block it, and any batch still queued from before is stale.
     _storageError = null;

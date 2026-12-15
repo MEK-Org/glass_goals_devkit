@@ -17,6 +17,7 @@ import {
   CachingLocalStore,
   LocalStore,
   MemoryLocalStore,
+  QuarantinedOp,
   StorageFailedException,
 } from "./local-store";
 import { Goal, GoalInstance, GoalStatus } from "./model";
@@ -28,7 +29,11 @@ import {
   isDisableOp,
   isEnableOp,
 } from "./op-utils";
-import { LoadOpsResp, PersistenceService } from "./persistence";
+import {
+  LoadOpsResp,
+  OpDecodeException,
+  PersistenceService,
+} from "./persistence";
 import { BehaviorSubject } from "./subject";
 
 // Kept so existing imports of these from "./sync-client" keep working.
@@ -148,6 +153,13 @@ export class SyncClient {
   private sessionEpoch = 0;
   private refetchCount = 0;
 
+  /**
+   * The ops the user quarantined with `quarantineFailingOpAndResume`, oldest
+   * first. They are kept out of the store and out of the goal state.
+   */
+  readonly quarantinedOpsSubject = new BehaviorSubject<QuarantinedOp[]>([]);
+  private quarantinedOpIds = new Set<string>();
+
   constructor(
     readonly persistenceService: PersistenceService | null = null,
     readonly localStore: LocalStore = new MemoryLocalStore(),
@@ -160,6 +172,8 @@ export class SyncClient {
 
   async init(): Promise<void> {
     await this.localStore.init();
+    // The service learns what to skip before the first pull.
+    this.publishQuarantine();
     this.hlc = HLC.now(this.localStore.clientId);
     if (this.localStore.cursor != null) {
       this.hlc = this.hlc.receive(HLC.unpack(this.localStore.cursor));
@@ -197,13 +211,14 @@ export class SyncClient {
   }
 
   private onStreamBatch(ops: AnyOp[]): void {
-    if (this.disposed || this.halted) return;
+    if (this.disposed) return;
     if (this.recovery != null && this.heldBatches != null) {
       // The recovery reads from the store cursor; storing this batch now
       // could move the cursor past what it has yet to store.
       this.heldBatches.push(ops);
       return;
     }
+    if (this.halted) return;
     this.handleRemoteOps(ops).catch(this.onError);
   }
 
@@ -281,8 +296,215 @@ export class SyncClient {
     return recovery;
   }
 
-  /** Runs up to `attempts` clean re-fetches. Never rejects. */
-  private async recover(error: unknown, attempts: number): Promise<boolean> {
+  /** The ops the user quarantined, oldest first. */
+  get quarantinedOps(): QuarantinedOp[] {
+    return this.quarantinedOpsSubject.value;
+  }
+
+  /**
+   * The user's way past an op sync keeps halting on (glass_goals#496). While
+   * halted, pulls from the store cursor again, taking the ops in one at a
+   * time; the first op that cannot be stored, or that the service cannot
+   * decode, is quarantined: recorded with the store, skipped, and the cursor
+   * moves past it. The ops after it are taken in as usual. At most one op is
+   * quarantined per call: if another fails, the client halts again with that
+   * error.
+   *
+   * Resolves to the op it quarantined, or null when it quarantined nothing
+   * (the client was not halted, or the pull failed before any op did).
+   */
+  async quarantineFailingOpAndResume(): Promise<QuarantinedOp | null> {
+    while (this.recovery != null) await this.recovery;
+    if (this.disposed || !this.halted) return null;
+    const added: { record: QuarantinedOp | null } = { record: null };
+    const recovery = this.recover(
+      this.syncErrorSubject.value ?? this.localStore.storageError,
+      1,
+      (aborted) => this.isolatingRefetch(aborted, added),
+    );
+    this.recovery = recovery;
+    await recovery;
+    return added.record;
+  }
+
+  /**
+   * Empties the quarantine list. The store cursor moves back to where the
+   * first quarantined op was, so the next sync pulls those ops again.
+   */
+  async clearQuarantinedOps(): Promise<void> {
+    await this.localStore.clearQuarantinedOps();
+    this.publishQuarantine();
+  }
+
+  /**
+   * Reads the quarantine list from the store into `quarantinedOpsSubject`
+   * and passes the ids to the service.
+   */
+  private publishQuarantine(): void {
+    const records = this.localStore.getQuarantinedOps();
+    this.quarantinedOpIds = new Set(records.map((record) => record.opId));
+    if (!this.quarantinedOpsSubject.isClosed) {
+      this.quarantinedOpsSubject.add(records);
+    }
+    this.persistenceService?.setQuarantinedOpIds?.(
+      new Set(this.quarantinedOpIds),
+    );
+  }
+
+  private withoutQuarantined(ops: AnyOp[]): AnyOp[] {
+    const quarantined = this.quarantinedOpIds;
+    return quarantined.size === 0
+      ? ops
+      : ops.filter((op) => !quarantined.has(op.id));
+  }
+
+  private quarantineRecord(
+    opId: string,
+    hlcTimestamp: string,
+    error: unknown,
+    rawOp: unknown,
+  ): QuarantinedOp {
+    return {
+      opId,
+      hlcTimestamp,
+      error: String(error),
+      quarantinedAt: new Date().toISOString(),
+      resumeCursor: this.localStore.cursor,
+      ...(rawOp !== undefined ? { rawOp } : {}),
+    };
+  }
+
+  /**
+   * Records [record] with the store and drops the op from memory: the goals
+   * it touched are rebuilt from the store and emitted without it.
+   */
+  private async quarantine(
+    record: QuarantinedOp,
+    op: AnyOp | null,
+  ): Promise<void> {
+    console.warn(
+      `[SyncClient] quarantining op ${record.opId} at ${record.hlcTimestamp}: ${record.error}`,
+    );
+    await this.localStore.quarantineOp(record);
+    this.publishQuarantine();
+    const inMemory = this.workingOps.get(record.opId) ?? op;
+    this.workingOps.delete(record.opId);
+    if (inMemory == null || this.disposed) return;
+    const affectedIds = await this.computeAffectedGoalIds([inMemory]);
+    await this.recomputeGoalsBehindBase(
+      new Map([[inMemory, "quarantined"]]),
+      "quarantine",
+    );
+    for (const goalId of affectedIds) this.loadedSinceEmit.add(goalId);
+    if (this.disposed) return;
+    this.computeAndEmitUnsyncedState("quarantine", affectedIds);
+  }
+
+  /**
+   * Like `cleanRefetch`, but takes the pulled ops in one at a time until one
+   * fails, quarantines it, and takes the rest in as usual. An op the service
+   * cannot decode is quarantined and the page loaded again without it. At
+   * most one op is quarantined; any later failure throws.
+   */
+  private async isolatingRefetch(
+    aborted: () => boolean,
+    added: { record: QuarantinedOp | null },
+  ): Promise<void> {
+    this.refetchCount++;
+    this.localStore.clearStorageError();
+    const persistenceService = this.persistenceService;
+    if (persistenceService != null) {
+      const batchSize = 4000;
+      let cursor = this.pullStartCursor();
+      for (;;) {
+        let result: LoadOpsResp;
+        try {
+          result = await persistenceService.load({ cursor, limit: batchSize });
+        } catch (error) {
+          if (added.record != null || !(error instanceof OpDecodeException)) {
+            throw error;
+          }
+          if (aborted()) throw new RefetchAborted();
+          const record = this.quarantineRecord(
+            error.opId,
+            error.hlcTimestamp,
+            error,
+            error.rawOp,
+          );
+          await this.quarantine(record, null);
+          added.record = record;
+          if (aborted()) throw new RefetchAborted();
+          // Load the same page again; the service now leaves the op out.
+          continue;
+        }
+        if (aborted()) throw new RefetchAborted();
+        for (const op of result.ops) {
+          this.hlc = this.hlc.receive(HLC.unpack(op.hlcTimestamp));
+        }
+        let rest = result.ops;
+        if (added.record == null) {
+          rest = [];
+          for (let i = 0; i < result.ops.length; i++) {
+            const op = result.ops[i];
+            let failure: unknown = null;
+            try {
+              await this.handleRemoteOps([op]);
+              await this.localStore.settled();
+            } catch (error) {
+              failure = error;
+            }
+            if (aborted()) throw new RefetchAborted();
+            if (failure == null) continue;
+            const cause =
+              failure instanceof StorageFailedException
+                ? (failure.cause ?? failure)
+                : failure;
+            const record = this.quarantineRecord(
+              op.id,
+              op.hlcTimestamp,
+              cause,
+              op,
+            );
+            await this.quarantine(record, op);
+            added.record = record;
+            if (aborted()) throw new RefetchAborted();
+            // Skips the op and moves the cursor past it.
+            this.localStore.clearStorageError();
+            await this.localStore.storeSyncedOps([op]);
+            rest = result.ops.slice(i + 1);
+            break;
+          }
+        }
+        if (rest.length > 0) {
+          await this.handleRemoteOps(rest);
+          if (aborted()) throw new RefetchAborted();
+          const storageError = this.localStore.storageError;
+          if (storageError != null) {
+            throw new StorageFailedException(storageError);
+          }
+        }
+        if (
+          result.cursor != null &&
+          (cursor == null || compareHlc(result.cursor, cursor) > 0)
+        ) {
+          cursor = result.cursor;
+        }
+        if (result.ops.length < batchSize) break;
+      }
+    }
+    await this.localStore.settled();
+  }
+
+  /**
+   * Runs up to `attempts` re-fetches, clean ones unless [refetch] says
+   * otherwise. Never rejects.
+   */
+  private async recover(
+    error: unknown,
+    attempts: number,
+    refetch: (aborted: () => boolean) => Promise<void> = (aborted) =>
+      this.cleanRefetch(aborted),
+  ): Promise<boolean> {
     const epoch = this.sessionEpoch;
     const aborted = () => this.disposed || epoch !== this.sessionEpoch;
     this.heldBatches = [];
@@ -298,7 +520,7 @@ export class SyncClient {
       for (let attempt = 1; attempt <= attempts; attempt++) {
         if (aborted()) return false;
         try {
-          await this.cleanRefetch(aborted);
+          await refetch(aborted);
         } catch (e) {
           if (e instanceof RefetchAborted) return false;
           lastError = e instanceof StorageFailedException ? (e.cause ?? e) : e;
@@ -372,7 +594,12 @@ export class SyncClient {
     await this.localStore.settled();
   }
 
-  private async receiveSyncedOps(ops: AnyOp[], trigger: string): Promise<void> {
+  private async receiveSyncedOps(
+    receivedOps: AnyOp[],
+    trigger: string,
+  ): Promise<void> {
+    // Quarantined ops stay out of memory; the store skips them too.
+    const ops = this.withoutQuarantined(receivedOps);
     // An op at or before the base cursor cannot join the working ops: they
     // are applied after the base, and this one belongs inside it. The goals
     // it touches are recomputed from the store below.
@@ -404,7 +631,7 @@ export class SyncClient {
         (op) => storedHlcs.get(op.id) !== op.hlcTimestamp,
       );
     }
-    await this.persistOps(ops);
+    await this.persistOps(receivedOps);
     const affectedIds = await this.computeAffectedGoalIds(ops);
 
     const behindBase = new Map<AnyOp, string>();
@@ -550,6 +777,7 @@ export class SyncClient {
     this.disposed = true;
     this.heldBatches = null;
     this.syncErrorSubject.close();
+    this.quarantinedOpsSubject.close();
     this.stateSubject.close();
     this.syncSubject.close();
     this.goalSubjects.closeAll();
@@ -1258,13 +1486,22 @@ export class SyncClient {
    * `loadGoal` installed into the old base in between.
    */
   private async persistOps(
-    newSyncedOps: AnyOp[],
+    receivedOps: AnyOp[],
     loadAffectedGoals = true,
     asBase = false,
   ): Promise<void> {
+    // The store gets every op, so its cursor moves past quarantined ones;
+    // memory gets only the rest.
+    const newSyncedOps = this.withoutQuarantined(receivedOps);
     if (newSyncedOps.length === 0) {
       if (asBase) {
         this.baseState = this.computeStateFromBase(this.workingOps.values());
+      }
+      if (receivedOps.length > 0) {
+        this.acknowledgeReceivedOps(receivedOps);
+        this.localStore
+          .storeSyncedOps(receivedOps)
+          .catch((error: unknown) => this.onStorageFailure(error));
       }
       return;
     }
@@ -1352,11 +1589,11 @@ export class SyncClient {
       this.saveGoalNamesIndex().catch(this.onError);
     }
 
-    this.acknowledgeReceivedOps(newSyncedOps);
+    this.acknowledgeReceivedOps(receivedOps);
     // A failure stops storage in the store and starts a clean re-fetch from
     // its cursor (glass_goals#496).
     this.localStore
-      .storeSyncedOps(newSyncedOps)
+      .storeSyncedOps(receivedOps)
       .catch((error: unknown) => this.onStorageFailure(error));
     this.maybeEvict();
   }
@@ -1652,7 +1889,22 @@ export class SyncClient {
         await this.syncOnce();
         return;
       } catch (error) {
-        const recovery = this.recovery;
+        let recovery = this.recovery;
+        if (
+          recovery == null &&
+          error instanceof OpDecodeException &&
+          !this.halted &&
+          !this.disposed
+        ) {
+          // The service could not read an op. Like a storage failure:
+          // re-fetch from the cursor, then halt until the user acts.
+          console.warn(
+            `[SyncClient] could not decode op ${error.opId}, re-fetching from cursor=${this.localStore.cursor}:`,
+            error,
+          );
+          recovery = this.recover(error, SyncClient.maxAutomaticRefetches);
+          this.recovery = recovery;
+        }
         if (recovery == null) throw error;
         // A storage failure during this sync started a recovery.
         if (!(await recovery)) throw this.haltedError();
@@ -1700,6 +1952,8 @@ export class SyncClient {
     } catch (error) {
       this.onError(error);
     }
+    // The cleared store has no quarantine list either.
+    this.publishQuarantine();
     this.undoStack = [];
     this.redoStack = [];
     this.baseState = new Map();

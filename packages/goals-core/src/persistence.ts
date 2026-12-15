@@ -24,6 +24,32 @@ export interface PersistenceService {
     cursor: string | null,
     callback: (ops: AnyOp[], cursor: string) => void,
   ): () => void;
+
+  /**
+   * Optional. The ids of ops the client quarantined (glass_goals#496). `load`
+   * and the subscription should leave these out rather than throw an
+   * `OpDecodeException` for them. The client calls it once before its first
+   * pull and again whenever the set changes.
+   */
+  setQuarantinedOpIds?(opIds: ReadonlySet<string>): void;
+}
+
+/**
+ * Thrown by `PersistenceService.load` for a stored op it cannot read, naming
+ * the op. The client treats it like an op it cannot store: it re-fetches from
+ * its cursor, halts, and `SyncClient.quarantineFailingOpAndResume` can then
+ * quarantine the op (glass_goals#496).
+ */
+export class OpDecodeException extends Error {
+  constructor(
+    readonly opId: string,
+    readonly hlcTimestamp: string,
+    readonly cause?: unknown,
+    readonly rawOp?: unknown,
+  ) {
+    super(`could not decode op ${opId} at ${hlcTimestamp}: ${String(cause)}`);
+    this.name = "OpDecodeException";
+  }
 }
 
 /**

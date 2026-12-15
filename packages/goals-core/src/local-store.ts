@@ -32,6 +32,31 @@ export class StorageFailedException extends Error {
   }
 }
 
+/** The `SyncRepository` search index key the quarantine list is kept under. */
+export const QUARANTINED_OPS_KEY = "quarantinedOps";
+
+/**
+ * A remote op the user chose to skip after sync halted on it
+ * (glass_goals#496). Quarantined ops are neither stored nor indexed, and the
+ * cursor moves past them.
+ */
+export interface QuarantinedOp {
+  readonly opId: string;
+  readonly hlcTimestamp: string;
+  /** The error the op failed with. */
+  readonly error: string;
+  /** When it was quarantined, as an ISO-8601 string. */
+  readonly quarantinedAt: string;
+  /**
+   * The store cursor when the op was quarantined. `clearQuarantinedOps`
+   * moves the cursor back here so the next sync pulls the op again. Null
+   * when nothing had been stored yet.
+   */
+  readonly resumeCursor: string | null;
+  /** The op as it was received, when the client had it. */
+  readonly rawOp?: unknown;
+}
+
 export interface LocalStore {
   cursor: string | null;
   lastSyncTime: Date | null;
@@ -87,6 +112,21 @@ export interface LocalStore {
    * from `cursor`. Batches queued before the call are still rejected.
    */
   clearStorageError(): void;
+
+  /** The quarantined ops, oldest first. Persisted with the store. */
+  getQuarantinedOps(): QuarantinedOp[];
+
+  /**
+   * Adds [record] to the quarantine list. From then on `storeSyncedOps`
+   * skips the op but still moves the cursor past it.
+   */
+  quarantineOp(record: QuarantinedOp): Promise<void>;
+
+  /**
+   * Empties the quarantine list and moves the cursor back to the earliest
+   * record's `resumeCursor`, so the next sync pulls those ops again.
+   */
+  clearQuarantinedOps(): Promise<void>;
 
   getIndexGoalIds(key: string): Set<string>;
   setIndexGoalIds(key: string, goalIds: Set<string>): void;
@@ -211,6 +251,8 @@ export class CachingLocalStore implements LocalStore {
    * earlier generation is rejected when it reaches the front of the queue.
    */
   private storageGeneration = 0;
+  /** The quarantine list, read from the repository on first use. */
+  private quarantine: Map<string, QuarantinedOp> | null = null;
   /** Serializes batched op reads, like the Dart's `_opReadQueue`. */
   private opReadQueue: Promise<void> = Promise.resolve();
   private readonly opLoadRequests = new Map<string, Deferred<AnyOp | null>>();
@@ -584,7 +626,9 @@ export class CachingLocalStore implements LocalStore {
   }
 
   cacheOps(ops: Iterable<AnyOp>): void {
+    const quarantined = this.loadQuarantine();
     for (const op of ops) {
+      if (quarantined.has(op.id)) continue;
       this.opCache.set(op.id, op);
       const text = extractEntryTextField(op);
       if (text) this.stringCache.put(text.entryId, text.text);
@@ -598,6 +642,72 @@ export class CachingLocalStore implements LocalStore {
   clearStorageError(): void {
     this.latchedError = undefined;
     this.storageGeneration++;
+  }
+
+  getQuarantinedOps(): QuarantinedOp[] {
+    return [...this.loadQuarantine().values()];
+  }
+
+  async quarantineOp(record: QuarantinedOp): Promise<void> {
+    const next = new Map(this.loadQuarantine());
+    next.set(record.opId, record);
+    await this.repo.setSearchIndex(
+      QUARANTINED_OPS_KEY,
+      JSON.stringify([...next.values()]),
+    );
+    this.quarantine = next;
+    this.opCache.delete(record.opId);
+  }
+
+  async clearQuarantinedOps(): Promise<void> {
+    const records = this.getQuarantinedOps();
+    if (records.length === 0) return;
+    // A batch still queued could otherwise move the cursor past the rewind.
+    await this.drainStorageQueue();
+    await this.repo.setSearchIndex(QUARANTINED_OPS_KEY, "[]");
+    this.quarantine = new Map();
+    // The earliest resume cursor; null (pull everything) wins.
+    let rewind: string | null = records[0].resumeCursor;
+    for (const record of records) {
+      const resume = record.resumeCursor;
+      if (rewind == null || resume == null) {
+        rewind = null;
+        break;
+      }
+      if (compareHlc(resume, rewind) < 0) rewind = resume;
+    }
+    const cursor = this.repo.cursor;
+    if (cursor != null && (rewind == null || compareHlc(rewind, cursor) < 0)) {
+      this.cursor = rewind;
+    }
+  }
+
+  private loadQuarantine(): Map<string, QuarantinedOp> {
+    if (this.quarantine != null) return this.quarantine;
+    const quarantine = new Map<string, QuarantinedOp>();
+    const json = this.repo.loadSearchIndex(QUARANTINED_OPS_KEY);
+    if (json) {
+      try {
+        const parsed: unknown = JSON.parse(json);
+        for (const value of Array.isArray(parsed) ? parsed : []) {
+          const record = quarantinedOpFromJson(value);
+          if (record != null) quarantine.set(record.opId, record);
+        }
+      } catch (error) {
+        console.warn("[LocalStore] ignoring an unreadable quarantine list:", error);
+      }
+    }
+    this.quarantine = quarantine;
+    return quarantine;
+  }
+
+  /** Waits for every queued batch, whether it was stored or not. */
+  private async drainStorageQueue(): Promise<void> {
+    let queue: Promise<void>;
+    do {
+      queue = this.opStorageQueue;
+      await queue;
+    } while (queue !== this.opStorageQueue);
   }
 
   async storeSyncedOps(ops: Iterable<AnyOp>): Promise<void> {
@@ -679,26 +789,30 @@ export class CachingLocalStore implements LocalStore {
    * Rejects while `storageError` is set.
    */
   async settled(): Promise<void> {
-    let queue: Promise<void>;
-    do {
-      queue = this.opStorageQueue;
-      await queue;
-    } while (queue !== this.opStorageQueue);
+    await this.drainStorageQueue();
     const latched = this.latchedError;
     if (latched) throw new StorageFailedException(latched.error);
   }
 
   private async doOpStorage(ops: AnyOp[]): Promise<void> {
-    const sortedOps = [...ops].sort(byHlc);
+    const allOps = [...ops].sort(byHlc);
+    // Quarantined ops are skipped, but the cursor still moves past them so a
+    // later pull does not stop on them again (glass_goals#496).
+    const quarantined = this.loadQuarantine();
+    const sortedOps =
+      quarantined.size === 0
+        ? allOps
+        : allOps.filter((op) => !quarantined.has(op.id));
     const stringsToWrite = new Map<string, string>();
     const addedOpIds = new Map<string, Set<string>>();
     const opsToWrite: AnyOp[] = [];
     let maxHlc: string | null = null;
-    for (const op of sortedOps) {
+    for (const op of allOps) {
       if (maxHlc == null || compareHlc(op.hlcTimestamp, maxHlc) > 0) {
         maxHlc = op.hlcTimestamp;
       }
-
+    }
+    for (const op of sortedOps) {
       const text = extractEntryTextField(op);
       if (text) {
         stringsToWrite.set(text.entryId, text.text);
@@ -709,12 +823,14 @@ export class CachingLocalStore implements LocalStore {
     }
 
     try {
-      await this.storeAndIndexBatch(
-        sortedOps,
-        stringsToWrite,
-        opsToWrite,
-        addedOpIds,
-      );
+      if (sortedOps.length > 0) {
+        await this.storeAndIndexBatch(
+          sortedOps,
+          stringsToWrite,
+          opsToWrite,
+          addedOpIds,
+        );
+      }
     } catch (error) {
       // The batch's entries in the index cache may hold op ids that never
       // reached the repository. Drop them; the next read loads the durable
@@ -728,7 +844,7 @@ export class CachingLocalStore implements LocalStore {
     // Echoed ops leave unsyncedOps only once they are stored and indexed, so
     // a failed batch never loses one. Read and write in one step so no other
     // update to unsyncedOps is clobbered.
-    const batchOpIds = new Set(sortedOps.map((op) => op.id));
+    const batchOpIds = new Set(allOps.map((op) => op.id));
     const unsyncedOps = this.repo.getUnsyncedOps();
     if (unsyncedOps.some((op) => batchOpIds.has(op.id))) {
       await this.setUnsyncedOps(
@@ -867,6 +983,7 @@ export class CachingLocalStore implements LocalStore {
     }
     await this.repo.clear();
     this.clearCaches();
+    this.quarantine = null;
     // A cleared store starts over; a latched failure from the old data must
     // not block it, and any batch still queued from before is stale.
     this.latchedError = undefined;
@@ -900,6 +1017,24 @@ export class CachingLocalStore implements LocalStore {
       return op;
     });
   }
+}
+
+function quarantinedOpFromJson(value: unknown): QuarantinedOp | null {
+  if (value == null || typeof value !== "object") return null;
+  const json = value as Record<string, unknown>;
+  if (typeof json.opId !== "string" || typeof json.hlcTimestamp !== "string") {
+    return null;
+  }
+  return {
+    opId: json.opId,
+    hlcTimestamp: json.hlcTimestamp,
+    error: typeof json.error === "string" ? json.error : "",
+    quarantinedAt:
+      typeof json.quarantinedAt === "string" ? json.quarantinedAt : "",
+    resumeCursor:
+      typeof json.resumeCursor === "string" ? json.resumeCursor : null,
+    ...(json.rawOp !== undefined ? { rawOp: json.rawOp } : {}),
+  };
 }
 
 /** Port of `MemoryLocalStore`: a caching store over a memory repository. */

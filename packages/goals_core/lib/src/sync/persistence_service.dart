@@ -27,6 +27,32 @@ abstract class PersistenceService {
   Stream<(Iterable<Op> op, String cursor)> stream(String? cursor);
 }
 
+/// Thrown by [PersistenceService.load] when a stored op cannot be read.
+/// Names the op so the client can quarantine it (glass_goals#496).
+class OpDecodeException implements Exception {
+  final String opId;
+  final String hlcTimestamp;
+
+  /// What the decoder threw.
+  final Object? cause;
+
+  /// The op as stored, if the service could read that much.
+  final Object? rawOp;
+
+  OpDecodeException(this.opId, this.hlcTimestamp, {this.cause, this.rawOp});
+
+  @override
+  String toString() =>
+      'OpDecodeException: could not decode op $opId at $hlcTimestamp: $cause';
+}
+
+/// A [PersistenceService] that can leave quarantined ops out of what it
+/// loads and streams. [SyncClient] passes the ids on start and whenever the
+/// quarantine list changes (glass_goals#496).
+abstract class QuarantineAwarePersistenceService {
+  void setQuarantinedOpIds(Set<String> opIds);
+}
+
 class MemoryPersistenceService implements PersistenceService {
   List<Op> ops = [];
   Map<String, String> strings = {};

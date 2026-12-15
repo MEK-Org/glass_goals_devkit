@@ -450,7 +450,7 @@ void main() {
       expect(record?.opId, equals(bad.id));
       expect(record?.hlcTimestamp, equals(bad.hlcTimestamp));
       expect('${record?.error}', contains('disk full'));
-      expect((record?.rawOp as Map?)?['id'], equals(bad.id));
+      expect((record?.rawOp as Map?)?[Op.ID_JSON_KEY], equals(bad.id));
       expect(_quarantinedIds(s.client), equals([bad.id]));
       await s.store.settled();
       expect(_storedIds(s.repo, poisonOrder), equals(['s0', 'p1', 'p2']));
