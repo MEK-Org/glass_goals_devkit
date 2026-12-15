@@ -20,6 +20,18 @@ import {
  * client's local op storage, indexed per goal so a goal can be loaded without
  * reading the full history.
  */
+/**
+ * Thrown by `LocalStore.settled`, and by `LocalStore.storeSyncedOps` for a
+ * batch it rejected, while op storage is stopped after a failed batch. See
+ * `LocalStore.storageError`.
+ */
+export class StorageFailedException extends Error {
+  constructor(readonly cause: unknown) {
+    super(`op storage stopped after a failed batch: ${String(cause)}`);
+    this.name = "StorageFailedException";
+  }
+}
+
 export interface LocalStore {
   cursor: string | null;
   lastSyncTime: Date | null;
@@ -52,8 +64,29 @@ export interface LocalStore {
   /**
    * Resolves once every op batch queued by `storeSyncedOps` so far has been
    * written to the repository, including batches queued while waiting.
+   *
+   * Rejects with a `StorageFailedException` instead while `storageError` is
+   * set: some batch was not stored, so the queued ops are not all durable.
    */
   settled(): Promise<void>;
+
+  /**
+   * The error that stopped op storage, or null while storage is healthy.
+   *
+   * Once a batch fails to be stored or indexed, storage fails closed: every
+   * batch already queued behind it and every later `storeSyncedOps` call is
+   * rejected without writing anything or moving `cursor`, so no later batch
+   * can move the cursor past the failed one (glass_goals#496). The ops after
+   * `cursor` are then pulled again from the server, after
+   * `clearStorageError`.
+   */
+  readonly storageError: unknown;
+
+  /**
+   * Lets storage resume after a failure. Call it right before pulling again
+   * from `cursor`. Batches queued before the call are still rejected.
+   */
+  clearStorageError(): void;
 
   getIndexGoalIds(key: string): Set<string>;
   setIndexGoalIds(key: string, goalIds: Set<string>): void;
@@ -171,6 +204,13 @@ export class CachingLocalStore implements LocalStore {
   /** Serializes op storage, like the Dart's `_opStorageQueue`. */
   private opStorageQueue: Promise<void> = Promise.resolve();
   private pendingStorage = 0;
+  /** See `storageError`; `undefined` while storage is healthy. */
+  private latchedError: { error: unknown } | undefined;
+  /**
+   * Bumped by `clearStorageError` and `clear`. A batch queued under an
+   * earlier generation is rejected when it reaches the front of the queue.
+   */
+  private storageGeneration = 0;
   /** Serializes batched op reads, like the Dart's `_opReadQueue`. */
   private opReadQueue: Promise<void> = Promise.resolve();
   private readonly opLoadRequests = new Map<string, Deferred<AnyOp | null>>();
@@ -551,20 +591,65 @@ export class CachingLocalStore implements LocalStore {
     }
   }
 
+  get storageError(): unknown {
+    return this.latchedError?.error ?? null;
+  }
+
+  clearStorageError(): void {
+    this.latchedError = undefined;
+    this.storageGeneration++;
+  }
+
   async storeSyncedOps(ops: Iterable<AnyOp>): Promise<void> {
     const batch = [...ops];
+    const latched = this.latchedError;
+    if (latched) {
+      this.evictBatchOps(batch);
+      throw new StorageFailedException(latched.error);
+    }
+
     // Synchronously update the caches.
     this.cacheOps(batch);
 
     // Queue storage behind any earlier batch.
     this.pendingStorage++;
-    const run = this.opStorageQueue.then(() => this.doOpStorage(batch));
+    const generation = this.storageGeneration;
+    const run = this.opStorageQueue.then(async () => {
+      // A batch queued behind one that failed must not be stored: it would
+      // move the cursor past the failed batch's ops.
+      const latched = this.latchedError;
+      if (latched || generation !== this.storageGeneration) {
+        this.evictBatchOps(batch);
+        throw new StorageFailedException(latched?.error ?? null);
+      }
+      try {
+        await this.doOpStorage(batch);
+      } catch (error) {
+        this.latchedError ??= { error };
+        this.evictBatchOps(batch);
+        throw error;
+      }
+    });
     this.opStorageQueue = run
       .catch(() => {})
       .finally(() => {
         this.pendingStorage--;
       });
     await run;
+  }
+
+  /**
+   * Drops `ops` from the op cache after their batch was not stored, so a
+   * read sees what the repository holds instead of ops that never reached
+   * it. An entry a later batch has cached since (a clean re-fetch of the
+   * same op) is left alone.
+   */
+  private evictBatchOps(ops: AnyOp[]): void {
+    for (const op of ops) {
+      if (this.opCache.get(op.id) === op) {
+        this.opCache.delete(op.id);
+      }
+    }
   }
 
   async getAllOps(): Promise<AnyOp[]> {
@@ -591,6 +676,7 @@ export class CachingLocalStore implements LocalStore {
   /**
    * Resolves once every op batch queued by `storeSyncedOps` so far has been
    * written to the repository, including batches queued while waiting.
+   * Rejects while `storageError` is set.
    */
   async settled(): Promise<void> {
     let queue: Promise<void>;
@@ -598,6 +684,8 @@ export class CachingLocalStore implements LocalStore {
       queue = this.opStorageQueue;
       await queue;
     } while (queue !== this.opStorageQueue);
+    const latched = this.latchedError;
+    if (latched) throw new StorageFailedException(latched.error);
   }
 
   private async doOpStorage(ops: AnyOp[]): Promise<void> {
@@ -611,16 +699,6 @@ export class CachingLocalStore implements LocalStore {
         maxHlc = op.hlcTimestamp;
       }
 
-      // Remove the op from unsyncedOps one at a time to avoid clobbering
-      // other updates to unsyncedOps that may have happened while this
-      // function was running.
-      const unsyncedOps = this.repo.getUnsyncedOps();
-      const index = unsyncedOps.findIndex((unsynced) => unsynced.id === op.id);
-      if (index !== -1) {
-        unsyncedOps.splice(index, 1);
-        void this.setUnsyncedOps(unsyncedOps);
-      }
-
       const text = extractEntryTextField(op);
       if (text) {
         stringsToWrite.set(text.entryId, text.text);
@@ -630,6 +708,51 @@ export class CachingLocalStore implements LocalStore {
       }
     }
 
+    try {
+      await this.storeAndIndexBatch(
+        sortedOps,
+        stringsToWrite,
+        opsToWrite,
+        addedOpIds,
+      );
+    } catch (error) {
+      // The batch's entries in the index cache may hold op ids that never
+      // reached the repository. Drop them; the next read loads the durable
+      // entry.
+      for (const goalId of addedOpIds.keys()) {
+        this.goalOpsIndexCache.delete(goalId);
+      }
+      throw error;
+    }
+
+    // Echoed ops leave unsyncedOps only once they are stored and indexed, so
+    // a failed batch never loses one. Read and write in one step so no other
+    // update to unsyncedOps is clobbered.
+    const batchOpIds = new Set(sortedOps.map((op) => op.id));
+    const unsyncedOps = this.repo.getUnsyncedOps();
+    if (unsyncedOps.some((op) => batchOpIds.has(op.id))) {
+      await this.setUnsyncedOps(
+        unsyncedOps.filter((op) => !batchOpIds.has(op.id)),
+      );
+    }
+
+    // Only now that the ops are stored and indexed does the cursor cover
+    // them; a stop before this point pulls them again on restart (#42).
+    // Keep the cursor monotonic so a late older-HLC batch never rewinds it.
+    if (
+      maxHlc != null &&
+      (this.repo.cursor == null || compareHlc(maxHlc, this.repo.cursor) > 0)
+    ) {
+      this.repo.cursor = maxHlc;
+    }
+  }
+
+  private async storeAndIndexBatch(
+    sortedOps: AnyOp[],
+    stringsToWrite: Map<string, string>,
+    opsToWrite: AnyOp[],
+    addedOpIds: Map<string, Set<string>>,
+  ): Promise<void> {
     await this.repo.storeStrings(stringsToWrite);
     await this.repo.storeSyncedOps(opsToWrite);
 
@@ -679,10 +802,17 @@ export class CachingLocalStore implements LocalStore {
         }
       } else if (isEnableOp(op) || isDisableOp(op)) {
         const affectedOp = await this.getOp(op.opId);
+        // A toggle whose target is missing, or is not a DeltaOp, has no goal
+        // to be indexed for. Throwing here would fail the whole batch on
+        // every retry, since the same toggle is pulled again; skip it and
+        // index the rest (glass_goals#496).
         if (affectedOp == null || !isDeltaOp(affectedOp)) {
-          throw new Error(
-            `Expected Enable/Disable Op to be a DeltaOp, but got: ${affectedOp?.type ?? null}`,
+          console.warn(
+            `Enable/Disable Op ${op.id} targets ${op.opId}, which is ${
+              affectedOp == null ? "not stored" : `a ${affectedOp.type}, not a DeltaOp`
+            }; skipping indexing`,
           );
+          continue;
         }
         const affectedGoalIds =
           affectedOp.delta.logEntry?.type === "setParent"
@@ -729,16 +859,6 @@ export class CachingLocalStore implements LocalStore {
         }
       });
     }
-
-    // Only now that the ops are stored and indexed does the cursor cover
-    // them; a stop before this point pulls them again on restart (#42).
-    // Keep the cursor monotonic so a late older-HLC batch never rewinds it.
-    if (
-      maxHlc != null &&
-      (this.repo.cursor == null || compareHlc(maxHlc, this.repo.cursor) > 0)
-    ) {
-      this.repo.cursor = maxHlc;
-    }
   }
 
   async clear(): Promise<void> {
@@ -747,6 +867,10 @@ export class CachingLocalStore implements LocalStore {
     }
     await this.repo.clear();
     this.clearCaches();
+    // A cleared store starts over; a latched failure from the old data must
+    // not block it, and any batch still queued from before is stale.
+    this.latchedError = undefined;
+    this.storageGeneration++;
   }
 
   async loadOpsById(opIds: Iterable<string>): Promise<Array<AnyOp | null>> {

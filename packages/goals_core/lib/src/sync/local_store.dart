@@ -53,7 +53,24 @@ abstract class LocalStore {
   /// Resolves once every op batch queued by [storeSyncedOps] so far has been
   /// written to the repository, including batches queued while waiting. The
   /// store cursor covers those ops from then on.
+  ///
+  /// Throws a [StorageFailedException] instead while [storageError] is set:
+  /// some batch was not stored, so the queued ops are not all durable.
   Future<void> settled();
+
+  /// The error that stopped op storage, or null while storage is healthy.
+  ///
+  /// Once a batch fails to be stored or indexed, storage fails closed: every
+  /// batch already queued behind it and every later [storeSyncedOps] call is
+  /// rejected without writing anything or moving [cursor], so no later batch
+  /// can move the cursor past the failed one (glass_goals#496). The ops after
+  /// [cursor] are then pulled again from the server, after
+  /// [clearStorageError].
+  Object? get storageError;
+
+  /// Lets storage resume after a failure. Call it right before pulling again
+  /// from [cursor]. Batches queued before the call are still rejected.
+  void clearStorageError();
 
   Set<String> getIndexGoalIds(String key);
   void setIndexGoalIds(String key, Set<String> goalIds);
@@ -79,6 +96,18 @@ class CacheMissException implements Exception {
   CacheMissException(this.message);
   @override
   String toString() => 'CacheMissException: $message';
+}
+
+/// Thrown by [LocalStore.settled], and by [LocalStore.storeSyncedOps] for a
+/// batch it rejected, while op storage is stopped after a failed batch. See
+/// [LocalStore.storageError].
+class StorageFailedException implements Exception {
+  /// The error the failed batch threw.
+  final Object? cause;
+  StorageFailedException(this.cause);
+  @override
+  String toString() =>
+      'StorageFailedException: op storage stopped after a failed batch: $cause';
 }
 
 class MemoryLocalStore extends CachingLocalStore {
@@ -107,6 +136,13 @@ class CachingLocalStore implements LocalStore {
   final _opCache = <String, Op>{};
 
   final _opStorageQueue = Queue();
+
+  /// See [storageError].
+  Object? _storageError;
+
+  /// Bumped by [clearStorageError] and [clear]. A batch queued under an
+  /// earlier generation is rejected when it reaches the front of the queue.
+  int _storageGeneration = 0;
 
   final _opReadQueue = Queue();
 
@@ -553,18 +589,64 @@ class CachingLocalStore implements LocalStore {
   }
 
   @override
+  Object? get storageError => _storageError;
+
+  @override
+  void clearStorageError() {
+    _storageError = null;
+    _storageGeneration++;
+  }
+
+  @override
   Future<void> storeSyncedOps(Iterable<Op> ops) async {
+    final storageError = _storageError;
+    if (storageError != null) {
+      _evictBatchOps(ops);
+      throw StorageFailedException(storageError);
+    }
+
     // Synchronously update the caches.
     cacheOps(ops);
 
-    // queue storage of the ops without waiting
-    await _opStorageQueue.add(() => _doOpStorage(ops));
+    final generation = _storageGeneration;
+    await _opStorageQueue.add(() async {
+      // A batch queued behind one that failed must not be stored: it would
+      // move the cursor past the failed batch's ops.
+      final storageError = _storageError;
+      if (storageError != null || generation != _storageGeneration) {
+        _evictBatchOps(ops);
+        throw StorageFailedException(storageError);
+      }
+      try {
+        await _doOpStorage(ops);
+      } catch (error) {
+        _storageError ??= error;
+        _evictBatchOps(ops);
+        rethrow;
+      }
+    });
+  }
+
+  /// Drops [ops] from the op cache after their batch was not stored, so a
+  /// read sees what the repository holds instead of ops that never reached
+  /// it. An entry a later batch has cached since (a clean re-fetch of the
+  /// same op) is left alone.
+  void _evictBatchOps(Iterable<Op> ops) {
+    for (final op in ops) {
+      if (identical(_opCache[op.id], op)) {
+        _opCache.remove(op.id);
+      }
+    }
   }
 
   @override
   Future<void> settled() async {
     while (_opStorageQueue.remainingItemCount > 0) {
       await _opStorageQueue.onComplete;
+    }
+    final storageError = _storageError;
+    if (storageError != null) {
+      throw StorageFailedException(storageError);
     }
   }
 
@@ -612,19 +694,6 @@ class CachingLocalStore implements LocalStore {
       final opLogger = Logger(op.id);
       opLogger.fine("Storing Op");
 
-      // Remove the op from unsyncedOps one at a time
-      // to avoid clobbering other updates to unsyncedOps
-      // that may have happened while this function was running.
-      final unsyncedOps = [...repo.getUnsyncedOps()];
-      for (final unsyncedOp in unsyncedOps) {
-        if (unsyncedOp.id == op.id) {
-          opLogger.fine("Clearing unsyncedOp");
-          unsyncedOps.remove(unsyncedOp);
-          setUnsyncedOps(unsyncedOps);
-          break;
-        }
-      }
-
       final opJsonMap = op.toJsonMap();
 
       opLogger.fine("extracting text entry field");
@@ -639,6 +708,44 @@ class CachingLocalStore implements LocalStore {
       }
     }
 
+    try {
+      await _storeAndIndexBatch(
+          sortedOps, stringsToWrite, opsToWrite, addedOpIds);
+    } catch (_) {
+      // The batch's entries in the index cache may hold op ids that never
+      // reached the repository. Drop them; the next read loads the durable
+      // entry.
+      for (final goalId in addedOpIds.keys) {
+        _goalOpsIndexCache.remove(goalId);
+      }
+      rethrow;
+    }
+
+    // Echoed ops leave unsyncedOps only once they are stored and indexed, so
+    // a failed batch never loses one. Read and write in one step so no other
+    // update to unsyncedOps is clobbered.
+    final batchOpIds = sortedOps.map((op) => op.id).toSet();
+    final unsyncedOps = repo.getUnsyncedOps();
+    if (unsyncedOps.any((op) => batchOpIds.contains(op.id))) {
+      await setUnsyncedOps(
+          unsyncedOps.where((op) => !batchOpIds.contains(op.id)));
+    }
+
+    // Only now that the ops are stored and indexed does the cursor cover
+    // them; a stop before this point pulls them again on restart (#42).
+    // Keep the cursor monotonic so a late older-HLC batch never rewinds it.
+    if (maxHlc != null &&
+        (repo.cursor == null || maxHlc.comesAfter(repo.cursor!))) {
+      repo.cursor = maxHlc;
+    }
+  }
+
+  Future<void> _storeAndIndexBatch(
+    List<Op> sortedOps,
+    Map<String, String> stringsToWrite,
+    List<Op> opsToWrite,
+    Map<String, Set<String>> addedOpIds,
+  ) async {
     await repo.storeStrings(stringsToWrite);
     await repo.storeSyncedOps(opsToWrite);
 
@@ -690,15 +797,19 @@ class CachingLocalStore implements LocalStore {
           }
         case EnableOp(opId: final opId) || DisableOp(opId: final opId):
           final affectedOp = await _getOp(opId);
+          // A toggle whose target is missing, or is not a DeltaOp, has no
+          // goal to be indexed for. Throwing here would fail the whole batch
+          // on every retry, since the same toggle is pulled again; skip it
+          // and index the rest (glass_goals#496).
           if (affectedOp == null) {
             print(
-                "Warning: Enable/Disable Op $opId not found in cache, skipping indexing");
+                "Warning: Enable/Disable Op ${op.id} targets $opId, which is not stored; skipping indexing");
+            continue;
           }
           if (affectedOp is! DeltaOp) {
             print(
-                "Warning: Expected Enable/Disable Op to be a DeltaOp, but got: $affectedOp");
-            throw Exception(
-                "Expected Enable/Disable Op to be a DeltaOp, but got: $affectedOp");
+                "Warning: Enable/Disable Op ${op.id} targets $opId, which is not a DeltaOp ($affectedOp); skipping indexing");
+            continue;
           }
           final affectedGoalIds = affectedOp.delta.logEntry is SetParentLogEntry
               ? await _indexGoalIdsForSetParent(affectedOp)
@@ -749,14 +860,6 @@ class CachingLocalStore implements LocalStore {
         }
       });
     }
-
-    // Only now that the ops are stored and indexed does the cursor cover
-    // them; a stop before this point pulls them again on restart (#42).
-    // Keep the cursor monotonic so a late older-HLC batch never rewinds it.
-    if (maxHlc != null &&
-        (repo.cursor == null || maxHlc.comesAfter(repo.cursor!))) {
-      repo.cursor = maxHlc;
-    }
   }
 
   @override
@@ -766,6 +869,10 @@ class CachingLocalStore implements LocalStore {
     }
     await repo.clear();
     clearCaches();
+    // A cleared store starts over; a latched failure from the old data must
+    // not block it, and any batch still queued from before is stale.
+    _storageError = null;
+    _storageGeneration++;
   }
 
   @override

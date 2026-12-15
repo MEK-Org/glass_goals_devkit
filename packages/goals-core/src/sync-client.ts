@@ -17,6 +17,7 @@ import {
   CachingLocalStore,
   LocalStore,
   MemoryLocalStore,
+  StorageFailedException,
 } from "./local-store";
 import { Goal, GoalInstance, GoalStatus } from "./model";
 import {
@@ -110,6 +111,42 @@ export class SyncClient {
   private goalNamesIndex = new Map<string, string>();
   private unsubscribePersistence: (() => void) | null = null;
   private readonly onError: (error: unknown) => void;
+  private disposed = false;
+
+  /**
+   * How many clean re-fetches run on their own after the local store fails to
+   * store a batch. After that the client halts until `retrySync` or `sync`
+   * (glass_goals#496).
+   */
+  static readonly maxAutomaticRefetches = 2;
+
+  /**
+   * The storage failure the client halted on, or null while it syncs. Set
+   * once `maxAutomaticRefetches` clean re-fetches failed; cleared when a
+   * later `retrySync` or `sync` stores everything from the cursor on.
+   */
+  readonly syncErrorSubject = new BehaviorSubject<unknown>(null);
+
+  /**
+   * The running recovery after a storage failure; resolves to whether it
+   * stored everything from the store cursor on. Every failure reported while
+   * it runs joins it.
+   */
+  private recovery: Promise<boolean> | null = null;
+  /**
+   * Live batches received while `recovery` runs. Handled once it succeeds;
+   * dropped when it fails, since the next pull from the cursor brings them
+   * again.
+   */
+  private heldBatches: AnyOp[][] | null = null;
+  /**
+   * Set once the automatic re-fetches failed. Live batches are dropped and
+   * nothing is read until `retrySync` or `sync`.
+   */
+  private halted = false;
+  /** Bumped by `logOut`, so a recovery started before it stops. */
+  private sessionEpoch = 0;
+  private refetchCount = 0;
 
   constructor(
     readonly persistenceService: PersistenceService | null = null,
@@ -134,7 +171,15 @@ export class SyncClient {
     await this.loadGoalNamesIndex();
 
     this.baseStateCursor = this.localStore.cursor;
-    await this.sync();
+    try {
+      await this.sync();
+    } catch (error) {
+      // A storage halt is reported on syncErrorSubject; the client still
+      // starts, so a retry can resume it.
+      if (!(this.halted && error instanceof StorageFailedException)) {
+        throw error;
+      }
+    }
     this.baseStateCursor = this.localStore.cursor;
 
     await Promise.all(
@@ -145,16 +190,186 @@ export class SyncClient {
       this.unsubscribePersistence = this.persistenceService.subscribeJSON(
         this.localStore.cursor,
         (ops) => {
-          this.handleRemoteOps(ops).catch(this.onError);
+          this.onStreamBatch(ops);
         },
       );
     }
   }
 
+  private onStreamBatch(ops: AnyOp[]): void {
+    if (this.disposed || this.halted) return;
+    if (this.recovery != null && this.heldBatches != null) {
+      // The recovery reads from the store cursor; storing this batch now
+      // could move the cursor past what it has yet to store.
+      this.heldBatches.push(ops);
+      return;
+    }
+    this.handleRemoteOps(ops).catch(this.onError);
+  }
+
   // The local store moves the cursor past these ops once it has stored and
   // indexed them, so a stop before then pulls them again on restart (#42).
+  // A storage failure starts a recovery instead of escaping.
   private async handleRemoteOps(ops: AnyOp[]): Promise<void> {
-    await this.receiveSyncedOps(ops, "remote ops received");
+    try {
+      await this.receiveSyncedOps(ops, "remote ops received");
+    } catch (error) {
+      if (
+        !(error instanceof StorageFailedException) &&
+        this.localStore.storageError == null
+      ) {
+        throw error;
+      }
+      this.onStorageFailure(error);
+    }
+  }
+
+  /** The current value of `syncErrorSubject`. */
+  get syncError(): unknown {
+    return this.syncErrorSubject.value;
+  }
+
+  /** Whether the client stopped syncing after a storage failure. */
+  get isSyncHalted(): boolean {
+    return this.halted;
+  }
+
+  /** Whether a clean re-fetch after a storage failure is running. */
+  get isRecoveringSync(): boolean {
+    return this.recovery != null;
+  }
+
+  /** Clean re-fetches run so far. For tests. */
+  get debugRefetchCount(): number {
+    return this.refetchCount;
+  }
+
+  /**
+   * The local store failed to store a batch, or rejected one because an
+   * earlier batch failed. Starts the recovery unless one runs already, the
+   * client halted, or nothing is latched (a batch from before the last
+   * re-fetch was dropped; that re-fetch covers it).
+   */
+  private onStorageFailure(error: unknown): void {
+    if (this.disposed || this.halted || this.recovery != null) return;
+    const storageError = this.localStore.storageError;
+    if (storageError == null) return;
+    console.warn(
+      `[SyncClient] storage failed, re-fetching from cursor=${this.localStore.cursor}:`,
+      error,
+    );
+    this.recovery = this.recover(
+      storageError,
+      SyncClient.maxAutomaticRefetches,
+    );
+  }
+
+  /**
+   * Pulls everything after the store cursor again, once. Use it after
+   * `syncErrorSubject` reports a halt. Resolves to whether it stored
+   * everything; on success the error clears and the live stream resumes.
+   * Joins a recovery that is already running.
+   */
+  retrySync(): Promise<boolean> {
+    if (this.recovery != null) return this.recovery;
+    if (this.disposed) return Promise.resolve(false);
+    const recovery = this.recover(
+      this.syncErrorSubject.value ?? this.localStore.storageError,
+      1,
+    );
+    this.recovery = recovery;
+    return recovery;
+  }
+
+  /** Runs up to `attempts` clean re-fetches. Never rejects. */
+  private async recover(error: unknown, attempts: number): Promise<boolean> {
+    const epoch = this.sessionEpoch;
+    const aborted = () => this.disposed || epoch !== this.sessionEpoch;
+    this.heldBatches = [];
+    let succeeded = false;
+    let lastError = error;
+    // A sync running now may still be pulling; wait for it, so nothing else
+    // stores ops while the re-fetch runs.
+    const previousSync = this.syncFuture;
+    let complete!: () => void;
+    this.syncFuture = new Promise((resolve) => (complete = resolve));
+    try {
+      await previousSync.catch(() => {});
+      for (let attempt = 1; attempt <= attempts; attempt++) {
+        if (aborted()) return false;
+        try {
+          await this.cleanRefetch(aborted);
+        } catch (e) {
+          if (e instanceof RefetchAborted) return false;
+          lastError = e instanceof StorageFailedException ? (e.cause ?? e) : e;
+          console.warn(
+            `[SyncClient] re-fetch ${attempt}/${attempts} failed:`,
+            e,
+          );
+          continue;
+        }
+        if (aborted()) return false;
+        succeeded = true;
+        this.halted = false;
+        this.syncErrorSubject.add(null);
+        return true;
+      }
+      if (aborted()) return false;
+      // Stay put: nothing moves the cursor until a manual retry.
+      this.halted = true;
+      const surfaced = lastError ?? new StorageFailedException(null);
+      this.syncErrorSubject.add(surfaced);
+      this.onError(surfaced);
+      return false;
+    } catch (e) {
+      // Not expected; never leave a rejection unobserved.
+      this.onError(e);
+      return false;
+    } finally {
+      complete();
+      this.recovery = null;
+      const heldBatches = this.heldBatches;
+      this.heldBatches = null;
+      if (succeeded && heldBatches != null) {
+        for (const ops of heldBatches) this.onStreamBatch(ops);
+      }
+    }
+  }
+
+  /**
+   * Clears the store's failure and pulls from the store cursor, as a live
+   * batch would be taken in, until every pulled op is stored. Throws when any
+   * step fails.
+   */
+  private async cleanRefetch(aborted: () => boolean): Promise<void> {
+    this.refetchCount++;
+    this.localStore.clearStorageError();
+    const persistenceService = this.persistenceService;
+    if (persistenceService != null) {
+      const batchSize = 4000;
+      let cursor = this.pullStartCursor();
+      let result: LoadOpsResp;
+      do {
+        result = await persistenceService.load({ cursor, limit: batchSize });
+        if (aborted()) throw new RefetchAborted();
+        for (const op of result.ops) {
+          this.hlc = this.hlc.receive(HLC.unpack(op.hlcTimestamp));
+        }
+        await this.handleRemoteOps(result.ops);
+        if (aborted()) throw new RefetchAborted();
+        const storageError = this.localStore.storageError;
+        if (storageError != null) {
+          throw new StorageFailedException(storageError);
+        }
+        if (
+          result.cursor != null &&
+          (cursor == null || compareHlc(result.cursor, cursor) > 0)
+        ) {
+          cursor = result.cursor;
+        }
+      } while (result.ops.length >= batchSize);
+    }
+    await this.localStore.settled();
   }
 
   private async receiveSyncedOps(ops: AnyOp[], trigger: string): Promise<void> {
@@ -205,6 +420,7 @@ export class SyncClient {
       await this.recomputeGoalsBehindBase(behindBase, "remote");
     }
 
+    if (this.disposed) return;
     this.computeAndEmitUnsyncedState(trigger, affectedIds);
   }
 
@@ -331,6 +547,9 @@ export class SyncClient {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.heldBatches = null;
+    this.syncErrorSubject.close();
     this.stateSubject.close();
     this.syncSubject.close();
     this.goalSubjects.closeAll();
@@ -1134,7 +1353,11 @@ export class SyncClient {
     }
 
     this.acknowledgeReceivedOps(newSyncedOps);
-    this.localStore.storeSyncedOps(newSyncedOps).catch(this.onError);
+    // A failure stops storage in the store and starts a clean re-fetch from
+    // its cursor (glass_goals#496).
+    this.localStore
+      .storeSyncedOps(newSyncedOps)
+      .catch((error: unknown) => this.onStorageFailure(error));
     this.maybeEvict();
   }
 
@@ -1297,6 +1520,11 @@ export class SyncClient {
       if (result.ops.length >= batchSize) {
         await this.localStore.settled();
       }
+      // Storage stopped: pulling further cannot store anything.
+      const storageError = this.localStore.storageError;
+      if (storageError != null) {
+        throw new StorageFailedException(storageError);
+      }
       if (
         result.cursor != null &&
         (latestCursor == null || compareHlc(result.cursor, latestCursor) > 0)
@@ -1398,8 +1626,50 @@ export class SyncClient {
     }
   }
 
-  /** Pulls then pushes; concurrent calls run one after another. */
+  /**
+   * Pulls then pushes; concurrent calls run one after another.
+   *
+   * After a storage failure the client re-fetches from the store cursor on
+   * its own; a sync waits for that. While halted (see `syncErrorSubject`) a
+   * sync runs one clean re-fetch first, like `retrySync`. Rejects with a
+   * `StorageFailedException` when that does not store everything.
+   */
   async sync(): Promise<void> {
+    if (!this.halted) {
+      // A failure the client has not heard of yet starts the recovery now.
+      if (this.localStore.storageError != null) {
+        this.onStorageFailure(this.localStore.storageError);
+      }
+    }
+    const recovery = this.recovery;
+    if (recovery != null) {
+      if (!(await recovery)) throw this.haltedError();
+    } else if (this.halted) {
+      if (!(await this.retrySync())) throw this.haltedError();
+    }
+    for (let round = 0; ; round++) {
+      try {
+        await this.syncOnce();
+        return;
+      } catch (error) {
+        const recovery = this.recovery;
+        if (recovery == null) throw error;
+        // A storage failure during this sync started a recovery.
+        if (!(await recovery)) throw this.haltedError();
+        // Recovered. Run the sync once more so the push happens too.
+        if (round >= 1) return;
+      }
+    }
+  }
+
+  private haltedError(): StorageFailedException {
+    const error = this.syncErrorSubject.value ?? this.localStore.storageError;
+    return error instanceof StorageFailedException
+      ? error
+      : new StorageFailedException(error);
+  }
+
+  private async syncOnce(): Promise<void> {
     const currentSyncFuture = this.syncFuture;
     let complete!: () => void;
     this.syncFuture = new Promise((resolve) => (complete = resolve));
@@ -1421,6 +1691,10 @@ export class SyncClient {
   }
 
   async logOut(): Promise<void> {
+    // Stops a running recovery; the cleared store starts over.
+    this.sessionEpoch++;
+    this.halted = false;
+    this.heldBatches = null;
     try {
       await this.localStore.clear();
     } catch (error) {
@@ -1437,6 +1711,7 @@ export class SyncClient {
     this.hlc = HLC.now(this.localStore.clientId);
     this.stateSubject.add(new Map());
     this.syncSubject.add(null);
+    if (!this.disposed) this.syncErrorSubject.add(null);
     this.syncFuture = Promise.resolve();
   }
 
@@ -1616,3 +1891,6 @@ export class WatchedGoalSet {
     this.output.close();
   }
 }
+
+/** A clean re-fetch stopped because the client was disposed or logged out. */
+class RefetchAborted extends Error {}
