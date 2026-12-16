@@ -251,6 +251,10 @@ class SyncClient {
   // In-memory index mapping goal names to goal IDs for efficient searching
   Map<String, String> _goalNamesIndex = {};
 
+  /// Echoes of this client's ops whose batch the store is storing. They stay
+  /// unsynced and acked until it has; see [_storeReceivedOps].
+  final _echoesBeingStored = <String>{};
+
   Future<void> init() async {
     print('[SYNC-DIAG] SyncClient.init: start');
     await localStore.init();
@@ -299,6 +303,13 @@ class SyncClient {
           .listen((opsEvent) {
         final (ops, _) = opsEvent;
         unawaited(_onStreamBatch(ops));
+      }, onError: (Object error, StackTrace stackTrace) {
+        // An op the stream cannot decode halts like one a pull cannot.
+        if (error is OpDecodeException) {
+          _onDecodeFailure(error);
+        } else {
+          Zone.current.handleUncaughtError(error, stackTrace);
+        }
       });
     }
   }
@@ -514,6 +525,19 @@ class SyncClient {
 
   /// Records [record] with the store and drops the op from memory: the goals
   /// it touched are rebuilt from the store and emitted without it.
+  /// The service could not read an op. Like a storage failure: re-fetch
+  /// from the cursor, then halt until the user acts. Returns the recovery,
+  /// or null when one already runs, the client halted or it is disposed.
+  Future<bool>? _onDecodeFailure(OpDecodeException error) {
+    if (_disposed || _halted || _recovery != null) return null;
+    // ignore: avoid_print
+    print('[SYNC-DIAG] could not decode op ${error.opId}, re-fetching '
+        'from cursor=${localStore.cursor}: $error');
+    final recovery = _recover(error, attempts: maxAutomaticRefetches);
+    _recovery = recovery;
+    return recovery;
+  }
+
   Future<void> _quarantine(QuarantinedOp record, Op? op) async {
     // ignore: avoid_print
     print('[SYNC-DIAG] quarantining op ${record.opId} at '
@@ -526,7 +550,18 @@ class SyncClient {
     await _recomputeGoalsBehindBase({inMemory: 'quarantined'},
         source: 'quarantine');
     _loadedSinceEmit.addAll(affectedIds);
+    // The goal indexes drop what the op gave them too. A goal that is not
+    // resident is only dropped when the store holds nothing for it.
+    final indexedIds = <String>{};
+    for (final goalId in affectedIds) {
+      if (_goalLoadState[goalId] == _GoalLoadState.fullyLoaded ||
+          _baseState.containsKey(goalId) ||
+          (await localStore.loadOpsForGoal(goalId)).isEmpty) {
+        indexedIds.add(goalId);
+      }
+    }
     if (_disposed) return;
+    _updateGoalIndexes(indexedIds, _computeStateFromBase(_workingOps.values));
     _computeAndEmitUnsyncedState('quarantine', affectedGoalIds: affectedIds);
   }
 
@@ -540,6 +575,7 @@ class SyncClient {
     localStore.clearStorageError();
     bool aborted() => _disposed || epoch != _sessionEpoch;
     var quarantined = false;
+    QuarantinedOp? decodeFailed;
     final persistenceService = this.persistenceService;
     if (persistenceService != null) {
       const batchSize = 4000;
@@ -556,6 +592,7 @@ class SyncClient {
               error.opId, error.hlcTimestamp, error, error.rawOp);
           await _quarantine(record, null);
           quarantined = true;
+          decodeFailed = record;
           onQuarantined(record);
           if (aborted()) throw _RefetchAborted();
           // Load the same page again; the service now leaves the op out.
@@ -609,6 +646,16 @@ class SyncClient {
       }
     }
     await localStore.settled();
+    // The store never saw an op the service could not decode, so nothing
+    // moved the cursor past it when it was the last one. Do it here, so the
+    // next pull starts after it; clearQuarantinedOps still rewinds to its
+    // resume cursor.
+    if (decodeFailed != null && !aborted()) {
+      final cursor = localStore.cursor;
+      if (cursor == null || decodeFailed.hlcTimestamp.compareTo(cursor) > 0) {
+        localStore.cursor = decodeFailed.hlcTimestamp;
+      }
+    }
   }
 
   /// Runs up to [attempts] re-fetches, clean ones unless [refetch] says
@@ -2019,12 +2066,7 @@ class SyncClient {
       if (asBase) {
         _baseState = _computeStateFromBase(_workingOps.values);
       }
-      if (receivedOps.isNotEmpty) {
-        _acknowledgeReceivedOps(receivedOps);
-        unawaited(localStore.storeSyncedOps(receivedOps).then((_) {},
-            onError: (Object error) => _onStorageFailure(error)));
-        _storeSeq++;
-      }
+      if (receivedOps.isNotEmpty) _storeReceivedOps(receivedOps);
       return;
     }
 
@@ -2072,7 +2114,44 @@ class SyncClient {
         }
       }
     }
+    _updateGoalIndexes(affectedGoalIds, state);
 
+    // Synchronously updates the caches and queues storage to hive, so we
+    // don't need to wait.
+    _storeReceivedOps(receivedOps);
+
+    _maybeEvict();
+  }
+
+  /// Stores [receivedOps]. Echoes of this client's ops stay unsynced and
+  /// acked until the batch is stored, so a batch that fails to store is
+  /// pulled again from before them (glass_goals#496). A failure stops
+  /// storage in the store and starts a clean re-fetch from its cursor.
+  void _storeReceivedOps(Iterable<Op> receivedOps) {
+    final epoch = _sessionEpoch;
+    // Each echo is acknowledged by the first batch that stores it.
+    final unsyncedIds = localStore.getUnsyncedOps().map((op) => op.id).toSet();
+    final echoIds = {
+      for (final op in receivedOps)
+        if (unsyncedIds.contains(op.id) && !_echoesBeingStored.contains(op.id))
+          op.id
+    };
+    _echoesBeingStored.addAll(echoIds);
+    unawaited(localStore.storeSyncedOps(receivedOps).then((_) {
+      if (epoch != _sessionEpoch) return;
+      _echoesBeingStored.removeAll(echoIds);
+      if (!_disposed) _acknowledgeReceivedOps(receivedOps, echoIds);
+    }, onError: (Object error) {
+      if (epoch == _sessionEpoch) _echoesBeingStored.removeAll(echoIds);
+      _onStorageFailure(error);
+    }));
+    _storeSeq++;
+  }
+
+  /// Brings the goal indexes and the goal names index up to date for
+  /// [affectedGoalIds] from [state]. A goal missing from [state] leaves them.
+  void _updateGoalIndexes(
+      Set<String> affectedGoalIds, Map<String, Goal> state) {
     final newIndexValues = <String, Set<String>>{};
 
     for (final index in _indexers.entries) {
@@ -2122,19 +2201,6 @@ class SyncClient {
     if (affectedGoalIds.isNotEmpty) {
       _saveGoalNamesIndex();
     }
-
-    // The indexes now include the received ops, so they can leave the
-    // unsynced ops without disappearing from any view.
-    _acknowledgeReceivedOps(receivedOps);
-
-    // Synchronously updates the caches and queues storage to hive, so we
-    // don't need to wait. A failure stops storage in the store and starts a
-    // clean re-fetch from its cursor (glass_goals#496).
-    unawaited(localStore.storeSyncedOps(receivedOps).then((_) {},
-        onError: (Object error) => _onStorageFailure(error)));
-    _storeSeq++;
-
-    _maybeEvict();
   }
 
   Future<Goal?> loadGoal(String goalId) async {
@@ -2381,17 +2447,18 @@ class SyncClient {
         .pack();
   }
 
-  /// An op is synced once the server sends it back, not when a push succeeds.
-  /// Called by [_persistOps] after it has indexed [ops].
-  void _acknowledgeReceivedOps(Iterable<Op> ops) {
+  /// An op is synced once the server sends it back and the store has stored
+  /// it, not when a push succeeds. Called by [_storeReceivedOps] once the
+  /// store has stored [ops]; [echoIds] are the echoes this batch was first
+  /// to store. The store already took stored ops out of the unsynced and
+  /// acked ops; this clears any it missed.
+  void _acknowledgeReceivedOps(Iterable<Op> ops, Set<String> echoIds) {
+    for (final opId in echoIds) {
+      _logger?.log('Op received from remote, acknowledged', opId: opId);
+    }
     final receivedIds = ops.map((op) => op.id).toSet();
     final unsyncedOps = localStore.getUnsyncedOps().toList();
-    final acknowledged =
-        unsyncedOps.where((op) => receivedIds.contains(op.id)).toList();
-    if (acknowledged.isNotEmpty) {
-      for (final op in acknowledged) {
-        _logger?.log('Op received from remote, acknowledged', opId: op.id);
-      }
+    if (unsyncedOps.any((op) => receivedIds.contains(op.id))) {
       localStore.setUnsyncedOps(
           unsyncedOps.where((op) => !receivedIds.contains(op.id)));
     }
@@ -2507,17 +2574,8 @@ class SyncClient {
         return;
       } on Object catch (error) {
         var recovery = _recovery;
-        if (recovery == null &&
-            error is OpDecodeException &&
-            !_halted &&
-            !_disposed) {
-          // The service could not read an op. Like a storage failure:
-          // re-fetch from the cursor, then halt until the user acts.
-          // ignore: avoid_print
-          print('[SYNC-DIAG] could not decode op ${error.opId}, re-fetching '
-              'from cursor=${localStore.cursor}: $error');
-          recovery = _recover(error, attempts: maxAutomaticRefetches);
-          _recovery = recovery;
+        if (recovery == null && error is OpDecodeException) {
+          recovery = _onDecodeFailure(error);
         }
         if (recovery == null) rethrow;
         // A storage failure during this sync started a recovery.
@@ -2558,6 +2616,7 @@ class SyncClient {
   Future<void> logOut() async {
     // Stops a running recovery; the cleared store starts over.
     _sessionEpoch++;
+    _echoesBeingStored.clear();
     _halted = false;
     _heldBatches = null;
     try {

@@ -19,10 +19,13 @@ export interface PersistenceService {
   loadString(entryId: string): Promise<string | null>;
   // returns the total number of ops that the user has access to until cursor
   count(options: { cursor?: string | null }): Promise<number>;
-  // returns a subscription to new ops
+  // returns a subscription to new ops. `onError`, when given, hears errors
+  // the subscription cannot deliver as ops, such as an `OpDecodeException`
+  // for an op it cannot read.
   subscribeJSON(
     cursor: string | null,
     callback: (ops: AnyOp[], cursor: string) => void,
+    onError?: (error: unknown) => void,
   ): () => void;
 
   /**

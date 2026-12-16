@@ -206,6 +206,14 @@ export class SyncClient {
         (ops) => {
           this.onStreamBatch(ops);
         },
+        (error) => {
+          // An op the stream cannot decode halts like one a pull cannot.
+          if (error instanceof OpDecodeException) {
+            this.onDecodeFailure(error);
+          } else {
+            this.onError(error);
+          }
+        },
       );
     }
   }
@@ -277,6 +285,22 @@ export class SyncClient {
       storageError,
       SyncClient.maxAutomaticRefetches,
     );
+  }
+
+  /**
+   * The service could not read an op. Like a storage failure: re-fetch from
+   * the cursor, then halt until the user acts. Returns the recovery, or null
+   * when one already runs, the client halted or it is disposed.
+   */
+  private onDecodeFailure(error: OpDecodeException): Promise<boolean> | null {
+    if (this.disposed || this.halted || this.recovery != null) return null;
+    console.warn(
+      `[SyncClient] could not decode op ${error.opId}, re-fetching from cursor=${this.localStore.cursor}:`,
+      error,
+    );
+    const recovery = this.recover(error, SyncClient.maxAutomaticRefetches);
+    this.recovery = recovery;
+    return recovery;
   }
 
   /**
@@ -396,7 +420,23 @@ export class SyncClient {
       "quarantine",
     );
     for (const goalId of affectedIds) this.loadedSinceEmit.add(goalId);
+    // The goal indexes drop what the op gave them too. A goal that is not
+    // resident is only dropped when the store holds nothing for it.
+    const indexedIds = new Set<string>();
+    for (const goalId of affectedIds) {
+      if (
+        this.goalLoadState.get(goalId) === GoalLoadState.fullyLoaded ||
+        this.baseState.has(goalId) ||
+        (await this.localStore.loadOpsForGoal(goalId)).length === 0
+      ) {
+        indexedIds.add(goalId);
+      }
+    }
     if (this.disposed) return;
+    this.updateGoalIndexes(
+      indexedIds,
+      this.computeStateFromBase(this.workingOps.values()),
+    );
     this.computeAndEmitUnsyncedState("quarantine", affectedIds);
   }
 
@@ -412,6 +452,7 @@ export class SyncClient {
   ): Promise<void> {
     this.refetchCount++;
     this.localStore.clearStorageError();
+    let decodeFailed: QuarantinedOp | null = null;
     const persistenceService = this.persistenceService;
     if (persistenceService != null) {
       const batchSize = 4000;
@@ -433,6 +474,7 @@ export class SyncClient {
           );
           await this.quarantine(record, null);
           added.record = record;
+          decodeFailed = record;
           if (aborted()) throw new RefetchAborted();
           // Load the same page again; the service now leaves the op out.
           continue;
@@ -493,6 +535,16 @@ export class SyncClient {
       }
     }
     await this.localStore.settled();
+    // The store never saw an op the service could not decode, so nothing
+    // moved the cursor past it when it was the last one. Do it here, so the
+    // next pull starts after it; clearQuarantinedOps still rewinds to its
+    // resume cursor.
+    if (decodeFailed != null && !aborted()) {
+      const cursor = this.localStore.cursor;
+      if (cursor == null || compareHlc(decodeFailed.hlcTimestamp, cursor) > 0) {
+        this.localStore.cursor = decodeFailed.hlcTimestamp;
+      }
+    }
   }
 
   /**
@@ -1497,12 +1549,7 @@ export class SyncClient {
       if (asBase) {
         this.baseState = this.computeStateFromBase(this.workingOps.values());
       }
-      if (receivedOps.length > 0) {
-        this.acknowledgeReceivedOps(receivedOps);
-        this.localStore
-          .storeSyncedOps(receivedOps)
-          .catch((error: unknown) => this.onStorageFailure(error));
-      }
+      if (receivedOps.length > 0) this.storeReceivedOps(receivedOps);
       return;
     }
 
@@ -1550,6 +1597,39 @@ export class SyncClient {
       }
     }
 
+    this.updateGoalIndexes(affectedGoalIds, state);
+
+    this.storeReceivedOps(receivedOps);
+    this.maybeEvict();
+  }
+
+  /**
+   * Stores [receivedOps]. Echoes of this client's ops stay unsynced and
+   * acked until the batch is stored, so a batch that fails to store is
+   * pulled again from before them (glass_goals#496). A failure stops storage
+   * in the store and starts a clean re-fetch from its cursor.
+   */
+  private storeReceivedOps(receivedOps: AnyOp[]): void {
+    const epoch = this.sessionEpoch;
+    this.localStore.storeSyncedOps(receivedOps).then(
+      () => {
+        if (!this.disposed && epoch === this.sessionEpoch) {
+          this.acknowledgeReceivedOps(receivedOps);
+        }
+      },
+      (error: unknown) => this.onStorageFailure(error),
+    );
+  }
+
+  /**
+   * Brings the goal indexes and the goal names index up to date for
+   * [goalIds] from [state]. A goal missing from [state] leaves them.
+   */
+  private updateGoalIndexes(
+    goalIds: Iterable<string>,
+    state: Map<string, Goal>,
+  ): void {
+    const affectedGoalIds = new Set(goalIds);
     const newIndexValues = new Map<string, Set<string>>();
     for (const indexKey of this.indexers.keys()) {
       newIndexValues.set(indexKey, this.localStore.getIndexGoalIds(indexKey));
@@ -1588,14 +1668,6 @@ export class SyncClient {
     if (affectedGoalIds.size > 0) {
       this.saveGoalNamesIndex().catch(this.onError);
     }
-
-    this.acknowledgeReceivedOps(receivedOps);
-    // A failure stops storage in the store and starts a clean re-fetch from
-    // its cursor (glass_goals#496).
-    this.localStore
-      .storeSyncedOps(receivedOps)
-      .catch((error: unknown) => this.onStorageFailure(error));
-    this.maybeEvict();
   }
 
   private removeGoalName(goalId: string): void {
@@ -1890,20 +1962,8 @@ export class SyncClient {
         return;
       } catch (error) {
         let recovery = this.recovery;
-        if (
-          recovery == null &&
-          error instanceof OpDecodeException &&
-          !this.halted &&
-          !this.disposed
-        ) {
-          // The service could not read an op. Like a storage failure:
-          // re-fetch from the cursor, then halt until the user acts.
-          console.warn(
-            `[SyncClient] could not decode op ${error.opId}, re-fetching from cursor=${this.localStore.cursor}:`,
-            error,
-          );
-          recovery = this.recover(error, SyncClient.maxAutomaticRefetches);
-          this.recovery = recovery;
+        if (recovery == null && error instanceof OpDecodeException) {
+          recovery = this.onDecodeFailure(error);
         }
         if (recovery == null) throw error;
         // A storage failure during this sync started a recovery.

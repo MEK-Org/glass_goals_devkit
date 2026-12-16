@@ -110,9 +110,6 @@ class CacheMissException implements Exception {
   String toString() => 'CacheMissException: $message';
 }
 
-/// Thrown by [LocalStore.settled], and by [LocalStore.storeSyncedOps] for a
-/// batch it rejected, while op storage is stopped after a failed batch. See
-/// [LocalStore.storageError].
 /// The [SyncRepository] search index key the quarantine list is kept under.
 const quarantinedOpsKey = 'quarantinedOps';
 
@@ -181,6 +178,9 @@ class QuarantinedOp {
   String toString() => 'QuarantinedOp($opId at $hlcTimestamp: $error)';
 }
 
+/// Thrown by [LocalStore.settled], and by [LocalStore.storeSyncedOps] for a
+/// batch it rejected, while op storage is stopped after a failed batch. See
+/// [LocalStore.storageError].
 class StorageFailedException implements Exception {
   /// The error the failed batch threw.
   final Object? cause;
@@ -883,15 +883,19 @@ class CachingLocalStore implements LocalStore {
       rethrow;
     }
 
-    // Echoed ops leave unsyncedOps only once they are stored and indexed, so
-    // a failed batch never loses one. Read and write in one step so no other
-    // update to unsyncedOps is clobbered.
+    // Echoed ops leave unsyncedOps and ackedOpIds only once they are stored
+    // and indexed, so a failed batch never loses one: the next pull starts
+    // before an acked op that is still unsynced. Read and write in one step
+    // so no other update to either is clobbered.
     final batchOpIds = allOps.map((op) => op.id).toSet();
     final unsyncedOps = repo.getUnsyncedOps();
-    if (unsyncedOps.any((op) => batchOpIds.contains(op.id))) {
-      await setUnsyncedOps(
-          unsyncedOps.where((op) => !batchOpIds.contains(op.id)));
-    }
+    final ackedOpIds = repo.getAckedOpIds();
+    await Future.wait([
+      if (unsyncedOps.any((op) => batchOpIds.contains(op.id)))
+        setUnsyncedOps(unsyncedOps.where((op) => !batchOpIds.contains(op.id))),
+      if (ackedOpIds.any(batchOpIds.contains))
+        setAckedOpIds(ackedOpIds.difference(batchOpIds)),
+    ]);
 
     // Only now that the ops are stored and indexed does the cursor cover
     // them; a stop before this point pulls them again on restart (#42).
@@ -1026,16 +1030,17 @@ class CachingLocalStore implements LocalStore {
 
   @override
   Future<void> clear() async {
-    if (_opStorageQueue.remainingItemCount > 0) {
-      await _opStorageQueue.onComplete;
-    }
+    // Any batch still queued from before is stale: it is rejected when it
+    // reaches the front of the queue instead of being written after the
+    // repository is cleared.
+    _storageGeneration++;
+    await _drainStorageQueue();
     await repo.clear();
     clearCaches();
     _quarantine = null;
     // A cleared store starts over; a latched failure from the old data must
-    // not block it, and any batch still queued from before is stale.
+    // not block it.
     _storageError = null;
-    _storageGeneration++;
   }
 
   @override

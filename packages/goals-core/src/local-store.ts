@@ -841,16 +841,25 @@ export class CachingLocalStore implements LocalStore {
       throw error;
     }
 
-    // Echoed ops leave unsyncedOps only once they are stored and indexed, so
-    // a failed batch never loses one. Read and write in one step so no other
-    // update to unsyncedOps is clobbered.
+    // Echoed ops leave unsyncedOps and ackedOpIds only once they are stored
+    // and indexed, so a failed batch never loses one: the next pull starts
+    // before an acked op that is still unsynced. Read and write in one step
+    // so no other update to either is clobbered.
     const batchOpIds = new Set(allOps.map((op) => op.id));
     const unsyncedOps = this.repo.getUnsyncedOps();
+    const ackedOpIds = [...this.repo.getAckedOpIds()];
+    const writes: Promise<void>[] = [];
     if (unsyncedOps.some((op) => batchOpIds.has(op.id))) {
-      await this.setUnsyncedOps(
-        unsyncedOps.filter((op) => !batchOpIds.has(op.id)),
+      writes.push(
+        this.setUnsyncedOps(unsyncedOps.filter((op) => !batchOpIds.has(op.id))),
       );
     }
+    if (ackedOpIds.some((id) => batchOpIds.has(id))) {
+      writes.push(
+        this.setAckedOpIds(ackedOpIds.filter((id) => !batchOpIds.has(id))),
+      );
+    }
+    await Promise.all(writes);
 
     // Only now that the ops are stored and indexed does the cursor cover
     // them; a stop before this point pulls them again on restart (#42).
@@ -978,16 +987,17 @@ export class CachingLocalStore implements LocalStore {
   }
 
   async clear(): Promise<void> {
-    if (this.pendingStorage > 0) {
-      await this.opStorageQueue;
-    }
+    // Any batch still queued from before is stale: it is rejected when it
+    // reaches the front of the queue instead of being written after the
+    // repository is cleared.
+    this.storageGeneration++;
+    await this.drainStorageQueue();
     await this.repo.clear();
     this.clearCaches();
     this.quarantine = null;
     // A cleared store starts over; a latched failure from the old data must
-    // not block it, and any batch still queued from before is stale.
+    // not block it.
     this.latchedError = undefined;
-    this.storageGeneration++;
   }
 
   async loadOpsById(opIds: Iterable<string>): Promise<Array<AnyOp | null>> {
