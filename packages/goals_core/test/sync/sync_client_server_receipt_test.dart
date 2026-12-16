@@ -374,6 +374,10 @@ void main() {
     expect(client.numUnsyncedOps, equals(3));
 
     await server.releaseEchoes(reversed: true);
+    // An echo leaves the unsynced ops once its batch is stored. Storing the
+    // undo first reads its not-yet-received target through the store's
+    // batched op read, which waits on a timer.
+    await client.localStore.settled();
     await _drain();
     expect(client.numUnsyncedOps, equals(0));
     expect(client.stateSubject.value['g']?.text, equals('one'));
@@ -385,6 +389,7 @@ void main() {
     expect(client.numUnsyncedOps, equals(1));
 
     await server.releaseEchoes();
+    await client.localStore.settled();
     await _drain();
     expect(client.numUnsyncedOps, equals(0));
     expect(client.stateSubject.value['g']?.text, equals('two'));
