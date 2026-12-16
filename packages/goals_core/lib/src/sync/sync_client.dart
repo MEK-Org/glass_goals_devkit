@@ -1045,7 +1045,8 @@ class SyncClient {
       final textLogEntryOp = op.toJsonMap();
 
       textLogEntryOp[DeltaOp.DELTA_JSON_KEY][GoalDelta.LOG_ENTRY_FIELD_NAME]
-          [TextGoalLogEntry.TEXT_JSON_KEY] = await loadString(entry.id);
+          [TextGoalLogEntry.TEXT_JSON_KEY] =
+          entry.text ?? await loadString(entry.id);
       result.add(jsonEncode(textLogEntryOp));
       if (result.length >= chunkSize) {
         await handleChunk(result);

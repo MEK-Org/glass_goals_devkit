@@ -6,6 +6,7 @@ import {
   GoalDelta,
   GoalLogEntry,
   LogEntry,
+  TextGoalLogEntry,
   compressOp,
   expandOp,
 } from "@thkp-eng/goals-types";
@@ -593,7 +594,8 @@ export class SyncClient {
         continue;
       }
       const wire = compressOp(op) as any;
-      wire.d.l.te = await this.loadString(entry.id);
+      wire.d.lE.te =
+        (entry as TextGoalLogEntry).text ?? (await this.loadString(entry.id));
       result.push(JSON.stringify(wire));
       if (result.length >= chunkSize) {
         await handleChunk(result);
