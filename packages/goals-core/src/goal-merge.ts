@@ -1,4 +1,12 @@
-import type {AnyOp, GoalDelta, GoalLogEntry, LogEntry} from "@thkp-eng/goals-types";
+import {
+  encodeBlocks,
+  tryDecodeBlockTreeDocument,
+  type AnyOp,
+  type DocBlock,
+  type GoalDelta,
+  type GoalLogEntry,
+  type LogEntry,
+} from "@thkp-eng/goals-types";
 import {Cupid} from "./cupid";
 import {Goal, GoalStatus} from "./model";
 import {compareHlc, isDeltaOp, isDisableOp, isEnableOp} from "./op-utils";
@@ -27,6 +35,55 @@ export interface GoalMergePlanInput {
   documentContentsGoalId?: string;
   now?: number;
   newId?: () => string;
+  /**
+   * Converts a legacy Markdown document, already trimmed and non-empty, into
+   * Block-Tree document blocks when it is combined with a gg-doc. Defaults to
+   * {@link legacyDocumentToPlainParagraphs}.
+   */
+  legacyToBlocks?: (markdown: string) => DocBlock[];
+}
+
+const BLANK_LINES = /\r?\n(?:[ \t]*\r?\n)+/;
+
+/**
+ * The lossless fallback for `legacyToBlocks`: each blank-line separated run of
+ * [markdown] becomes one plain paragraph holding its text verbatim, Markdown
+ * syntax included.
+ */
+export function legacyDocumentToPlainParagraphs(markdown: string): DocBlock[] {
+  return markdown
+    .split(BLANK_LINES)
+    .map((paragraph) => ({t: "paragraph", text: {s: paragraph}}));
+}
+
+/**
+ * Combines non-empty documents, oldest first.
+ *
+ * All-Markdown documents keep the legacy trim and blank-line join. Once any
+ * document is a Block-Tree document the result is one canonical gg-doc:
+ * gg-doc blocks are concatenated as they are, and each Markdown document that
+ * is not blank after trimming becomes blocks via [legacyToBlocks]. A gg-doc
+ * that cannot be read throws rather than be merged as text.
+ */
+function combineDocuments(
+  documents: string[],
+  legacyToBlocks: (markdown: string) => DocBlock[] = legacyDocumentToPlainParagraphs,
+): string {
+  const decoded = documents.map((document) => tryDecodeBlockTreeDocument(document));
+  if (decoded.every((document) => document === null)) {
+    return documents.map((document) => document.trim()).join("\n\n");
+  }
+  const blocks: DocBlock[] = [];
+  documents.forEach((document, i) => {
+    const blockTree = decoded[i];
+    if (blockTree !== null) {
+      blocks.push(...blockTree.blocks);
+      return;
+    }
+    const markdown = document.trim();
+    if (markdown.length > 0) blocks.push(...legacyToBlocks(markdown));
+  });
+  return encodeBlocks(blocks);
 }
 
 function structuralOrStatusOrDocument(entry: GoalLogEntry): boolean {
@@ -97,6 +154,12 @@ function entry(
 /**
  * Plans a merge of at least two goals into their oldest member without
  * mutating state. Consumers apply the returned deltas in one sync batch.
+ *
+ * The combine strategy joins legacy Markdown documents with blank lines; when
+ * any document is a Block-Tree document (gg-doc) it produces one gg-doc,
+ * converting Markdown documents with `legacyToBlocks`. It throws a
+ * `BlockTreeDocumentError` when a gg-doc is invalid or newer than v1, or when
+ * `legacyToBlocks` returns invalid blocks.
  */
 export function planGoalMerge(input: GoalMergePlanInput): GoalMergePlan {
   const ids = new Set<string>();
@@ -150,9 +213,10 @@ export function planGoalMerge(input: GoalMergePlanInput): GoalMergePlan {
   let mergedDocument = "";
   switch (strategy) {
     case DocumentContentsMergeStrategy.Combine:
-      mergedDocument = nonEmptyDocuments
-        .map(({text}) => text.trim())
-        .join("\n\n");
+      mergedDocument = combineDocuments(
+        nonEmptyDocuments.map(({text}) => text),
+        input.legacyToBlocks,
+      );
       break;
     case DocumentContentsMergeStrategy.KeepOldest:
       mergedDocument = documents.get(survivingGoal.id) ?? "";

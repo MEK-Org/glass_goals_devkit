@@ -822,6 +822,34 @@
         }
       ]
     },
+    "WireDocShownSourcesLogEntry": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/WireGoalLogEntry"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "dSS",
+              "description": "Entry type: the sources whose page and time chips a document goal shows (DOC_SHOWN_SOURCES_ENTRY_TYPE in Dart)"
+            },
+            "src": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Source strings, as in src marks, whose seams draw chips; empty shows none, the default (DocShownSourcesLogEntry.sources in Dart)"
+            }
+          },
+          "required": [
+            "t",
+            "src"
+          ]
+        }
+      ]
+    },
     "WireOp": {
       "type": "object",
       "properties": {
