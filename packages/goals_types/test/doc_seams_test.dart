@@ -26,6 +26,22 @@ void main() {
     }
   });
 
+  test('seam sources never carry a box', () {
+    final document = parseBlockTreeDocument(cases
+        .firstWhere((c) => c['name'] == 'box-page-change')['doc']);
+    final seams = deriveDocSeams(document, const {'gg://a/opinion.pdf'});
+    expect(seams, [
+      const DocTextSeams(
+        '/blocks/0/text',
+        lead: [DocSource('gg://a/opinion.pdf', pdfPage: 2, page: '144')],
+        inline: [
+          DocSeam(11, DocSource('gg://a/opinion.pdf', pdfPage: 3, page: '145')),
+        ],
+      ),
+    ]);
+    expect(seams.single.lead.single.box, isNull);
+  });
+
   test('exposes lead and inline seams as values', () {
     final document = parseBlockTreeDocument(cases
         .firstWhere((c) => c['name'] == 'inline-page-change')['doc']);
