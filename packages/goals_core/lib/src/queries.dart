@@ -1528,7 +1528,7 @@ Future<Iterable<Op>> computeCompressedHistory(
 
       String? textContents;
       if (entry is TextGoalLogEntry) {
-        textContents = await loadString(entry.id);
+        textContents = entry.text ?? await loadString(entry.id);
       }
       final compressedEntryId = Cupid.toNewId(entry.id);
 
@@ -2276,8 +2276,11 @@ Future<Set<String>> diffGoals(
         diff.add('parent contextB missing $parentId');
         continue;
       }
-      if (await loadStringA(parentContextEntryA.id) !=
-          await loadStringB(parentContextEntryB.id)) {
+      final parentContextTextA =
+          parentContextEntryA.text ?? await loadStringA(parentContextEntryA.id);
+      final parentContextTextB =
+          parentContextEntryB.text ?? await loadStringB(parentContextEntryB.id);
+      if (parentContextTextA != parentContextTextB) {
         diff.add('parent context text $parentId');
       }
     }
