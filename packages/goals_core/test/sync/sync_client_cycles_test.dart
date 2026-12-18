@@ -330,8 +330,17 @@ void main() {
       var secondNow = setupAt;
       final persistence = _SharedPersistence();
       addTearDown(persistence.dispose);
+      // A third device seeds the goals, so both devices under test hold
+      // them as pulled history. Applying an op advances the HLC count, and
+      // a device now applies its own edit before uploading it: seeding from
+      // one of the two would leave their counts unequal.
+      final seeder = await _client(
+          persistence: persistence, clientId: 'mmmm', clock: () => setupAt);
+      addTearDown(seeder.dispose);
+      await seeder.sync();
       final first = await _client(
           persistence: persistence,
+          seed: false,
           clientId: firstId,
           clock: () => firstNow);
       addTearDown(first.dispose);

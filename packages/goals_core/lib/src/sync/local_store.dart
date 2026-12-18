@@ -651,6 +651,11 @@ class CachingLocalStore implements LocalStore {
     final opsToWrite = <Op>[];
     for (final op in sortedOps) {
       final opLogger = Logger(op.id);
+      opLogger.fine("Storing Op");
+
+      // The op stays in the unsynced ops here. The sync client (or initial
+      // fetcher) drops it only after durable storage and memory handoff, so
+      // an op is never missing from both places.
       final opJsonMap = op.toJsonMap();
 
       opLogger.fine("extracting text entry field");

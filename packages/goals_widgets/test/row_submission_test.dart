@@ -201,7 +201,7 @@ class _Harness {
     final field = adding ? _add : _inline;
     if (field.evaluate().isEmpty) {
       await tester.tap(
-        adding ? find.text('[Add goal]').last : find.text('Old goal'),
+        adding ? find.text('[Add goal]').last : find.text(inlineText).first,
       );
       await tester.pumpAndSettle();
     }
@@ -328,17 +328,17 @@ void main() {
       ..hold = true
       ..echo = true;
     await h.submit();
-    // Let the echo reach the trees while the save is still held, so no tree
-    // pass is left to observe the successful completion.
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(
-        find.byKey(const ValueKey('pending-goal-created-1')), findsOneWidget);
-
-    h.remote.release();
+    // The goal is created in the turn it is submitted, so the row retires
+    // while the upload is still held. The echo arriving first must not leave
+    // it behind.
     for (final step in const [16, 100, 5000]) {
       await tester.pump(Duration(milliseconds: step));
     }
+    expect(h.remote.calls.single.gate.isCompleted, isFalse);
+    expect(find.byKey(const ValueKey('pending-goal-created-1')), findsNothing);
 
+    h.remote.release();
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('pending-goal-created-1')), findsNothing);
     h.pendingGoalRegistry.acknowledge('created-1');
     expect(h.pendingGoalRegistry.isRendered('created-1'), isFalse);
@@ -378,15 +378,20 @@ void main() {
       await h.start();
       await h.edit(adding: true);
       final original = h.path.value;
+      final next = GoalPath(['root', 'childIndex:${slot == -1 ? -1 : 1}']);
+      // Hold the callback itself: the upload no longer holds it.
+      h.callbackGate = Completer<void>();
       h.remote.hold = true;
       await h.submit();
       expect(textFocusProvider.value, original);
       expect(tester.nameText(_add), '');
+      h.callbackGate!.complete();
+      await tester.pumpAndSettle();
+      // The callback has returned and the upload is still held.
+      expect(h.remote.calls.single.gate.isCompleted, isFalse);
+      expect(textFocusProvider.value, next);
       await h.finish();
-      expect(
-        textFocusProvider.value,
-        GoalPath(['root', 'childIndex:${slot == -1 ? -1 : 1}']),
-      );
+      expect(textFocusProvider.value, next);
       await h.reload('created-1', 'New goal');
     });
     testWidgets('add slot $slot preserves newer draft selection', (
@@ -418,12 +423,16 @@ void main() {
     final h = _Harness(tester, add: true);
     await h.start();
     await h.edit(adding: true);
+    // Hold the callback itself: the upload no longer holds it.
+    h.callbackGate = Completer<void>();
     h.remote.hold = true;
     await h.submit();
     await h.submit();
     await h.submit(outside: true);
     expect(h.submitted, ['New goal']);
+    h.callbackGate!.complete();
     await h.finish();
+    expect(h.submitted, ['New goal']);
     expect(h.outsideFocus.hasPrimaryFocus, isTrue);
   });
   for (final newestFirst in [false, true]) {
@@ -519,8 +528,12 @@ void main() {
             expect(h.inlineText, 'New goal');
           }
           if (mode != 'immediate') {
-            expect(_inline, findsOneWidget);
-            expect(h.advanced, 0);
+            // The name is saved in the turn it is submitted: the field has
+            // closed and focus has moved on while the upload is still held.
+            expect(h.remote.calls.single.gate.isCompleted, isFalse);
+            expect(h.client.stateSubject.value['g1']!.text, 'New goal');
+            expect(_inline, findsNothing);
+            expect(h.advanced, outside ? 0 : 1);
           }
           if (mode == 'failed save')
             h.remote.calls.single.gate.completeError(
@@ -576,25 +589,26 @@ void main() {
     );
   }
   for (final newestFirst in [false, true]) {
-    testWidgets('inline revert to live text awaits older edit newestFirst=$newestFirst', (tester) async {
+    testWidgets('inline revert to the earlier text is saved while the first upload is held newestFirst=$newestFirst', (tester) async {
       final h = _Harness(tester);
       await h.start();
       await h.edit();
       h.remote.hold = true;
       await h.submit();
-      expect(h.client.stateSubject.value['g1']!.text, 'Old goal');
+      expect(h.client.stateSubject.value['g1']!.text, 'New goal');
       await h.edit(text: 'Old goal');
       await h.submit();
+      // Two edits, two uploads: the reversion is not dropped as unchanged.
       expect(h.remote.calls, hasLength(2));
-      expect(_inline, findsOneWidget);
+      expect(_inline, findsNothing);
       expect(h.inlineText, 'Old goal');
-      expect(h.advanced, 0);
+      expect(h.advanced, 2);
       h.remote.calls[newestFirst ? 1 : 0].gate.complete();
       await tester.pumpAndSettle();
       expect(h.inlineText, 'Old goal');
       await h.finish();
       expect(h.inlineText, 'Old goal');
-      expect(h.advanced, 1);
+      expect(h.advanced, 2);
       await h.reload('g1', 'Old goal');
     });
     testWidgets('inline overlap newestFirst=$newestFirst', (tester) async {
@@ -611,7 +625,7 @@ void main() {
       expect(h.inlineText, 'Second goal');
       await h.finish();
       expect(h.inlineText, 'Second goal');
-      expect(h.advanced, 1);
+      expect(h.advanced, 2);
       await h.reload('g1', 'Second goal');
     });
   }
@@ -623,12 +637,16 @@ void main() {
     'dispose',
     'repeat',
   ]) {
-    testWidgets('inline pending respects $change', (tester) async {
+    testWidgets('inline upload pending respects $change', (tester) async {
       final h = _Harness(tester);
       await h.start();
       await h.edit();
       h.remote.hold = true;
       await h.submit();
+      // Saved and closed at once; the upload stays held until finish().
+      expect(_inline, findsNothing);
+      expect(h.inlineText, 'New goal');
+      expect(h.advanced, 1);
       if (change == 'draft') await h.edit(text: 'Second goal');
       if (change == 'focus') {
         textFocusProvider.add(const GoalPath(['other']));
@@ -643,8 +661,11 @@ void main() {
         await h.edit(text: 'Second goal');
       }
       if (change == 'cancel') {
+        await h.edit(text: 'Second goal');
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
+        expect(_inline, findsNothing);
+        expect(h.inlineText, 'New goal');
         await h.edit(text: 'Second goal');
       }
       if (change == 'dispose') await tester.pumpWidget(const SizedBox());
@@ -654,15 +675,17 @@ void main() {
         expect(h.remote.calls, hasLength(1));
       }
       await tester.pump();
+      expect(h.remote.calls.first.gate.isCompleted, isFalse);
       await h.finish();
       expect(tester.takeException(), isNull);
+      // The held upload finishing changes nothing the user did meanwhile.
       if (['draft', 'path', 'cancel'].contains(change)) {
         expect(_inline, findsOneWidget);
         expect(h.inlineText, 'Second goal');
       }
       if (['focus', 'repeat'].contains(change))
         expect(h.outsideFocus.hasPrimaryFocus, isTrue);
-      expect(h.advanced, 0);
+      expect(h.advanced, 1);
     });
   }
 }

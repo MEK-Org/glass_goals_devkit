@@ -314,6 +314,29 @@ void main() {
     });
   });
 
+  test('an op this device made is no longer unsynced once the fetch saves it',
+      () async {
+    final log = _Log()
+      ..create('a')
+      ..create('b');
+    final mine = log.ops.first;
+    final store = MemoryLocalStore();
+    final unsent = DeltaOp(
+        id: 'unsent',
+        hlcTimestamp: log.nextHlc(),
+        delta: GoalDelta(id: 'a', text: 'not uploaded yet'));
+    store.setUnsyncedOps([mine, unsent]);
+    await store.setAckedOpIds([mine.id]);
+
+    await InitialOpFetcher(
+            persistenceService: MemoryPersistenceService()..ops = log.ops,
+            localStore: store)
+        .doInitialFetch();
+
+    expect(store.getUnsyncedOps().map((op) => op.id), ['unsent']);
+    expect(store.getAckedOpIds(), isEmpty);
+  });
+
   test('goalNamesIndex still honors a disabled rename', () async {
     final log = _Log();
     log.delta('a', text: 'first');

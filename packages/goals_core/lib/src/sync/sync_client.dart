@@ -298,20 +298,17 @@ class SyncClient {
       final ownEchoIds =
           localStore.getUnsyncedOps().map((op) => op.id).toSet();
       final lateOps = <Op>[];
+      final workingBatch = <Op>[];
 
-      // The local store moves the cursor past these ops once it has
-      // stored and indexed them, so a stop before then pulls them again
-      // on restart (#42).
+      // Store first: classify ops now, but install into [_workingOps] only
+      // after [_persistOps] durably writes indexes, ops and cursor.
       for (final op in ops) {
         if (baseStateCursor != null &&
             op.hlcTimestamp.comesBeforeOrEquals(baseStateCursor)) {
           lateOps.add(op);
           continue;
         }
-        _logger?.log(
-            'Received op from remote, updating entry in _workingOps',
-            opId: op.id);
-        _workingOps[op.id] = op;
+        workingBatch.add(op);
       }
       if (lateOps.isNotEmpty) {
         // A redelivered op that is already stored is already in the
@@ -324,7 +321,7 @@ class SyncClient {
         lateOps.removeWhere(
             (op) => storedHlcs[op.id] == op.hlcTimestamp);
       }
-      await _persistOps(ops);
+      await _persistOps(ops, workingOpsToInstall: workingBatch);
       final affectedIds = await _computeAffectedGoalIds(ops);
 
       final behindBase = <Op, String>{
@@ -1132,27 +1129,48 @@ class SyncClient {
 
     _logger?.log("Setting unsynced ops: ${newOps.map((e) => e.id)}");
 
-    await localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
+    // Start local storage without awaiting yet: setUnsyncedOps updates the
+    // pending set synchronously before yielding, so the emit below stays in
+    // the caller's turn and awaits the write afterwards.
+    final unsyncedPersist =
+        localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
     _pokeOpActivity();
     _perfLog(
         'setUnsyncedOps ${_ms(phaseSw)} (existing=${unsyncedOps.length}, new=${newOps.length})');
 
-    // Emission is async: there is a single emit below, after the affected
-    // goals are loaded. Callers that need to render the result in the same
-    // turn (e.g. the add-goal flow advancing focus) `await` this future —
-    // when it resolves the new state has been emitted and any watch on an
-    // affected parent has adopted newly-added children. We deliberately no
-    // longer do a synchronous pre-push emit.
+    // Dispatching an op runs synchronously through to the emitted state:
+    // nothing above or in this block yields, so the caller's own edit is
+    // on screen in the turn that made it. Only goals already in memory can
+    // be shown this way; the rest follow once they have been read below.
+    // The upload and all storage happen after this emit.
     phaseSw
       ..reset()
       ..start();
-    await _push();
-    _perfLog('push ${_ms(phaseSw)}');
+    final unresolvedOpIds = <String>{};
+    final affectedInMemory =
+        _computeAffectedGoalIdsInMemory(newOps, unresolvedOpIds);
+    final loadedAffected = affectedInMemory
+        .where((id) => _goalLoadState[id] == _GoalLoadState.fullyLoaded)
+        .toSet();
+    _computeAndEmitUnsyncedState(
+      "new unsynced ops",
+      affectedGoalIds: loadedAffected,
+    );
+    _perfLog('emit (synchronous) ${_ms(phaseSw)}');
+
+    // Start the upload without waiting for it: a slow or stuck network
+    // must not hold up the rest of this edit. [_push] reports its own
+    // failures and the next sync retries them.
+    unawaited(_push());
+
+    await unsyncedPersist;
 
     phaseSw
       ..reset()
       ..start();
-    final affectedGoalIds = await _computeAffectedGoalIds(newOps);
+    final affectedGoalIds = unresolvedOpIds.isEmpty
+        ? affectedInMemory
+        : await _computeAffectedGoalIds(newOps);
     _perfLog(
         'computeAffectedGoalIds ${_ms(phaseSw)} (affected=${affectedGoalIds.length})');
 
@@ -1178,14 +1196,20 @@ class SyncClient {
       await _recomputeGoalsBehindBase(behindBase, source: 'local');
     }
 
-    phaseSw
-      ..reset()
-      ..start();
-    _computeAndEmitUnsyncedState(
-      "new unsynced ops, after goal loads",
-      affectedGoalIds: affectedGoalIds,
-    );
-    _perfLog('emit (post-load) ${_ms(phaseSw)}');
+    // The synchronous emit already covered goals that were in memory. Emit
+    // again only for what had to be read first.
+    if (loadedCount > 0 ||
+        behindBase.isNotEmpty ||
+        affectedGoalIds.length != loadedAffected.length) {
+      phaseSw
+        ..reset()
+        ..start();
+      _computeAndEmitUnsyncedState(
+        "new unsynced ops, after goal loads",
+        affectedGoalIds: affectedGoalIds,
+      );
+      _perfLog('emit (post-load) ${_ms(phaseSw)}');
+    }
 
     // Yield once so the live per-goal subjects fan out to their watchers
     // before this future resolves. This is what makes "await modifyGoals;
@@ -1200,27 +1224,54 @@ class SyncClient {
     _perfLog('TOTAL handleNewUnsyncedOps ${_ms(totalSw)}');
   }
 
-  Future<Set<String>> _computeAffectedGoalIds(Iterable<Op> ops) async {
+  /// The goals [ops] touch, resolved without leaving memory. An undo or
+  /// redo whose target op is only on disk is added to [unresolvedOpIds];
+  /// [_computeAffectedGoalIds] resolves those from the store.
+  Set<String> _computeAffectedGoalIdsInMemory(
+      Iterable<Op> ops, Set<String> unresolvedOpIds) {
     final result = <String>{};
-    void addDelta(DeltaOp op, {bool restoring = false}) {
-      result.addAll(getAffectedGoalIdsFromDeltaOp(op));
-      if (op.delta.logEntry is SetParentLogEntry) {
-        // SetParent detaches every prior parent, even when its replacement
-        // is rejected. Include those parents in per-goal watch invalidation.
-        final goal = stateSubject.value[op.delta.id];
-        result.addAll(goal?.superGoalIds ?? []);
-        if (restoring && goal != null) {
-          // Undo can restore a parent that is absent from the current graph.
-          // Its relationship entry remains in the goal's history.
-          for (final entry in goal.log) {
-            if (entry is AddParentLogEntry) result.add(entry.parentId);
-            if (entry is SetParentLogEntry && entry.parentId != null) {
-              result.add(entry.parentId!);
-            }
+    for (final op in ops) {
+      switch (op) {
+        case DeltaOp deltaOp:
+          _addAffectedGoalIds(result, deltaOp);
+        case EnableOp(opId: final affectedOpId) ||
+              DisableOp(opId: final affectedOpId):
+          final affectedOp = _lookupOpInMemory(affectedOpId);
+          if (affectedOp == null) {
+            unresolvedOpIds.add(affectedOpId);
+          } else if (affectedOp is DeltaOp) {
+            _addAffectedGoalIds(result, affectedOp, restoring: true);
+          }
+      }
+    }
+    return result;
+  }
+
+  void _addAffectedGoalIds(Set<String> result, DeltaOp op,
+      {bool restoring = false}) {
+    result.addAll(getAffectedGoalIdsFromDeltaOp(op));
+    if (op.delta.logEntry is SetParentLogEntry) {
+      // SetParent detaches every prior parent, even when its replacement
+      // is rejected. Include those parents in per-goal watch invalidation.
+      final goal = stateSubject.value[op.delta.id];
+      result.addAll(goal?.superGoalIds ?? []);
+      if (restoring && goal != null) {
+        // Undo can restore a parent that is absent from the current graph.
+        // Its relationship entry remains in the goal's history.
+        for (final entry in goal.log) {
+          if (entry is AddParentLogEntry) result.add(entry.parentId);
+          if (entry is SetParentLogEntry && entry.parentId != null) {
+            result.add(entry.parentId!);
           }
         }
       }
     }
+  }
+
+  Future<Set<String>> _computeAffectedGoalIds(Iterable<Op> ops) async {
+    final result = <String>{};
+    void addDelta(DeltaOp op, {bool restoring = false}) =>
+        _addAffectedGoalIds(result, op, restoring: restoring);
 
     for (final op in ops) {
       switch (op) {
@@ -1405,8 +1456,12 @@ class SyncClient {
       return;
     }
     final actionToUndo = undoStack.removeLast();
-    await _undoAction(actionToUndo);
+    // The undo is emitted before [_undoAction] first yields. Move the action
+    // to the redo stack in the same turn, so a redo dispatched straight
+    // after finds it.
+    final done = _undoAction(actionToUndo);
     redoStack.add(actionToUndo);
+    await done;
   }
 
   Future<void> redo() async {
@@ -1414,8 +1469,9 @@ class SyncClient {
       return;
     }
     final actionToRedo = redoStack.removeLast();
-    await _redoAction(actionToRedo);
+    final done = _redoAction(actionToRedo);
     undoStack.add(actionToRedo);
+    await done;
   }
 
   Future<void> _undoAction(String actionId) async {
@@ -1647,6 +1703,7 @@ class SyncClient {
     Iterable<Op> newSyncedOps, {
     bool loadAffectedGoals = true,
     bool asBase = false,
+    Iterable<Op> workingOpsToInstall = const [],
   }) async {
     if (newSyncedOps.isEmpty) {
       if (asBase) {
@@ -1741,10 +1798,25 @@ class SyncClient {
       await _saveGoalNamesIndex();
     }
 
-    // The synced copy and all indexes must survive a restart before the
-    // original can leave the pending queue.
+    // The synced copy and all indexes must survive a restart before memory
+    // publishes them or the original leaves the pending queue.
     await localStore.storeSyncedOps(newSyncedOps);
     _storeSeq++;
+    if (loadAffectedGoals) {
+      // A goal evicted while storage awaited must reload before folding so
+      // [_baseState] does not hold only the ops from this batch.
+      final reloadFutures = <Future<void>>[];
+      for (final goalId in affectedGoalIds) {
+        if (_goalLoadState[goalId] == _GoalLoadState.fullyLoaded) {
+          continue;
+        }
+        _goalLoadState[goalId] = _GoalLoadState.loading;
+        reloadFutures.add(loadGoal(goalId));
+      }
+      if (reloadFutures.isNotEmpty) {
+        await Future.wait(reloadFutures);
+      }
+    }
     if (asBase) {
       // A concurrent load can install a goal while the disk writes await.
       // Fold into the current base, never replace it with the earlier snapshot.
@@ -1753,10 +1825,18 @@ class SyncClient {
             ? newSyncedOps
             : [..._workingOps.values, ...newSyncedOps],
       );
+      _baseEpoch++;
       for (final op in newSyncedOps) {
         if (!_emittedWorkingStateOpIds.contains(op.id)) {
           _emittedBaseStateOpIds.add(op.id);
         }
+      }
+    } else if (workingOpsToInstall.isNotEmpty) {
+      for (final op in workingOpsToInstall) {
+        _logger?.log(
+            'Received op from remote, updating entry in _workingOps',
+            opId: op.id);
+        _workingOps[op.id] = op;
       }
     }
 

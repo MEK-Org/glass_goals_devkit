@@ -188,7 +188,14 @@ void main() {
         await cold.loadGoal(id);
       }
       allWatch = cold.watchGoals(ids);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      // The watch reads Footnotes from the store. That read can queue behind
+      // the cold client's first pull, which is saved before it is applied,
+      // so wait for the goal itself instead of a fixed time.
+      for (var i = 0;
+          i < 100 && !allWatch.currentValue.containsKey('footnotes');
+          i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
 
       textFocusProvider.add(null);
       worldContextProvider.add(WorldContext(time: DateTime(2026, 10, 19)));

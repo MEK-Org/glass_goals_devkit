@@ -64,6 +64,13 @@ class _Repo extends MemorySyncRepository {
   }
 }
 
+Future<Op> _waitForCommitted(DelayedEchoServer server) async {
+  for (var i = 0; i < 50 && server.committed.isEmpty; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  return server.committed.single;
+}
+
 void main() {
   for (final stage in [
     'strings',
@@ -82,7 +89,7 @@ void main() {
       addTearDown(client.dispose);
       await client.init();
       await client.modifyGoal(GoalDelta(id: 'g', text: 'local'));
-      final echo = server.committed.single;
+      final echo = await _waitForCommitted(server);
       repo.fail = stage;
       await expectLater(client.sync(), throwsStateError);
       expect(repo.cursor, isNull);
@@ -123,7 +130,7 @@ void main() {
     addTearDown(client.dispose);
     await client.init();
     await client.modifyGoal(GoalDelta(id: 'g', text: 'one'));
-    final echo = server.committed.single;
+    final echo = await _waitForCommitted(server);
     await server.releaseEchoes();
     await repo.committing.future;
     await server.deliver([_op(2)]);
@@ -178,5 +185,44 @@ void main() {
     repo.fail = null;
     await download();
     expect(repo.cursor, _op(1).hlcTimestamp);
+  });
+
+  test('a failed remote write leaves memory and cursor unchanged until replay',
+      () async {
+    final repo = _Repo();
+    final server = DelayedEchoServer();
+    final client = SyncClient(
+        localStore: CachingLocalStore(repo: repo), persistenceService: server);
+    addTearDown(client.dispose);
+    await client.init();
+    await server.deliver([_op(1)]);
+    await client.syncFuture;
+    expect(client.stateSubject.value['g1']?.text, 'title1');
+
+    repo.fail = 'ops';
+    final failure = Completer<Object>();
+    final sub = client.stateSubject.listen((_) {}, onError: failure.complete);
+    addTearDown(sub.cancel);
+    await server.deliver([
+      DeltaOp(
+        id: 'op-rename',
+        hlcTimestamp: HLC(timestamp: 1700000000010, count: 0, node: 'peer').pack(),
+        delta: GoalDelta(id: 'g1', text: 'failed-rename'),
+      ),
+    ]);
+    expect(await failure.future, isA<StateError>());
+    expect(repo.cursor, _op(1).hlcTimestamp);
+    expect(client.stateSubject.value['g1']?.text, 'title1');
+
+    // A local edit on another goal must not fold the failed remote op into memory.
+    await client.modifyGoal(GoalDelta(id: 'other', text: 'local'));
+    expect(client.stateSubject.value['other']?.text, 'local');
+    expect(client.stateSubject.value['g1']?.text, 'title1');
+
+    repo.fail = null;
+    await client.sync();
+    expect(client.stateSubject.value['g1']?.text, 'failed-rename');
+    expect((await repo.loadGoalIndexEntry('g1'))!['opIds'],
+        contains('op-rename'));
   });
 }

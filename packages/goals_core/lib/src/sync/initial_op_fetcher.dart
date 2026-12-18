@@ -268,6 +268,7 @@ class InitialOpFetcher {
         .add((downloaded: 0, total: 0, isComplete: false));
 
     String? lastCursor;
+    final downloadedOpIds = <String>{};
     await _streamOps(batchSize)
         .asyncMap((resp) async {
           totalOpsDownloaded += resp.ops.length;
@@ -275,6 +276,9 @@ class InitialOpFetcher {
           print('Processing ${resp.ops.length} ops');
           _processOps(resp.ops);
           await localStore.stageInitialOps(resp.ops);
+          for (final op in resp.ops) {
+            downloadedOpIds.add(op.id);
+          }
           lastCursor = resp.cursor;
           totalOpsProcessed += resp.ops.length;
           emitProgress();
@@ -297,6 +301,7 @@ class InitialOpFetcher {
         "goalNamesIndex", jsonEncode(_buildGoalSearchIndex()));
 
     if (lastCursor != null) await localStore.commitCursor(lastCursor!);
+    await _dropReceivedFromUnsynced(downloadedOpIds);
     localStore.lastSyncTime = DateTime.now();
 
     // Clear initial load progress when done
@@ -330,6 +335,23 @@ class InitialOpFetcher {
   }
 
   /// Process operations and update internal tracking maps
+  /// A stored op stays in the unsynced ops until whoever received it drops
+  /// it, so an op this device made is never missing from both places. The
+  /// fetch has just durably committed [receivedIds] as synced, so it drops
+  /// them here.
+  Future<void> _dropReceivedFromUnsynced(Set<String> receivedIds) async {
+    if (receivedIds.isEmpty) return;
+    final unsyncedOps = localStore.getUnsyncedOps().toList();
+    if (unsyncedOps.any((op) => receivedIds.contains(op.id))) {
+      await localStore.setUnsyncedOps(
+          unsyncedOps.where((op) => !receivedIds.contains(op.id)));
+    }
+    final ackedOpIds = localStore.getAckedOpIds();
+    if (ackedOpIds.any(receivedIds.contains)) {
+      await localStore.setAckedOpIds(ackedOpIds.difference(receivedIds));
+    }
+  }
+
   void _processOps(List<Op> ops) {
     for (final op in ops) {
       switch (op) {

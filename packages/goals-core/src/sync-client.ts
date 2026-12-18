@@ -90,6 +90,7 @@ export class SyncClient {
 
   private baseState = new Map<string, Goal>();
   private baseStateCursor: string | null = null;
+  private baseEpoch = 0;
   private lastEmittedStateOpCount: number | null = null;
   private readonly loadedSinceEmit = new Set<string>();
   private readonly emittedBaseStateOpIds = new Set<string>();
@@ -166,15 +167,16 @@ export class SyncClient {
       this.localStore.getUnsyncedOps().map((op) => op.id),
     );
     let lateOps: AnyOp[] = [];
+    const workingBatch: AnyOp[] = [];
     for (const op of ops) {
       if (
         baseStateCursor != null &&
         compareHlc(op.hlcTimestamp, baseStateCursor) <= 0
       ) {
         lateOps.push(op);
-        continue;
+      } else {
+        workingBatch.push(op);
       }
-      this.workingOps.set(op.id, op);
     }
     if (lateOps.length > 0) {
       // A redelivered op that is already stored is already in the base of
@@ -189,7 +191,9 @@ export class SyncClient {
         (op) => storedHlcs.get(op.id) !== op.hlcTimestamp,
       );
     }
-    await this.persistOps(ops);
+    // Store first: persistOps writes indexes and ops to the store before
+    // installing workingBatch into memory or acknowledging unsynced ops.
+    await this.persistOps(ops, true, false, workingBatch);
     const affectedIds = await this.computeAffectedGoalIds(ops);
 
     const behindBase = new Map<AnyOp, string>();
@@ -245,6 +249,7 @@ export class SyncClient {
     ops: Map<AnyOp, string>,
     source: string,
   ): Promise<void> {
+    this.baseEpoch++;
     const goalIds = await this.computeAffectedGoalIds(ops.keys());
     const recomputed: string[] = [];
     for (const goalId of goalIds) {
@@ -253,7 +258,7 @@ export class SyncClient {
         this.baseState.has(goalId);
       if (!resident()) continue;
 
-      const goalOps = await this.localStore.loadOpsForGoal(goalId);
+      const goalOps = await this.loadOpsForGoalAtCurrentBase(goalId);
       if (!resident()) continue;
 
       const baseStateCursor = this.baseStateCursor;
@@ -636,14 +641,39 @@ export class SyncClient {
     const unsyncedOps = this.localStore.getUnsyncedOps();
     void this.localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
 
-    await this.push();
+    // Dispatching an op runs synchronously through to the emitted state:
+    // nothing above or in this block yields, so the caller's own edit is
+    // visible in the turn that made it. Only goals already in memory can be
+    // shown this way; the rest follow once they have been read below. The
+    // upload and all storage happen after this emit.
+    const unresolvedOpIds = new Set<string>();
+    const affectedInMemory = this.computeAffectedGoalIdsInMemory(
+      newOps,
+      unresolvedOpIds,
+    );
+    const loadedAffected = new Set(
+      [...affectedInMemory].filter(
+        (id) => this.goalLoadState.get(id) === GoalLoadState.fullyLoaded,
+      ),
+    );
+    this.computeAndEmitUnsyncedState("new unsynced ops", loadedAffected);
 
-    const affectedGoalIds = await this.computeAffectedGoalIds(newOps);
+    // Start the upload without waiting for it: a slow or stuck network must
+    // not hold up the rest of this edit. push() reports its own failures
+    // and the next sync retries them.
+    void this.push();
+
+    const affectedGoalIds =
+      unresolvedOpIds.size === 0
+        ? affectedInMemory
+        : await this.computeAffectedGoalIds(newOps);
+    let loadedCount = 0;
     for (const goalId of affectedGoalIds) {
       if (this.goalLoadState.get(goalId) === GoalLoadState.fullyLoaded) {
         continue;
       }
       await this.loadGoal(goalId);
+      loadedCount++;
     }
 
     // An undo or redo of an op that is already in the base cannot be
@@ -653,14 +683,69 @@ export class SyncClient {
       await this.recomputeGoalsBehindBase(behindBase, "local");
     }
 
-    this.computeAndEmitUnsyncedState(
-      "new unsynced ops, after goal loads",
-      affectedGoalIds,
-    );
+    // The synchronous emit already covered goals that were in memory. Emit
+    // again only for what had to be read first.
+    if (
+      loadedCount > 0 ||
+      behindBase.size > 0 ||
+      affectedGoalIds.size !== loadedAffected.size
+    ) {
+      this.computeAndEmitUnsyncedState(
+        "new unsynced ops, after goal loads",
+        affectedGoalIds,
+      );
+    }
 
     // Let listeners see the emission before goals are evicted.
     await Promise.resolve();
     this.maybeEvict();
+  }
+
+  /**
+   * The goals [ops] touch, resolved without leaving memory. An undo or redo
+   * whose target op is only on disk is added to [unresolvedOpIds];
+   * `computeAffectedGoalIds` resolves those from the store.
+   */
+  private computeAffectedGoalIdsInMemory(
+    ops: Iterable<AnyOp>,
+    unresolvedOpIds: Set<string>,
+  ): Set<string> {
+    const result = new Set<string>();
+    for (const op of ops) {
+      if (isDeltaOp(op)) {
+        this.addAffectedGoalIds(result, op);
+      } else if (isEnableOp(op) || isDisableOp(op)) {
+        const affectedOp = this.lookupOpInMemory(op.opId);
+        if (affectedOp == null) {
+          unresolvedOpIds.add(op.opId);
+        } else if (isDeltaOp(affectedOp)) {
+          this.addAffectedGoalIds(result, affectedOp, true);
+        }
+      }
+    }
+    return result;
+  }
+
+  private addAffectedGoalIds(
+    result: Set<string>,
+    op: DeltaOp,
+    restoring = false,
+  ): void {
+    for (const id of getAffectedGoalIdsFromDeltaOp(op)) result.add(id);
+    if (op.delta.logEntry?.type === "setParent") {
+      const goal = this.stateSubject.value.get(op.delta.id);
+      for (const id of goal?.superGoalIds ?? []) result.add(id);
+      if (restoring && goal) {
+        for (const entry of goal.log as ParentEntry[]) {
+          if (entry.type === "addParent" && entry.parentId != null) {
+            result.add(entry.parentId);
+          }
+          if (entry.type === "setParent" && entry.parentId != null) {
+            result.add(entry.parentId);
+          }
+        }
+      }
+    }
   }
 
   private async computeAffectedGoalIds(
@@ -668,23 +753,8 @@ export class SyncClient {
   ): Promise<Set<string>> {
     const result = new Set<string>();
 
-    const addDelta = (op: DeltaOp, restoring = false) => {
-      for (const id of getAffectedGoalIdsFromDeltaOp(op)) result.add(id);
-      if (op.delta.logEntry?.type === "setParent") {
-        const goal = this.stateSubject.value.get(op.delta.id);
-        for (const id of goal?.superGoalIds ?? []) result.add(id);
-        if (restoring && goal) {
-          for (const entry of goal.log as ParentEntry[]) {
-            if (entry.type === "addParent" && entry.parentId != null) {
-              result.add(entry.parentId);
-            }
-            if (entry.type === "setParent" && entry.parentId != null) {
-              result.add(entry.parentId);
-            }
-          }
-        }
-      }
-    };
+    const addDelta = (op: DeltaOp, restoring = false) =>
+      this.addAffectedGoalIds(result, op, restoring);
 
     for (const op of ops) {
       if (isDeltaOp(op)) {
@@ -811,8 +881,12 @@ export class SyncClient {
     if (actionToUndo == null) {
       return;
     }
-    await this.undoAction(actionToUndo);
+    // The undo is emitted before undoAction first yields. Move the action to
+    // the redo stack in the same turn, so a redo dispatched straight after
+    // finds it.
+    const done = this.undoAction(actionToUndo);
     this.redoStack.push(actionToUndo);
+    await done;
   }
 
   async redo(): Promise<void> {
@@ -820,8 +894,9 @@ export class SyncClient {
     if (actionToRedo == null) {
       return;
     }
-    await this.redoAction(actionToRedo);
+    const done = this.redoAction(actionToRedo);
     this.undoStack.push(actionToRedo);
+    await done;
   }
 
   private async undoAction(actionId: string): Promise<void> {
@@ -1038,10 +1113,19 @@ export class SyncClient {
    * caller that assigned it after the await would drop any goal a concurrent
    * `loadGoal` installed into the old base in between.
    */
+  private async loadOpsForGoalAtCurrentBase(goalId: string): Promise<AnyOp[]> {
+    while (true) {
+      const epoch = this.baseEpoch;
+      const ops = await this.localStore.loadOpsForGoal(goalId);
+      if (epoch === this.baseEpoch) return ops;
+    }
+  }
+
   private async persistOps(
     newSyncedOps: AnyOp[],
     loadAffectedGoals = true,
     asBase = false,
+    workingOpsToInstall: AnyOp[] = [],
   ): Promise<void> {
     if (newSyncedOps.length === 0) {
       if (asBase) {
@@ -1085,18 +1169,13 @@ export class SyncClient {
         ? newSyncedOps
         : [...this.workingOps.values(), ...newSyncedOps],
     );
-    if (asBase) {
-      this.baseState = state;
-      for (const op of newSyncedOps) {
-        if (!this.emittedWorkingStateOpIds.has(op.id)) {
-          this.emittedBaseStateOpIds.add(op.id);
-        }
-      }
-    }
 
     const newIndexValues = new Map<string, Set<string>>();
     for (const indexKey of this.indexers.keys()) {
-      newIndexValues.set(indexKey, this.localStore.getIndexGoalIds(indexKey));
+      newIndexValues.set(
+        indexKey,
+        new Set(this.localStore.getIndexGoalIds(indexKey)),
+      );
     }
     for (const goalId of affectedGoalIds) {
       for (const [indexKey, indexer] of this.indexers) {
@@ -1130,11 +1209,51 @@ export class SyncClient {
       }
     }
     if (affectedGoalIds.size > 0) {
-      this.saveGoalNamesIndex().catch(this.onError);
+      await this.saveGoalNamesIndex();
+    }
+
+    // Store first, and wait for it: the ops, their strings and indexes are
+    // written before memory publishes them or unsynced ops are acknowledged.
+    await this.localStore.storeSyncedOps(newSyncedOps);
+    if (loadAffectedGoals) {
+      const reloads: Promise<unknown>[] = [];
+      for (const goalId of affectedGoalIds) {
+        if (this.goalLoadState.get(goalId) === GoalLoadState.fullyLoaded) {
+          continue;
+        }
+        this.goalLoadState.set(goalId, GoalLoadState.loading);
+        reloads.push(this.loadGoal(goalId));
+      }
+      if (reloads.length > 0) {
+        const results = await Promise.allSettled(reloads);
+        for (const result of results) {
+          if (result.status === "rejected") {
+            throw result.reason;
+          }
+        }
+      }
+    }
+    if (asBase) {
+      // Fold into the current base so a goal loaded concurrently while storage
+      // awaited survives.
+      this.baseState = this.computeStateFromBase(
+        this.workingOps.size === 0
+          ? newSyncedOps
+          : [...this.workingOps.values(), ...newSyncedOps],
+      );
+      this.baseEpoch++;
+      for (const op of newSyncedOps) {
+        if (!this.emittedWorkingStateOpIds.has(op.id)) {
+          this.emittedBaseStateOpIds.add(op.id);
+        }
+      }
+    } else if (workingOpsToInstall.length > 0) {
+      for (const op of workingOpsToInstall) {
+        this.workingOps.set(op.id, op);
+      }
     }
 
     this.acknowledgeReceivedOps(newSyncedOps);
-    this.localStore.storeSyncedOps(newSyncedOps).catch(this.onError);
     this.maybeEvict();
   }
 
@@ -1179,7 +1298,7 @@ export class SyncClient {
     goalId: string,
     unprotect: () => void,
   ): Promise<Goal | null> {
-    const opsToApply = await this.localStore.loadOpsForGoal(goalId);
+    const opsToApply = await this.loadOpsForGoalAtCurrentBase(goalId);
     const baseStateCursor = this.baseStateCursor;
     if (opsToApply.length === 0) {
       this.goalLoadState.set(goalId, GoalLoadState.fullyLoaded);

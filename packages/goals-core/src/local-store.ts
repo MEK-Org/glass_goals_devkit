@@ -611,15 +611,8 @@ export class CachingLocalStore implements LocalStore {
         maxHlc = op.hlcTimestamp;
       }
 
-      // Remove the op from unsyncedOps one at a time to avoid clobbering
-      // other updates to unsyncedOps that may have happened while this
-      // function was running.
-      const unsyncedOps = this.repo.getUnsyncedOps();
-      const index = unsyncedOps.findIndex((unsynced) => unsynced.id === op.id);
-      if (index !== -1) {
-        unsyncedOps.splice(index, 1);
-        void this.setUnsyncedOps(unsyncedOps);
-      }
+      // The op stays in the unsynced ops here. The sync client drops it
+      // once memory holds the synced copy, so it is never in neither place.
 
       const text = extractEntryTextField(op);
       if (text) {
