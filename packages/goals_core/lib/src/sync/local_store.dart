@@ -612,19 +612,8 @@ class CachingLocalStore implements LocalStore {
       final opLogger = Logger(op.id);
       opLogger.fine("Storing Op");
 
-      // Remove the op from unsyncedOps one at a time
-      // to avoid clobbering other updates to unsyncedOps
-      // that may have happened while this function was running.
-      final unsyncedOps = [...repo.getUnsyncedOps()];
-      for (final unsyncedOp in unsyncedOps) {
-        if (unsyncedOp.id == op.id) {
-          opLogger.fine("Clearing unsyncedOp");
-          unsyncedOps.remove(unsyncedOp);
-          setUnsyncedOps(unsyncedOps);
-          break;
-        }
-      }
-
+      // The op stays in the unsynced ops here. The sync client drops it
+      // once memory holds the synced copy, so it is never in neither place.
       final opJsonMap = op.toJsonMap();
 
       opLogger.fine("extracting text entry field");

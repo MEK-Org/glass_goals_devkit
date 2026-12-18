@@ -270,10 +270,6 @@ class SyncClient {
               lateOps.add(op);
               continue;
             }
-            _logger?.log(
-                'Received op from remote, updating entry in _workingOps',
-                opId: op.id);
-            _workingOps[op.id] = op;
           }
           if (lateOps.isNotEmpty) {
             // A redelivered op that is already stored is already in the
@@ -286,7 +282,22 @@ class SyncClient {
             lateOps.removeWhere(
                 (op) => storedHlcs[op.id] == op.hlcTimestamp);
           }
-          await _persistOps(ops);
+          // Store first: once memory holds these ops, a goal read from
+          // the store must find them too.
+          await localStore.storeSyncedOps(ops);
+          _storeSeq++;
+          for (final op in ops) {
+            if (lateOps.contains(op) ||
+                (baseStateCursor != null &&
+                    op.hlcTimestamp.comesBeforeOrEquals(baseStateCursor))) {
+              continue;
+            }
+            _logger?.log(
+                'Received op from remote, updating entry in _workingOps',
+                opId: op.id);
+            _workingOps[op.id] = op;
+          }
+          await _persistOps(ops, stored: true);
           final affectedIds = await _computeAffectedGoalIds(ops);
 
           final behindBase = <Op, String>{
@@ -1661,6 +1672,7 @@ class SyncClient {
     Iterable<Op> newSyncedOps, {
     bool loadAffectedGoals = true,
     bool asBase = false,
+    bool stored = false,
   }) async {
     if (newSyncedOps.isEmpty) {
       if (asBase) {
@@ -1669,9 +1681,13 @@ class SyncClient {
       return;
     }
 
-    // Prime the in-memory op and string caches before loading affected goals so
-    // an incoming op already listed in goalOpsIndex resolves without a miss.
-    localStore.cacheOps(newSyncedOps);
+    // Store first, and wait for it: the ops, their strings and the goal
+    // index are written before anything in memory changes, so a goal read
+    // from the store can never be behind what memory already shows.
+    if (!stored) {
+      await localStore.storeSyncedOps(newSyncedOps);
+      _storeSeq++;
+    }
 
     final affectedGoalIds = await _computeAffectedGoalIds(newSyncedOps);
 
@@ -1767,11 +1783,6 @@ class SyncClient {
     // The indexes now include the received ops, so they can leave the
     // unsynced ops without disappearing from any view.
     _acknowledgeReceivedOps(newSyncedOps);
-
-    // synchronously updates the caches and queues storage to hive
-    // so we don't need to wait.
-    localStore.storeSyncedOps(newSyncedOps);
-    _storeSeq++;
 
     _maybeEvict();
   }
