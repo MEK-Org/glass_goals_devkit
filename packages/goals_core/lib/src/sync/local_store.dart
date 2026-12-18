@@ -21,7 +21,13 @@ import 'package:logging/logging.dart' show Logger;
 import 'package:queue/queue.dart';
 
 abstract class LocalStore {
-  String? cursor;
+  /// Last durable inbound checkpoint. Initial downloads commit only after
+  /// all pages and their global indexes have succeeded.
+  String? get cursor;
+  Future<void> commitCursor(String value);
+
+  /// Initial download builds its global indexes only after the final page.
+  Future<void> stageInitialOps(Iterable<Op> ops);
 
   Future<void> init();
 
@@ -51,12 +57,11 @@ abstract class LocalStore {
   void cacheOps(Iterable<Op> ops);
 
   /// Resolves once every op batch queued by [storeSyncedOps] so far has been
-  /// written to the repository, including batches queued while waiting. The
-  /// store cursor covers those ops from then on.
+  /// drained. Await the write itself to observe its success or failure.
   Future<void> settled();
 
   Set<String> getIndexGoalIds(String key);
-  void setIndexGoalIds(String key, Set<String> goalIds);
+  Future<void> setIndexGoalIds(String key, Set<String> goalIds);
 
   Future<String?> loadSearchIndex(String indexKey);
   Future<void> setSearchIndex(String indexKey, String indexData);
@@ -84,6 +89,8 @@ class CacheMissException implements Exception {
 class MemoryLocalStore extends CachingLocalStore {
   MemoryLocalStore() : super(repo: MemorySyncRepository());
 
+  set cursor(String? value) => (repo as MemorySyncRepository).cursor = value;
+
   Map<String, Op> get opCache => _opCache;
   Map<String, Map<String, dynamic>> get goalIndex => _goalOpsIndexCache;
 
@@ -107,6 +114,9 @@ class CachingLocalStore implements LocalStore {
   final _opCache = <String, Op>{};
 
   final _opStorageQueue = Queue();
+  // A queued successor cannot establish continuity after an earlier failure.
+  // Require the missing operations to be replayed before advancing again.
+  Map<String, String> _missing = {};
 
   final _opReadQueue = Queue();
 
@@ -152,9 +162,12 @@ class CachingLocalStore implements LocalStore {
   String? get cursor => repo.cursor;
 
   @override
-  set cursor(String? value) {
-    if (value != repo.cursor) {
-      repo.cursor = value;
+  Future<void> commitCursor(String value) async {
+    if (_missing.isNotEmpty) {
+      throw StateError('Cannot advance past an incomplete op batch');
+    }
+    if (cursor == null || value.comesAfter(cursor!)) {
+      await repo.commitCursor(value);
     }
   }
 
@@ -189,6 +202,7 @@ class CachingLocalStore implements LocalStore {
   @override
   Future<void> setUnsyncedOps(Iterable<Op> ops) async {
     final opMap = <String, Op>{};
+    final writes = <Future<void>>[];
     for (final op in ops) {
       opMap[op.id] = op;
       // Eagerly store the text in the string box
@@ -197,12 +211,15 @@ class CachingLocalStore implements LocalStore {
 
         if (entry is TextGoalLogEntry && entry.text != null) {
           _stringCache[entry.id] = entry.text!;
-          repo.storeString(entry.id, entry.text!);
+          writes.add(repo.storeString(entry.id, entry.text!));
         }
       }
     }
-    await repo.setUnsyncedOps(opMap.values
-        .sorted((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp)));
+    // Start the queue update before yielding so a concurrent receipt or
+    // local edit always sees the latest pending set.
+    writes.add(repo.setUnsyncedOps(opMap.values
+        .sorted((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp))));
+    await Future.wait(writes);
   }
 
   Future<void> _getGoalIndexBatch() async {
@@ -553,12 +570,40 @@ class CachingLocalStore implements LocalStore {
   }
 
   @override
-  Future<void> storeSyncedOps(Iterable<Op> ops) async {
-    // Synchronously update the caches.
-    cacheOps(ops);
+  Future<void> storeSyncedOps(Iterable<Op> ops) =>
+      _storeBatch(ops, advance: true);
 
-    // queue storage of the ops without waiting
-    await _opStorageQueue.add(() => _doOpStorage(ops));
+  @override
+  Future<void> stageInitialOps(Iterable<Op> ops) =>
+      _storeBatch(ops, advance: false);
+
+  Future<void> _storeBatch(Iterable<Op> ops, {required bool advance}) async {
+    final batch = ops.toList();
+    if (batch.isEmpty) return;
+    await _opStorageQueue.add(() async {
+      if (_missing.isNotEmpty) {
+        final incoming = {for (final op in batch) op.id: op.hlcTimestamp};
+        if (_missing.entries.any((e) => incoming[e.key] != e.value)) {
+          throw StateError('Replay the failed op batch before advancing');
+        }
+      }
+      cacheOps(batch);
+      try {
+        await _doOpStorage(batch);
+        _missing.clear();
+        if (advance) {
+          await commitCursor(batch.map((op) => op.hlcTimestamp).max);
+        }
+      } catch (_) {
+        // In particular, an optimistic goal index entry must not cause the
+        // retry to skip a failed durable index write.
+        clearCaches();
+        if (advance) {
+          _missing = {for (final op in batch) op.id: op.hlcTimestamp};
+        }
+        rethrow;
+      }
+    });
   }
 
   @override
@@ -604,16 +649,13 @@ class CachingLocalStore implements LocalStore {
     final stringsToWrite = <String, String>{};
     final addedOpIds = <String, Set<String>>{};
     final opsToWrite = <Op>[];
-    String? maxHlc;
     for (final op in sortedOps) {
-      maxHlc = maxHlc == null
-          ? op.hlcTimestamp
-          : (op.hlcTimestamp.comesAfter(maxHlc) ? op.hlcTimestamp : maxHlc);
       final opLogger = Logger(op.id);
       opLogger.fine("Storing Op");
 
-      // The op stays in the unsynced ops here. The sync client drops it
-      // once memory holds the synced copy, so it is never in neither place.
+      // The op stays in the unsynced ops here. The sync client (or initial
+      // fetcher) drops it only after durable storage and memory handoff, so
+      // an op is never missing from both places.
       final opJsonMap = op.toJsonMap();
 
       opLogger.fine("extracting text entry field");
@@ -678,7 +720,11 @@ class CachingLocalStore implements LocalStore {
             );
           }
         case EnableOp(opId: final opId) || DisableOp(opId: final opId):
-          final affectedOp = await _getOp(opId);
+          // With serial delivery an undo echo can precede its own target.
+          // The target is still pending until its durable echo arrives.
+          final affectedOp = _opCache[opId] ??
+              repo.getUnsyncedOps().firstWhereOrNull((op) => op.id == opId) ??
+              await _getOp(opId);
           if (affectedOp == null) {
             print(
                 "Warning: Enable/Disable Op $opId not found in cache, skipping indexing");
@@ -738,14 +784,6 @@ class CachingLocalStore implements LocalStore {
         }
       });
     }
-
-    // Only now that the ops are stored and indexed does the cursor cover
-    // them; a stop before this point pulls them again on restart (#42).
-    // Keep the cursor monotonic so a late older-HLC batch never rewinds it.
-    if (maxHlc != null &&
-        (repo.cursor == null || maxHlc.comesAfter(repo.cursor!))) {
-      repo.cursor = maxHlc;
-    }
   }
 
   @override
@@ -754,6 +792,7 @@ class CachingLocalStore implements LocalStore {
       await _opStorageQueue.onComplete;
     }
     await repo.clear();
+    _missing.clear();
     clearCaches();
   }
 
@@ -768,8 +807,8 @@ class CachingLocalStore implements LocalStore {
   }
 
   @override
-  void setIndexGoalIds(String key, Set<String> goalIds) {
-    repo.setIndexGoalIds(key, goalIds);
+  Future<void> setIndexGoalIds(String key, Set<String> goalIds) {
+    return repo.setIndexGoalIds(key, goalIds);
   }
 
   @override

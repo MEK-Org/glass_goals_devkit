@@ -121,12 +121,15 @@ class RacingLocalStore extends MemoryLocalStore {
     });
   }
 
-  override storeSyncedOps(ops: Iterable<AnyOp>): Promise<void> {
+  override async storeSyncedOps(ops: Iterable<AnyOp>): Promise<void> {
     const releases = this.releases;
     this.releases = [];
-    const stored = super.storeSyncedOps(ops);
-    for (const release of releases) release();
-    return stored;
+    await super.storeSyncedOps(ops);
+    // Let persistOps finish installing the base on this microtask before the
+    // held pre-save read resolves, reproducing the #70 stale-read race.
+    queueMicrotask(() => {
+      for (const release of releases) release();
+    });
   }
 }
 

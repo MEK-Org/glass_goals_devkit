@@ -267,14 +267,19 @@ class InitialOpFetcher {
     initialLoadProgressSubject
         .add((downloaded: 0, total: 0, isComplete: false));
 
+    String? lastCursor;
+    final downloadedOpIds = <String>{};
     await _streamOps(batchSize)
         .asyncMap((resp) async {
           totalOpsDownloaded += resp.ops.length;
           emitProgress();
           print('Processing ${resp.ops.length} ops');
           _processOps(resp.ops);
-          await localStore.storeSyncedOps(resp.ops);
-          _dropReceivedFromUnsynced(resp.ops);
+          await localStore.stageInitialOps(resp.ops);
+          for (final op in resp.ops) {
+            downloadedOpIds.add(op.id);
+          }
+          lastCursor = resp.cursor;
           totalOpsProcessed += resp.ops.length;
           emitProgress();
         })
@@ -290,11 +295,13 @@ class InitialOpFetcher {
     ]);
 
     // Determine root goals
-    localStore.setIndexGoalIds("rootGoals", _findRootGoalIds(effectiveOps));
-    localStore.setIndexGoalIds("statusGoals", _findStatusGoalIds(effectiveOps));
-    localStore.setSearchIndex(
+    await localStore.setIndexGoalIds("rootGoals", _findRootGoalIds(effectiveOps));
+    await localStore.setIndexGoalIds("statusGoals", _findStatusGoalIds(effectiveOps));
+    await localStore.setSearchIndex(
         "goalNamesIndex", jsonEncode(_buildGoalSearchIndex()));
 
+    if (lastCursor != null) await localStore.commitCursor(lastCursor!);
+    await _dropReceivedFromUnsynced(downloadedOpIds);
     localStore.lastSyncTime = DateTime.now();
 
     // Clear initial load progress when done
@@ -330,17 +337,18 @@ class InitialOpFetcher {
   /// Process operations and update internal tracking maps
   /// A stored op stays in the unsynced ops until whoever received it drops
   /// it, so an op this device made is never missing from both places. The
-  /// fetch has just saved [ops] as synced, so it drops them here.
-  void _dropReceivedFromUnsynced(List<Op> ops) {
-    final receivedIds = {for (final op in ops) op.id};
+  /// fetch has just durably committed [receivedIds] as synced, so it drops
+  /// them here.
+  Future<void> _dropReceivedFromUnsynced(Set<String> receivedIds) async {
+    if (receivedIds.isEmpty) return;
     final unsyncedOps = localStore.getUnsyncedOps().toList();
     if (unsyncedOps.any((op) => receivedIds.contains(op.id))) {
-      localStore.setUnsyncedOps(
+      await localStore.setUnsyncedOps(
           unsyncedOps.where((op) => !receivedIds.contains(op.id)));
     }
     final ackedOpIds = localStore.getAckedOpIds();
     if (ackedOpIds.any(receivedIds.contains)) {
-      localStore.setAckedOpIds(ackedOpIds.difference(receivedIds));
+      await localStore.setAckedOpIds(ackedOpIds.difference(receivedIds));
     }
   }
 

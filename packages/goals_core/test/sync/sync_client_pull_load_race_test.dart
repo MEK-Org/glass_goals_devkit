@@ -115,14 +115,13 @@ class _RacingLocalStore extends MemoryLocalStore {
   }
 
   @override
-  Future<void> storeSyncedOps(Iterable<Op> ops) {
+  Future<void> storeSyncedOps(Iterable<Op> ops) async {
     final releases = [..._releases];
     _releases.clear();
-    final stored = super.storeSyncedOps(ops);
+    await super.storeSyncedOps(ops);
     for (final release in releases) {
       release();
     }
-    return stored;
   }
 }
 
