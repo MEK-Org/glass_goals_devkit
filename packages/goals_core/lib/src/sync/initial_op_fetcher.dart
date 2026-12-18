@@ -267,13 +267,15 @@ class InitialOpFetcher {
     initialLoadProgressSubject
         .add((downloaded: 0, total: 0, isComplete: false));
 
+    String? lastCursor;
     await _streamOps(batchSize)
         .asyncMap((resp) async {
           totalOpsDownloaded += resp.ops.length;
           emitProgress();
           print('Processing ${resp.ops.length} ops');
           _processOps(resp.ops);
-          await localStore.storeSyncedOps(resp.ops);
+          await localStore.stageInitialOps(resp.ops);
+          lastCursor = resp.cursor;
           totalOpsProcessed += resp.ops.length;
           emitProgress();
         })
@@ -289,11 +291,12 @@ class InitialOpFetcher {
     ]);
 
     // Determine root goals
-    localStore.setIndexGoalIds("rootGoals", _findRootGoalIds(effectiveOps));
-    localStore.setIndexGoalIds("statusGoals", _findStatusGoalIds(effectiveOps));
-    localStore.setSearchIndex(
+    await localStore.setIndexGoalIds("rootGoals", _findRootGoalIds(effectiveOps));
+    await localStore.setIndexGoalIds("statusGoals", _findStatusGoalIds(effectiveOps));
+    await localStore.setSearchIndex(
         "goalNamesIndex", jsonEncode(_buildGoalSearchIndex()));
 
+    if (lastCursor != null) await localStore.commitCursor(lastCursor!);
     localStore.lastSyncTime = DateTime.now();
 
     // Clear initial load progress when done

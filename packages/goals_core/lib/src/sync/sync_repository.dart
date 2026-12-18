@@ -7,7 +7,7 @@ abstract class SyncRepository {
   set clientId(String? value);
 
   String? get cursor;
-  set cursor(String? value);
+  Future<void> commitCursor(String value);
 
   DateTime? get lastSyncTime;
   set lastSyncTime(DateTime? value);
@@ -72,8 +72,11 @@ class MemorySyncRepository implements SyncRepository {
 
   @override
   String? get cursor => _cursor;
-  @override
   set cursor(String? value) => _cursor = value;
+  @override
+  Future<void> commitCursor(String value) async {
+    _cursor = value;
+  }
 
   @override
   DateTime? get lastSyncTime => _lastSyncTime;
@@ -164,7 +167,7 @@ class MemorySyncRepository implements SyncRepository {
   Future<Iterable<Op>> loadAllSyncedOps() async => _syncedOps.values;
 
   @override
-  Set<String> getIndexGoalIds(String key) => _indexGoalIds[key] ?? <String>{};
+  Set<String> getIndexGoalIds(String key) => _indexGoalIds[key]?.toSet() ?? <String>{};
   @override
   Future<void> setIndexGoalIds(String key, Set<String> goalIds) async {
     _indexGoalIds[key] = Set<String>.from(goalIds);
