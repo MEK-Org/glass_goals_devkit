@@ -57,6 +57,40 @@ String _ms(Stopwatch sw) =>
 class SyncClient {
   final BehaviorSubject<Map<String, Goal>> stateSubject =
       BehaviorSubject.seeded({});
+
+  int _stateVersion = 0;
+
+  // A load may publish pending local, remote, or pulled changes before the
+  // operation responsible for them reaches its own state emission.
+  int _localChangesInFlight = 0;
+  int _syncsInFlight = 0;
+
+  /// Changes whenever the goals this client shows may have changed: a local
+  /// edit, undo or redo, ops from the server, a sync, or logging out. It
+  /// changes as soon as such a change starts, before it is emitted, and
+  /// again when it is. A plain load, eviction or base fold leaves it alone.
+  /// A load overlapping a mutation may also advance it conservatively,
+  /// because the load can expose that mutation before its own emission.
+  ///
+  /// Anything computed from the state while this stayed the same can be
+  /// reused until it changes. A goal map handed in from elsewhere may be
+  /// older than the state; check it with [isCurrentGoal] first.
+  int get stateVersion => _stateVersion;
+
+  void _bumpStateVersion() => _stateVersion++;
+
+  /// Whether [goal] is the instance this client currently shows for its id,
+  /// in [stateSubject], or in a per-goal watch if it is not resident in
+  /// that state. A watch can lag a resident state emission, so it cannot
+  /// make a conflicting older instance current. A clone or a goal this
+  /// client never emitted is not current.
+  bool isCurrentGoal(Goal goal) {
+    final resident = stateSubject.value[goal.id];
+    return resident != null
+        ? identical(resident, goal)
+        : identical(_goalSubjects.get(goal.id)?.valueOrNull, goal);
+  }
+
   late HLC hlc;
 
   final PersistenceService? persistenceService;
@@ -250,6 +284,7 @@ class SyncClient {
           .listen((opsEvent) async {
         final (ops, _) = opsEvent;
         if (_disposed) return;
+        _bumpStateVersion();
         _pokeOpActivity();
         _remoteBatchesInFlight++;
         try {
@@ -279,20 +314,19 @@ class SyncClient {
             // A redelivered op that is already stored is already in the
             // base of every loaded goal it touches.
             final storedHlcs = {
-              for (final op in await localStore
-                  .loadOpsById(lateOps.map((op) => op.id)))
+              for (final op
+                  in await localStore.loadOpsById(lateOps.map((op) => op.id)))
                 if (op != null) op.id: op.hlcTimestamp,
             };
-            lateOps.removeWhere(
-                (op) => storedHlcs[op.id] == op.hlcTimestamp);
+            lateOps.removeWhere((op) => storedHlcs[op.id] == op.hlcTimestamp);
           }
           await _persistOps(ops);
           final affectedIds = await _computeAffectedGoalIds(ops);
 
           final behindBase = <Op, String>{
             for (final op in lateOps) op: 'op at or before the base',
-            ...await _toggleOpsBehindBase(ops.where((op) =>
-                !lateOps.contains(op) && !ownEchoIds.contains(op.id))),
+            ...await _toggleOpsBehindBase(ops.where(
+                (op) => !lateOps.contains(op) && !ownEchoIds.contains(op.id))),
           };
           if (behindBase.isNotEmpty) {
             // The recompute reads the store, so these ops must be in it.
@@ -355,6 +389,7 @@ class SyncClient {
     final unsyncedOps = [...localStore.getUnsyncedOps(), ...opMap.values];
 
     localStore.setUnsyncedOps(unsyncedOps);
+    if (opMap.isNotEmpty) _bumpStateVersion();
     _push();
   }
 
@@ -710,9 +745,8 @@ class SyncClient {
       ..._workingOps,
       for (final op in localStore.getUnsyncedOps()) op.id: op,
     };
-    final effectiveOpIds = _applyEnableAndDisableOps(pairingOps.values)
-        .map((op) => op.id)
-        .toSet();
+    final effectiveOpIds =
+        _applyEnableAndDisableOps(pairingOps.values).map((op) => op.id).toSet();
     final seenOpIds = <String>{};
     final opsToApply = baseOps
         .whereType<DeltaOp>()
@@ -783,8 +817,8 @@ class SyncClient {
     final overage = _baseState.length - residentSoftCap;
     if (overage <= 0) return;
     final evictable = _baseState.keys
-        .where((id) =>
-            (_pinCount[id] ?? 0) == 0 && !_loadingCount.containsKey(id))
+        .where(
+            (id) => (_pinCount[id] ?? 0) == 0 && !_loadingCount.containsKey(id))
         .toList()
       ..sort((a, b) {
         final aTime = _lastAccessed[a];
@@ -1083,6 +1117,15 @@ class SyncClient {
   }
 
   Future<void> _handleNewUnsyncedOps(Iterable<Op> newOps) async {
+    _localChangesInFlight++;
+    try {
+      await _applyNewUnsyncedOps(newOps);
+    } finally {
+      _localChangesInFlight--;
+    }
+  }
+
+  Future<void> _applyNewUnsyncedOps(Iterable<Op> newOps) async {
     _logger?.log("_handleNewUnsyncedOps");
     final totalSw = Stopwatch()..start();
 
@@ -1094,6 +1137,7 @@ class SyncClient {
     _logger?.log("Setting unsynced ops: ${newOps.map((e) => e.id)}");
 
     localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
+    _bumpStateVersion();
     _pokeOpActivity();
     _perfLog(
         'setUnsyncedOps ${_ms(phaseSw)} (existing=${unsyncedOps.length}, new=${newOps.length})');
@@ -1225,20 +1269,128 @@ class SyncClient {
     return null;
   }
 
+  /// A plain load leaves the version alone. During an in-flight mutation,
+  /// however, the projection can reveal that mutation before its own emit.
   Map<String, Goal> _computeAndEmitUnsyncedState(
     String trigger, {
     Set<String>? affectedGoalIds,
+    bool loadOnly = false,
   }) {
     _logger?.log('_computeAndEmitUnsyncedState: $trigger');
-
     final opsToApply = [..._workingOps.values, ...localStore.getUnsyncedOps()];
+    if (!loadOnly ||
+        _localChangesInFlight > 0 ||
+        _remoteBatchesInFlight > 0 ||
+        _syncsInFlight > 0 ||
+        opsToApply.any((op) => !_emittedWorkingStateOpIds.contains(op.id))) {
+      _bumpStateVersion();
+    }
+
     final clonedBase = _computeStateFromBase(opsToApply);
+    final fanOutIds = affectedGoalIds?.toSet();
+    final previous = stateSubject.value;
+
+    void includeDerivedInstances(Set<String> ids) {
+      var changed = true;
+      while (changed) {
+        changed = false;
+        for (final entry in [...previous.entries, ...clonedBase.entries]) {
+          final goal = entry.value;
+          if (goal is GoalInstance && ids.contains(goal.goal.id)) {
+            if (ids.add(entry.key)) changed = true;
+          }
+        }
+      }
+    }
+
+    // A nested load can expose an in-flight batch before its own fanout.
+    // Preserve only goals outside both this emission and every newly visible
+    // operation. Pulls may mutate the base without recording loaded IDs, so
+    // they remain conservative until the pull completes.
+    if (affectedGoalIds != null && _syncsInFlight == 0) {
+      final protected = <String>{...affectedGoalIds, ..._loadedSinceEmit};
+      final opsById = {for (final op in opsToApply) op.id: op};
+      var safeToPreserve = true;
+
+      void protectDelta(DeltaOp op) {
+        protected.addAll(getAffectedGoalIdsFromDeltaOp(op));
+        final entry = op.delta.logEntry;
+        if (entry is CreateInstanceLogEntry) protected.add(entry.id);
+        if (entry is SetParentLogEntry) {
+          protected.addAll(previous[op.delta.id]?.superGoalIds ?? []);
+          protected.addAll(clonedBase[op.delta.id]?.superGoalIds ?? []);
+        }
+      }
+
+      for (final op in opsToApply) {
+        if (_emittedWorkingStateOpIds.contains(op.id)) continue;
+        switch (op) {
+          case DeltaOp delta:
+            protectDelta(delta);
+          case DisableOp(opId: final id) || EnableOp(opId: final id):
+            final target = opsById[id];
+            if (target is DeltaOp) {
+              protectDelta(target);
+            } else if (target != null) {
+              safeToPreserve = false;
+            }
+        }
+      }
+      if (safeToPreserve) {
+        // An instance inherits from its source object. Reusing an old
+        // instance after its source changes retains the old source as well.
+        // Propagate through chains in both projections, then fan those
+        // instances out to watches along with the directly affected goals.
+        // Replaying an operation can change edges on goals it does not
+        // directly target (for example, a formerly cyclic edge becoming
+        // valid after undo). Retain and fan out every changed projection.
+        bool sameRelationships(
+            Map<String, GoalLogEntry?> a, Map<String, GoalLogEntry?> b) {
+          if (identical(a, b)) return true;
+          if (a.length != b.length) return false;
+          final left = a.entries.iterator;
+          final right = b.entries.iterator;
+          while (left.moveNext() && right.moveNext()) {
+            final first = left.current;
+            final second = right.current;
+            if (first.key != second.key) return false;
+            if (identical(first.value, second.value)) continue;
+            if (first.value == null || second.value == null) return false;
+            if (!const DeepCollectionEquality().equals(
+                first.value!.toJsonMap(), second.value!.toJsonMap())) {
+              return false;
+            }
+          }
+          return true;
+        }
+
+        for (final entry in clonedBase.entries) {
+          final old = previous[entry.key];
+          if (old != null &&
+              (!sameRelationships(old.superGoalRelationships,
+                      entry.value.superGoalRelationships) ||
+                  !sameRelationships(old.subGoalRelationships,
+                      entry.value.subGoalRelationships))) {
+            protected.add(entry.key);
+          }
+        }
+        includeDerivedInstances(protected);
+        fanOutIds!.addAll(protected);
+        for (final id in clonedBase.keys.toList()) {
+          if (!protected.contains(id) && previous.containsKey(id)) {
+            clonedBase[id] = previous[id]!;
+          }
+        }
+      }
+    }
+
+    if (fanOutIds != null) includeDerivedInstances(fanOutIds);
 
     for (final op in opsToApply) {
       _emittedWorkingStateOpIds.add(op.id);
     }
 
-    _emitState(clonedBase, affectedGoalIds: affectedGoalIds);
+    _emitState(clonedBase, affectedGoalIds: fanOutIds);
 
     return clonedBase;
   }
@@ -1337,7 +1489,12 @@ class SyncClient {
     for (final id in fanOutIds) {
       final subject = _goalSubjects.get(id);
       if (subject == null) continue;
-      final newValue = newState[id];
+      // A redundant recomputation can clone the same goals without emitting
+      // stateSubject. Keep watches aligned with the resident projection in
+      // that case; use the newly loaded value when there is no resident seed.
+      final newValue = stateAdvanced
+          ? newState[id]
+          : (stateSubject.value[id] ?? newState[id]);
       if (identical(subject.valueOrNull, newValue)) continue;
       subject.add(newValue);
     }
@@ -1803,6 +1960,7 @@ class SyncClient {
     final newState = _computeAndEmitUnsyncedState(
       'loadGoal',
       affectedGoalIds: affectedIds,
+      loadOnly: true,
     );
     _goalLoadState[goalId] = _GoalLoadState.fullyLoaded;
     _touch(goalId);
@@ -1978,8 +2136,7 @@ class SyncClient {
     }
     final ackedOpIds = localStore.getAckedOpIds();
     if (ackedOpIds.any(receivedIds.contains)) {
-      localStore.setAckedOpIds(
-          ackedOpIds.difference(receivedIds));
+      localStore.setAckedOpIds(ackedOpIds.difference(receivedIds));
     }
   }
 
@@ -2037,9 +2194,7 @@ class SyncClient {
           // resent, and the pushed copies sort after them for the pull.
           await Future.wait([
             localStore.setAckedOpIds({
-              ...localStore
-                  .getAckedOpIds()
-                  .where(unsyncedIds.contains),
+              ...localStore.getAckedOpIds().where(unsyncedIds.contains),
               ...ackedIds,
             }),
             localStore.setUnsyncedOps(
@@ -2062,6 +2217,7 @@ class SyncClient {
     final currentSyncFuture = syncFuture;
     final syncCompleter = Completer<void>();
     syncFuture = syncCompleter.future;
+    _syncsInFlight++;
     try {
       await currentSyncFuture;
 
@@ -2078,11 +2234,13 @@ class SyncClient {
 
       _computeAndEmitUnsyncedState("sync");
     } finally {
+      _syncsInFlight--;
       syncCompleter.complete();
     }
   }
 
   Future<void> logOut() async {
+    _bumpStateVersion();
     try {
       await localStore.clear();
     } catch (e) {
@@ -2098,6 +2256,7 @@ class SyncClient {
     _goalNamesIndex.clear();
     hlc = HLC(timestamp: _nowMs(), count: 0, node: localStore.clientId);
     _cancelFoldTimers();
+    _bumpStateVersion();
     stateSubject.add({});
     syncSubject.add(null);
     syncFuture = Future.value();
@@ -2206,7 +2365,8 @@ class WatchedGoalSet {
   /// emit. Consumers that render in the same turn as a mutation (e.g. right
   /// after awaiting `modifyGoals`) should read this rather than a stream copy,
   /// and use [stream] only as a rebuild trigger.
-  Map<String, Goal> get currentValue => Map<String, Goal>.unmodifiable(_current);
+  Map<String, Goal> get currentValue =>
+      Map<String, Goal>.unmodifiable(_current);
 
   /// Snapshot of the goal ids this set currently watches.
   Set<String> get watchedIds => Set<String>.unmodifiable(_ids);
