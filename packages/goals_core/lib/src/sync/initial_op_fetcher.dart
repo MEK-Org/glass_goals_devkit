@@ -274,6 +274,7 @@ class InitialOpFetcher {
           print('Processing ${resp.ops.length} ops');
           _processOps(resp.ops);
           await localStore.storeSyncedOps(resp.ops);
+          _dropReceivedFromUnsynced(resp.ops);
           totalOpsProcessed += resp.ops.length;
           emitProgress();
         })
@@ -327,6 +328,22 @@ class InitialOpFetcher {
   }
 
   /// Process operations and update internal tracking maps
+  /// A stored op stays in the unsynced ops until whoever received it drops
+  /// it, so an op this device made is never missing from both places. The
+  /// fetch has just saved [ops] as synced, so it drops them here.
+  void _dropReceivedFromUnsynced(List<Op> ops) {
+    final receivedIds = {for (final op in ops) op.id};
+    final unsyncedOps = localStore.getUnsyncedOps().toList();
+    if (unsyncedOps.any((op) => receivedIds.contains(op.id))) {
+      localStore.setUnsyncedOps(
+          unsyncedOps.where((op) => !receivedIds.contains(op.id)));
+    }
+    final ackedOpIds = localStore.getAckedOpIds();
+    if (ackedOpIds.any(receivedIds.contains)) {
+      localStore.setAckedOpIds(ackedOpIds.difference(receivedIds));
+    }
+  }
+
   void _processOps(List<Op> ops) {
     for (final op in ops) {
       switch (op) {

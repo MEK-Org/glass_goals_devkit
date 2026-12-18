@@ -128,6 +128,19 @@ Other modules:
   events after calling close" into the zone.
 - A failed push goes to `onError`; the Dart prints it.
 
+## Ordering rules both clients keep
+
+- A local edit is in the emitted state when the dispatching call returns its
+  future, before anything is awaited. The upload starts in the same turn, and
+  local storage follows. Listeners on the TS `BehaviorSubject` still run on a
+  microtask; `stateSubject.value` is current at once.
+- Ops pulled from the server are saved to the local store, and that save is
+  awaited, before memory or the base changes. A goal read that overlaps a pull
+  therefore sees the pulled ops. A failed save leaves memory unchanged.
+- `storeSyncedOps` does not remove an op from the unsynced ops. The sync
+  client drops it once memory holds the synced copy; `InitialOpFetcher` drops
+  the ops it has just saved. Any other direct caller must do the same.
+
 ## Dart only: moving the base forward in session
 
 When the app passes a `baseFoldWindow` (Glass Goals passes two minutes; the

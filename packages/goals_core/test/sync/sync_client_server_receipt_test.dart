@@ -375,6 +375,9 @@ void main() {
 
     await server.releaseEchoes(reversed: true);
     await _drain();
+    // An op is acknowledged once it has been stored, and storing a Disable
+    // reads its target through the store's batched read (10 ms timer).
+    await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(client.numUnsyncedOps, equals(0));
     expect(client.stateSubject.value['g']?.text, equals('one'));
 
