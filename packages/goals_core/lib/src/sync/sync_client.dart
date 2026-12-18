@@ -245,79 +245,118 @@ class SyncClient {
     await Future.wait(futures);
 
     if (persistenceService != null) {
+      // asyncMap pauses delivery until this batch finishes. Explicit pulls
+      // share the same serialization boundary, including their index writes.
       persistenceSubscription = persistenceService!
           .stream(localStore.cursor)
-          .listen((opsEvent) async {
-        final (ops, _) = opsEvent;
-        if (_disposed) return;
-        _pokeOpActivity();
-        _remoteBatchesInFlight++;
-        try {
-          // An op at or before the base cursor cannot join the working ops:
-          // they are applied after the base, and this one belongs inside
-          // it. The goals it touches are recomputed from the store below.
-          final baseStateCursor = _baseStateCursor;
-          final ownEchoIds =
-              localStore.getUnsyncedOps().map((op) => op.id).toSet();
-          final lateOps = <Op>[];
-
-          // The local store moves the cursor past these ops once it has
-          // stored and indexed them, so a stop before then pulls them again
-          // on restart (#42).
-          for (final op in ops) {
-            if (baseStateCursor != null &&
-                op.hlcTimestamp.comesBeforeOrEquals(baseStateCursor)) {
-              lateOps.add(op);
-              continue;
-            }
-            _logger?.log(
-                'Received op from remote, updating entry in _workingOps',
-                opId: op.id);
-            _workingOps[op.id] = op;
-          }
-          if (lateOps.isNotEmpty) {
-            // A redelivered op that is already stored is already in the
-            // base of every loaded goal it touches.
-            final storedHlcs = {
-              for (final op in await localStore
-                  .loadOpsById(lateOps.map((op) => op.id)))
-                if (op != null) op.id: op.hlcTimestamp,
-            };
-            lateOps.removeWhere(
-                (op) => storedHlcs[op.id] == op.hlcTimestamp);
-          }
-          await _persistOps(ops);
-          final affectedIds = await _computeAffectedGoalIds(ops);
-
-          final behindBase = <Op, String>{
-            for (final op in lateOps) op: 'op at or before the base',
-            ...await _toggleOpsBehindBase(ops.where((op) =>
-                !lateOps.contains(op) && !ownEchoIds.contains(op.id))),
-          };
-          if (behindBase.isNotEmpty) {
-            // The recompute reads the store, so these ops must be in it.
-            await localStore.settled();
-            await _recomputeGoalsBehindBase(behindBase, source: 'remote');
-          }
-
-          if (_disposed) return;
-          _computeAndEmitUnsyncedState(
-            "remote ops received",
-            affectedGoalIds: affectedIds,
-          );
-        } finally {
-          _remoteBatchesInFlight--;
-          if (_remoteBatchesInFlight == 0 && _foldDeferred) {
-            _foldDeferred = false;
-            unawaited(_advanceBase('deferred'));
-          }
-        }
+          .asyncMap((event) => _receive(event.$1.toList()))
+          .listen((_) {}, onError: (Object error, StackTrace stack) {
+        if (!_disposed) stateSubject.addError(error, stack);
       });
+    }
+  }
+
+  // Hold a failed batch until an explicit sync retries it. In particular a
+  // late echo may be older than the current cursor and absent from a pull.
+  Future<void> Function()? _failedBatch;
+  Completer<void>? _resumeDelivery;
+
+  Future<void> _receive(List<Op> ops) async {
+    while (!_disposed) {
+      var deferred = false;
+      await _serialized(() async {
+        if (_disposed) return;
+        if (_failedBatch != null) {
+          deferred = true;
+          return;
+        }
+        await _commitBatch(() => _applyRemote(ops));
+      });
+      if (!deferred) return;
+      await _resumeDelivery?.future;
+    }
+  }
+
+  Future<void> _commitBatch(Future<void> Function() apply) async {
+    try {
+      await apply();
+    } catch (_) {
+      _failedBatch = apply;
+      _resumeDelivery ??= Completer<void>();
+      rethrow;
+    }
+  }
+
+  Future<void> _applyRemote(List<Op> ops) async {
+    _pokeOpActivity();
+    _remoteBatchesInFlight++;
+    try {
+      // An op at or before the base cursor cannot join the working ops:
+      // they are applied after the base, and this one belongs inside
+      // it. The goals it touches are recomputed from the store below.
+      final baseStateCursor = _baseStateCursor;
+      final ownEchoIds =
+          localStore.getUnsyncedOps().map((op) => op.id).toSet();
+      final lateOps = <Op>[];
+
+      // The local store moves the cursor past these ops once it has
+      // stored and indexed them, so a stop before then pulls them again
+      // on restart (#42).
+      for (final op in ops) {
+        if (baseStateCursor != null &&
+            op.hlcTimestamp.comesBeforeOrEquals(baseStateCursor)) {
+          lateOps.add(op);
+          continue;
+        }
+        _logger?.log(
+            'Received op from remote, updating entry in _workingOps',
+            opId: op.id);
+        _workingOps[op.id] = op;
+      }
+      if (lateOps.isNotEmpty) {
+        // A redelivered op that is already stored is already in the
+        // base of every loaded goal it touches.
+        final storedHlcs = {
+          for (final op in await localStore
+              .loadOpsById(lateOps.map((op) => op.id)))
+            if (op != null) op.id: op.hlcTimestamp,
+        };
+        lateOps.removeWhere(
+            (op) => storedHlcs[op.id] == op.hlcTimestamp);
+      }
+      await _persistOps(ops);
+      final affectedIds = await _computeAffectedGoalIds(ops);
+
+      final behindBase = <Op, String>{
+        for (final op in lateOps) op: 'op at or before the base',
+        ...await _toggleOpsBehindBase(ops.where((op) =>
+            !lateOps.contains(op) && !ownEchoIds.contains(op.id))),
+      };
+      if (behindBase.isNotEmpty) {
+        // The recompute reads the store, so these ops must be in it.
+        await localStore.settled();
+        await _recomputeGoalsBehindBase(behindBase, source: 'remote');
+      }
+
+      if (_disposed) return;
+      _computeAndEmitUnsyncedState(
+        "remote ops received",
+        affectedGoalIds: affectedIds,
+      );
+    } finally {
+      _remoteBatchesInFlight--;
+      if (_remoteBatchesInFlight == 0 && _foldDeferred) {
+        _foldDeferred = false;
+        unawaited(_advanceBase('deferred'));
+      }
     }
   }
 
   void dispose() {
     _disposed = true;
+    _resumeDelivery?.complete();
+    _resumeDelivery = null;
+    _failedBatch = null;
     _cancelFoldTimers();
     stateSubject.close();
     syncSubject.close();
@@ -354,8 +393,8 @@ class SyncClient {
 
     final unsyncedOps = [...localStore.getUnsyncedOps(), ...opMap.values];
 
-    localStore.setUnsyncedOps(unsyncedOps);
-    _push();
+    await localStore.setUnsyncedOps(unsyncedOps);
+    await _push();
   }
 
   int get numUnsyncedOps => localStore.getUnsyncedOps().length;
@@ -416,7 +455,7 @@ class SyncClient {
   Future<bool> _advanceBase(String trigger) async {
     if (baseFoldWindow == null || _disposed) return false;
     if (_pinnedBaseCursor != null) return false;
-    if (_folding) return false;
+    if (_folding || _failedBatch != null) return false;
     _folding = true;
     try {
       for (var attempt = 0; attempt < 3; attempt++) {
@@ -1093,7 +1132,7 @@ class SyncClient {
 
     _logger?.log("Setting unsynced ops: ${newOps.map((e) => e.id)}");
 
-    localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
+    await localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
     _pokeOpActivity();
     _perfLog(
         'setUnsyncedOps ${_ms(phaseSw)} (existing=${unsyncedOps.length}, new=${newOps.length})');
@@ -1652,19 +1691,10 @@ class SyncClient {
           ? newSyncedOps
           : [..._workingOps.values, ...newSyncedOps],
     );
-    if (asBase) {
-      _baseState = state;
-      for (final op in newSyncedOps) {
-        if (!_emittedWorkingStateOpIds.contains(op.id)) {
-          _emittedBaseStateOpIds.add(op.id);
-        }
-      }
-    }
-
     final newIndexValues = <String, Set<String>>{};
 
     for (final index in _indexers.entries) {
-      newIndexValues[index.key] = localStore.getIndexGoalIds(index.key);
+      newIndexValues[index.key] = localStore.getIndexGoalIds(index.key).toSet();
     }
 
     for (final goalId in affectedGoalIds) {
@@ -1686,7 +1716,7 @@ class SyncClient {
     }
 
     for (final index in newIndexValues.entries) {
-      localStore.setIndexGoalIds(index.key, index.value);
+      await localStore.setIndexGoalIds(index.key, index.value);
     }
 
     // Update goal names index for affected goals
@@ -1708,17 +1738,29 @@ class SyncClient {
     }
     // Save the updated names index
     if (affectedGoalIds.isNotEmpty) {
-      _saveGoalNamesIndex();
+      await _saveGoalNamesIndex();
     }
 
-    // The indexes now include the received ops, so they can leave the
-    // unsynced ops without disappearing from any view.
-    _acknowledgeReceivedOps(newSyncedOps);
-
-    // synchronously updates the caches and queues storage to hive
-    // so we don't need to wait.
-    localStore.storeSyncedOps(newSyncedOps);
+    // The synced copy and all indexes must survive a restart before the
+    // original can leave the pending queue.
+    await localStore.storeSyncedOps(newSyncedOps);
     _storeSeq++;
+    if (asBase) {
+      // A concurrent load can install a goal while the disk writes await.
+      // Fold into the current base, never replace it with the earlier snapshot.
+      _baseState = _computeStateFromBase(
+        _workingOps.isEmpty
+            ? newSyncedOps
+            : [..._workingOps.values, ...newSyncedOps],
+      );
+      for (final op in newSyncedOps) {
+        if (!_emittedWorkingStateOpIds.contains(op.id)) {
+          _emittedBaseStateOpIds.add(op.id);
+        }
+      }
+    }
+
+    await _acknowledgeReceivedOps(newSyncedOps);
 
     _maybeEvict();
   }
@@ -1919,10 +1961,8 @@ class SyncClient {
           hlc = hlc.receive(HLC.unpack(op.hlcTimestamp), now: _nowMs());
         }
 
-        await _persistOps(result.ops, asBase: true);
-        if (result.ops.length >= batchSize) {
-          await localStore.settled();
-        }
+        final page = result.ops;
+        await _commitBatch(() => _persistOps(page, asBase: true));
 
         if (result.cursor != null &&
             (latestCursor == null ||
@@ -1964,7 +2004,7 @@ class SyncClient {
 
   /// An op is synced once the server sends it back, not when a push succeeds.
   /// Called by [_persistOps] after it has indexed [ops].
-  void _acknowledgeReceivedOps(Iterable<Op> ops) {
+  Future<void> _acknowledgeReceivedOps(Iterable<Op> ops) async {
     final receivedIds = ops.map((op) => op.id).toSet();
     final unsyncedOps = localStore.getUnsyncedOps().toList();
     final acknowledged =
@@ -1973,13 +2013,12 @@ class SyncClient {
       for (final op in acknowledged) {
         _logger?.log('Op received from remote, acknowledged', opId: op.id);
       }
-      localStore.setUnsyncedOps(
+      await localStore.setUnsyncedOps(
           unsyncedOps.where((op) => !receivedIds.contains(op.id)));
     }
     final ackedOpIds = localStore.getAckedOpIds();
     if (ackedOpIds.any(receivedIds.contains)) {
-      localStore.setAckedOpIds(
-          ackedOpIds.difference(receivedIds));
+      await localStore.setAckedOpIds(ackedOpIds.difference(receivedIds));
     }
   }
 
@@ -2058,31 +2097,39 @@ class SyncClient {
         '[SYNC-DIAG] _push: end unsyncedCount=${localStore.getUnsyncedOps().length}');
   }
 
-  Future<void> sync() async {
-    final currentSyncFuture = syncFuture;
-    final syncCompleter = Completer<void>();
-    syncFuture = syncCompleter.future;
-    try {
-      await currentSyncFuture;
-
-      if (persistenceService != null) {
-        await _pull();
-
-        await _push();
-
-        // sync() is the durability barrier: a restart on this store must start
-        // from fully stored local state, so the store cursor may only cover
-        // the ops above once they are actually stored and indexed (#42).
-        await localStore.settled();
-      }
-
-      _computeAndEmitUnsyncedState("sync");
-    } finally {
-      syncCompleter.complete();
-    }
+  Future<void> _serialized(Future<void> Function() work) {
+    final run = syncFuture.then((_) => work());
+    // Keep the lock usable after errors. The caller observes the error via run.
+    syncFuture = run.then<void>((_) {}, onError: (_) {});
+    return run;
   }
 
+  Future<void> sync() => _serialized(() async {
+        if (_disposed) return;
+        if (persistenceService != null) {
+          final failed = _failedBatch;
+          if (failed != null) {
+            await failed();
+            _failedBatch = null;
+            _resumeDelivery?.complete();
+            _resumeDelivery = null;
+          }
+          await _pull();
+          await _push();
+          await localStore.settled();
+        }
+        _computeAndEmitUnsyncedState("sync");
+      });
+
   Future<void> logOut() async {
+    // No retained batch from this session may run after clearing its store.
+    _disposed = true;
+    _resumeDelivery?.complete();
+    _resumeDelivery = null;
+    await persistenceSubscription?.cancel();
+    persistenceSubscription = null;
+    await syncFuture;
+    _failedBatch = null;
     try {
       await localStore.clear();
     } catch (e) {
