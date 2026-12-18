@@ -126,6 +126,28 @@ void main() {
       expect(src.href, isNull);
     });
 
+    test('encodes a src box last, with whole edges as integers', () {
+      const boxed = DocSource('gg://a/te_ch3.pdf',
+          pdfPage: 2, page: '144', box: DocBox(0.12, 0, 1, 0.41));
+      final encoded = encodeBlocks(const [
+        DocParagraph(DocRichText('ab', marks: [DocMark.src(0, 2, boxed)]))
+      ]);
+      expect(
+          encoded,
+          '{"format":"gg-doc","v":1,"blocks":[{"t":"paragraph","text":{"s":"ab",'
+          '"marks":[{"k":"src","a":0,"b":2,"source":"gg://a/te_ch3.pdf",'
+          '"pdfPage":2,"page":"144","box":[0.12,0,1,0.41]}]}}]}');
+      final decoded = tryDecodeBlockTreeDocument(encoded)!;
+      final source =
+          (decoded.blocks.single as DocParagraph).text.marks.single.source!;
+      expect(source, boxed);
+      expect(source.box, const DocBox(0.12, 0, 1, 0.41));
+      expect(source.withoutBox,
+          const DocSource('gg://a/te_ch3.pdf', pdfPage: 2, page: '144'));
+      expect(source == source.withoutBox, isFalse,
+          reason: 'a box is part of a mark\'s identity');
+    });
+
     test('refuses to encode a src mark that breaks the rules', () {
       for (final (marks, path) in [
         (
@@ -148,6 +170,39 @@ void main() {
             DocMark.src(0, 2, DocSource('gg://a/v', time: double.infinity))
           ],
           '/blocks/0/text/marks/0/time'
+        ),
+        // A box belongs to a PDF page, inside the page, with its edges in
+        // order; NaN fails the order check.
+        (
+          const [
+            DocMark.src(0, 2,
+                DocSource('gg://a/v', time: 3, box: DocBox(0, 0, 1, 1)))
+          ],
+          '/blocks/0/text/marks/0/box'
+        ),
+        (
+          const [
+            DocMark.src(0, 2,
+                DocSource('gg://a/o', pdfPage: 1, box: DocBox(0, 0, 1.5, 1)))
+          ],
+          '/blocks/0/text/marks/0/box/2'
+        ),
+        (
+          const [
+            DocMark.src(0, 2,
+                DocSource('gg://a/o', pdfPage: 1, box: DocBox(0, 0.6, 1, 0.4)))
+          ],
+          '/blocks/0/text/marks/0/box'
+        ),
+        (
+          const [
+            DocMark.src(
+                0,
+                2,
+                DocSource('gg://a/o',
+                    pdfPage: 1, box: DocBox(0, double.nan, 1, 1)))
+          ],
+          '/blocks/0/text/marks/0/box'
         ),
         // A src kind needs its source; other kinds never carry one.
         (const [DocMark(DocMarkKind.src, 0, 2)], '/blocks/0/text/marks/0/source'),

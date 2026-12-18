@@ -12,7 +12,9 @@ import 'package:equatable/equatable.dart' show Equatable;
 
 import 'block_tree_document.dart';
 
-/// A seam inside a rich text: [source] starts at UTF-16 offset [at].
+/// A seam inside a rich text: [source] starts at UTF-16 offset [at]. Seam
+/// sources never carry a [DocSource.box]: a chip marks a change of source,
+/// page or time, and a change of block on one page draws none.
 final class DocSeam extends Equatable {
   final int at;
   final DocSource source;
@@ -64,7 +66,8 @@ final class DocTextSeams extends Equatable {
 /// by no shown source (unsourced text, or text whose sources are not shown)
 /// neither starts nor resets a run. Otherwise a shown source that does not
 /// cover the piece stops being current, and each covering source whose
-/// attribution differs (in any field) from its current one starts a seam:
+/// attribution differs (in source, pdfPage, page or time; never `box`) from
+/// its current one starts a seam:
 /// part of the text's lead when the piece starts at offset 0, otherwise an
 /// inline seam at its offset. Texts with no seam are omitted.
 List<DocTextSeams> deriveDocSeams(
@@ -90,7 +93,8 @@ List<DocTextSeams> deriveDocSeams(
       final end = cuts[i + 1];
       final covering = <String, DocSource>{
         for (final run in runs)
-          if (run.a <= start && end <= run.b) run.source!.source: run.source!,
+          if (run.a <= start && end <= run.b)
+            run.source!.source: run.source!.withoutBox,
       };
       if (covering.isEmpty) continue;
       active.removeWhere((key, _) => !covering.containsKey(key));

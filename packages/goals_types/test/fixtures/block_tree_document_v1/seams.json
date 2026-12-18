@@ -1199,6 +1199,254 @@
       ]
     },
     {
+      "name": "box-change-same-page",
+      "description": "Two blocks on one page inside one paragraph draw one chip.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Block one. Block two.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 10,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2,
+                  "page": "144",
+                  "box": [
+                    0.1,
+                    0.1,
+                    0.9,
+                    0.3
+                  ]
+                },
+                {
+                  "k": "src",
+                  "a": 10,
+                  "b": 21,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2,
+                  "page": "144",
+                  "box": [
+                    0.1,
+                    0.35,
+                    0.9,
+                    0.6
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 2,
+              "page": "144"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "box-change-across-blocks",
+      "description": "A new block box on the same page at a block start draws no chip.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "One.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 4,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2,
+                  "box": [
+                    0.1,
+                    0.1,
+                    0.9,
+                    0.3
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Two.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 4,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2,
+                  "box": [
+                    0.1,
+                    0.4,
+                    0.9,
+                    0.6
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "box-and-no-box-same-page",
+      "description": "Text with and without a box on one page is one run.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "Boxed. Plain.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 6,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2,
+                  "box": [
+                    0,
+                    0,
+                    1,
+                    0.5
+                  ]
+                },
+                {
+                  "k": "src",
+                  "a": 6,
+                  "b": 13,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "box-page-change",
+      "description": "A page change between boxed marks is an inline seam without the box.",
+      "doc": {
+        "format": "gg-doc",
+        "v": 1,
+        "blocks": [
+          {
+            "t": "paragraph",
+            "text": {
+              "s": "End of two. Top of three.",
+              "marks": [
+                {
+                  "k": "src",
+                  "a": 0,
+                  "b": 11,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 2,
+                  "page": "144",
+                  "box": [
+                    0.1,
+                    0.8,
+                    0.9,
+                    0.95
+                  ]
+                },
+                {
+                  "k": "src",
+                  "a": 11,
+                  "b": 25,
+                  "source": "gg://a/opinion.pdf",
+                  "pdfPage": 3,
+                  "page": "145",
+                  "box": [
+                    0.1,
+                    0.05,
+                    0.9,
+                    0.2
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "shown": [
+        "gg://a/opinion.pdf"
+      ],
+      "seams": [
+        {
+          "path": "/blocks/0/text",
+          "lead": [
+            {
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 2,
+              "page": "144"
+            }
+          ],
+          "inline": [
+            {
+              "at": 11,
+              "source": "gg://a/opinion.pdf",
+              "pdfPage": 3,
+              "page": "145"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "overlap-lead-pdf",
       "description": "Only the shown PDF draws a chip where both sources start.",
       "doc": {
