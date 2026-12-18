@@ -633,7 +633,7 @@ void main() {
     expect(goals2['0']!.text, equals('root'));
   });
 
-  test("async emit reflects the modification once its future resolves",
+  test("a modification is emitted synchronously, before its future resolves",
       () async {
     final store1 = MemoryLocalStore();
     final persistenceService = MemoryPersistenceService();
@@ -649,13 +649,12 @@ void main() {
       text: 'root',
     ));
 
-    // Emission is no longer synchronous: nothing is reflected in
-    // `stateSubject` before the modify future resolves.
-    expect(client1.stateSubject.value['0'], isNull);
+    // Dispatch runs synchronously through to the emitted state: the edit
+    // is in `stateSubject` before anything is awaited.
+    expect(client1.stateSubject.value['0']?.text, equals('root'));
 
     await modification;
 
-    // By the time the future resolves, the state has been emitted.
     final rootGoal = client1.stateSubject.value['0'];
     expect(rootGoal, isNotNull);
     expect(rootGoal!.text, equals('root'));
