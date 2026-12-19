@@ -33,7 +33,7 @@ import 'package:queue/queue.dart' show Queue;
 import 'goal_subject_registry.dart' show GoalSubjectRegistry;
 import 'op_history.dart' show OpHistoryEntry, OpHistorySyncState;
 import 'history_scan.dart';
-import 'persistence_service.dart' show PersistenceService;
+import 'persistence_service.dart' show PersistenceChange, PersistenceService;
 
 enum _GoalLoadState {
   loading,
@@ -57,7 +57,7 @@ String _ms(Stopwatch sw) =>
 
 class SyncClient {
   final BehaviorSubject<Map<String, Goal>> stateSubject =
-      BehaviorSubject.seeded({});
+      BehaviorSubject.seeded({}, sync: true);
   late HLC hlc;
 
   final PersistenceService? persistenceService;
@@ -65,7 +65,7 @@ class SyncClient {
   // Only the open end of the history needs deduplication. Never use this
   // cache to skip the server query or to decide how far it is safe to commit.
   final _recentDocuments = <String>{};
-  bool _pullQueued = false;
+  PersistenceChange? _queuedChange;
   final LocalStore localStore;
 
   Future<void> syncFuture = Future.value();
@@ -92,6 +92,9 @@ class SyncClient {
   /// Ids of unsynced ops with a push in flight, so concurrent pushes don't
   /// send them twice.
   final Set<String> _pushingOpIds = {};
+
+  // Another edit or explicit sync can push while a local write is pending.
+  final Set<String> _writingOpIds = {};
 
   final Map<String, _GoalLoadState> _goalLoadState = {};
 
@@ -203,7 +206,7 @@ class SyncClient {
   // in memory mapping from "action" ids, to the set of hlc timestamps that that action contained
   final modificationMap = <String, Set<String>>{};
 
-  StreamSubscription<void>? persistenceSubscription;
+  StreamSubscription<PersistenceChange>? persistenceSubscription;
 
   List<String> undoStack = [];
   List<String> redoStack = [];
@@ -270,7 +273,7 @@ class SyncClient {
     final source = persistenceService;
     if (source == null) return;
     persistenceSubscription = source.changes(localStore.cursor).listen(
-      (_) => _requestPull(),
+      _onChange,
       onError: _reportPullError,
     );
   }
@@ -279,16 +282,24 @@ class SyncClient {
     if (!_disposed) stateSubject.addError(error, stack);
   }
 
-  // At most one follow-up can be waiting behind a running scan. Clear the
-  // flag at entry so even a notification during the final read is honored.
-  // Notifications never upload edits or resume a paused client.
-  void _requestPull() {
-    if (_disposed || _pullQueued || pullPaused) return;
-    _pullQueued = true;
+  // Coalesce notifications without losing a reconnect behind a queued pull.
+  // Clear the queue at entry so changes during the scan get another pass.
+  void _onChange(PersistenceChange change) {
+    if (_disposed || pullPaused) return;
+    if (_queuedChange != null) {
+      if (change == PersistenceChange.serverConfirmed) _queuedChange = change;
+      return;
+    }
+    _queuedChange = change;
     unawaited(_serialized(() async {
-      _pullQueued = false;
+      final pending = _queuedChange;
+      _queuedChange = null;
       if (_disposed || pullPaused) return;
-      await _pull();
+      if (pending == PersistenceChange.serverConfirmed) {
+        await _sync();
+      } else {
+        await _pull();
+      }
     }).catchError(_reportPullError));
   }
 
@@ -1126,35 +1137,24 @@ class SyncClient {
 
     final phaseSw = Stopwatch()..start();
 
-    // update unsynced ops
-    final unsyncedOps = localStore.getUnsyncedOps();
-
-    _logger?.log("Setting unsynced ops: ${newOps.map((e) => e.id)}");
-
-    await localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
-    _pokeOpActivity();
-    _perfLog(
-        'setUnsyncedOps ${_ms(phaseSw)} (existing=${unsyncedOps.length}, new=${newOps.length})');
-
-    // Emission is async: there is a single emit below, after the affected
-    // goals are loaded. Callers that need to render the result in the same
-    // turn (e.g. the add-goal flow advancing focus) `await` this future —
-    // when it resolves the new state has been emitted and any watch on an
-    // affected parent has adopted newly-added children. We deliberately no
-    // longer do a synchronous pre-push emit.
-    phaseSw
-      ..reset()
-      ..start();
+    // The store installs the pending snapshot before its first await. Use the
+    // same projection as a pull, without waiting for disk or the server.
+    final resident = _residentTargets(newOps);
+    final ids = newOps.map((op) => op.id).toSet();
+    _writingOpIds.addAll(ids);
+    try {
+      await _stageLocalEdit(newOps, resident);
+    } finally {
+      _writingOpIds.removeAll(ids);
+    }
+    _perfLog('setUnsyncedOps ${_ms(phaseSw)}');
     await _push();
-    _perfLog('push ${_ms(phaseSw)}');
+    if (resident != null) {
+      _maybeEvict();
+      return;
+    }
 
-    phaseSw
-      ..reset()
-      ..start();
     final affectedGoalIds = await _computeAffectedGoalIds(newOps);
-    _perfLog(
-        'computeAffectedGoalIds ${_ms(phaseSw)} (affected=${affectedGoalIds.length})');
-
     phaseSw
       ..reset()
       ..start();
@@ -1186,45 +1186,77 @@ class SyncClient {
     );
     _perfLog('emit (post-load) ${_ms(phaseSw)}');
 
-    // Yield once so the live per-goal subjects fan out to their watchers
-    // before this future resolves. This is what makes "await modifyGoals;
-    // then render" correct: by the time the caller resumes, a watch on an
-    // affected parent has received the update and adopted any newly-added
-    // child into its `currentValue`. A microtask drain (not a timer) keeps
-    // this off the event queue so widget tests don't need an extra pump.
-    await Future<void>.microtask(() {});
-
     _maybeEvict();
 
     _perfLog('TOTAL handleNewUnsyncedOps ${_ms(totalSw)}');
   }
 
-  Future<Set<String>> _computeAffectedGoalIds(Iterable<Op> ops) async {
-    final result = <String>{};
-    void addDelta(DeltaOp op, {bool restoring = false}) {
-      result.addAll(getAffectedGoalIdsFromDeltaOp(op));
-      if (op.delta.logEntry is SetParentLogEntry) {
-        // SetParent detaches every prior parent, even when its replacement
-        // is rejected. Include those parents in per-goal watch invalidation.
-        final goal = stateSubject.value[op.delta.id];
-        result.addAll(goal?.superGoalIds ?? []);
-        if (restoring && goal != null) {
-          // Undo can restore a parent that is absent from the current graph.
-          // Its relationship entry remains in the goal's history.
-          for (final entry in goal.log) {
-            if (entry is AddParentLogEntry) result.add(entry.parentId);
-            if (entry is SetParentLogEntry && entry.parentId != null) {
-              result.add(entry.parentId!);
-            }
+  Future<void> _stageLocalEdit(Iterable<Op> ops, Set<String>? resident) async {
+    final write = localStore.setUnsyncedOps([...localStore.getUnsyncedOps(), ...ops]);
+    _pokeOpActivity();
+    if (resident != null) {
+      _computeAndEmitUnsyncedState('local edit', affectedGoalIds: resident);
+    }
+    try {
+      await write;
+    } catch (_) {
+      // Hive may roll back its optimistic snapshot. Project what remains
+      // in the store, including edits made while this write was pending.
+      if (resident != null && !_disposed) {
+        _lastEmittedStateOpCount = null;
+        _computeAndEmitUnsyncedState('write failed', affectedGoalIds: resident);
+      }
+      rethrow;
+    }
+  }
+
+  // Returns all goal IDs affected by the batch, including parents, when
+  // the edit can be published synchronously. Returns null if any affected
+  // goal isn't fully loaded or an undo/redo target can't be resolved in memory.
+  Set<String>? _residentTargets(Iterable<Op> ops) {
+    final ids = <String>{};
+    for (final op in ops) {
+      final target = switch (op) {
+        DeltaOp() => op,
+        EnableOp(:final opId) || DisableOp(:final opId) =>
+          _lookupOpInMemory(opId),
+        _ => null,
+      };
+      if (target is! DeltaOp) return null;
+      _addAffectedDelta(ids, target, restoring: op is! DeltaOp);
+    }
+    return ids.every((id) => _goalLoadState[id] == _GoalLoadState.fullyLoaded)
+        ? ids
+        : null;
+  }
+
+  void _addAffectedDelta(Set<String> result, DeltaOp op,
+      {bool restoring = false}) {
+    result.addAll(getAffectedGoalIdsFromDeltaOp(op));
+    if (op.delta.logEntry is SetParentLogEntry) {
+      // SetParent detaches every prior parent, even when its replacement
+      // is rejected. Include those parents in per-goal watch invalidation.
+      final goal = stateSubject.value[op.delta.id];
+      result.addAll(goal?.superGoalIds ?? []);
+      if (restoring && goal != null) {
+        // Undo can restore a parent that is absent from the current graph.
+        // Its relationship entry remains in the goal's history.
+        for (final entry in goal.log) {
+          if (entry is AddParentLogEntry) result.add(entry.parentId);
+          if (entry is SetParentLogEntry && entry.parentId != null) {
+            result.add(entry.parentId!);
           }
         }
       }
     }
+  }
 
+  Future<Set<String>> _computeAffectedGoalIds(Iterable<Op> ops) async {
+    final result = <String>{};
     for (final op in ops) {
       switch (op) {
         case DeltaOp deltaOp:
-          addDelta(deltaOp);
+          _addAffectedDelta(result, deltaOp);
           break;
         case EnableOp(opId: final affectedOpId) ||
               DisableOp(opId: final affectedOpId):
@@ -1245,7 +1277,7 @@ class SyncClient {
                 opId: op.id);
             continue;
           }
-          addDelta(affectedOp, restoring: true);
+          _addAffectedDelta(result, affectedOp, restoring: true);
           break;
       }
     }
@@ -1263,22 +1295,36 @@ class SyncClient {
     return null;
   }
 
+  // A listener can dispatch another edit. Finish the current fan-out before
+  // projecting those edits, so no listener sees snapshots in reverse order.
+  bool _publishing = false;
+  final _deferredTargets = <String>{};
+
   Map<String, Goal> _computeAndEmitUnsyncedState(
     String trigger, {
     Set<String>? affectedGoalIds,
   }) {
     _logger?.log('_computeAndEmitUnsyncedState: $trigger');
-
-    final opsToApply = [..._workingOps.values, ...localStore.getUnsyncedOps()];
-    final clonedBase = _computeStateFromBase(opsToApply);
-
-    for (final op in opsToApply) {
-      _emittedWorkingStateOpIds.add(op.id);
+    if (_publishing) {
+      _deferredTargets.addAll(affectedGoalIds ?? _goalSubjects.subjectIds);
+      return stateSubject.value;
     }
-
-    _emitState(clonedBase, affectedGoalIds: affectedGoalIds);
-
-    return clonedBase;
+    _publishing = true;
+    try {
+      while (true) {
+        final ops = [..._workingOps.values, ...localStore.getUnsyncedOps()];
+        final state = _computeStateFromBase(ops);
+        for (final op in ops) {
+          _emittedWorkingStateOpIds.add(op.id);
+        }
+        _emitState(state, affectedGoalIds);
+        if (_deferredTargets.isEmpty || _disposed) return state;
+        affectedGoalIds = _deferredTargets.toSet();
+        _deferredTargets.clear();
+      }
+    } finally {
+      _publishing = false;
+    }
   }
 
   /// Returns a [Goal] from [goalMap] that is safe to mutate without affecting
@@ -1341,10 +1387,7 @@ class SyncClient {
     return workingState;
   }
 
-  void _emitState(
-    Map<String, Goal> newState, {
-    Set<String>? affectedGoalIds,
-  }) {
+  void _emitState(Map<String, Goal> newState, Set<String>? affectedGoalIds) {
     final emittedStateOpCount = _emittedBaseStateOpIds.length +
         _emittedWorkingStateOpIds.length +
         _foldedOpCount;
@@ -2002,7 +2045,9 @@ class SyncClient {
     Iterable<Op> sortedUnsyncedOps = localStore
         .getUnsyncedOps()
         .where((op) =>
-            !ackedOpIds.contains(op.id) && !_pushingOpIds.contains(op.id))
+            !ackedOpIds.contains(op.id) &&
+            !_writingOpIds.contains(op.id) &&
+            !_pushingOpIds.contains(op.id))
         .sorted(
           (a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp),
         );
@@ -2071,22 +2116,24 @@ class SyncClient {
     return run;
   }
 
-  Future<void> sync() => _serialized(() async {
-        if (_disposed) return;
-        if (persistenceService != null) {
-          final resuming = pullPaused;
-          if (resuming) _pause.add(false);
-          try {
-            await _pull();
-          } catch (_) {
-            if (resuming && !_disposed && !pullPaused) _pause.add(true);
-            rethrow;
-          }
-          await _push();
-          await localStore.settled();
-        }
-        _computeAndEmitUnsyncedState("sync");
-      });
+  Future<void> sync() => _serialized(_sync);
+
+  Future<void> _sync() async {
+    if (_disposed) return;
+    if (persistenceService != null) {
+      final resuming = pullPaused;
+      if (resuming) _pause.add(false);
+      try {
+        await _pull();
+      } catch (_) {
+        if (resuming && !_disposed && !pullPaused) _pause.add(true);
+        rethrow;
+      }
+      await _push();
+      await localStore.settled();
+    }
+    _computeAndEmitUnsyncedState("sync");
+  }
 
   Future<void> logOut() async {
     // Drain any in-flight page before clearing the session.
@@ -2199,7 +2246,7 @@ class WatchedGoalSet {
   final Map<String, StreamSubscription<Goal?>> _subs = {};
   final Map<String, Goal> _current = {};
   final BehaviorSubject<Map<String, Goal>> _output =
-      BehaviorSubject.seeded(const {});
+      BehaviorSubject.seeded(const {}, sync: true);
   bool _disposed = false;
 
   WatchedGoalSet._(this._client, Iterable<String> initialIds) {
@@ -2210,13 +2257,8 @@ class WatchedGoalSet {
   /// Goals not yet loaded (or that have no value) are omitted from the map.
   Stream<Map<String, Goal>> get stream => _output.stream;
 
-  /// The live, synchronous snapshot of the currently-watched goals. Unlike a
-  /// value cached off [stream] (which lags by a microtask plus any throttle
-  /// window), this reflects every mutation that has already been applied to
-  /// the watch set — including children adopted during the current
-  /// emit. Consumers that render in the same turn as a mutation (e.g. right
-  /// after awaiting `modifyGoals`) should read this rather than a stream copy,
-  /// and use [stream] only as a rebuild trigger.
+  /// The live snapshot, including children adopted during publication.
+  /// Loaded local edits are visible before the mutation future resolves.
   Map<String, Goal> get currentValue => Map<String, Goal>.unmodifiable(_current);
 
   /// Snapshot of the goal ids this set currently watches.
@@ -2314,9 +2356,26 @@ class WatchedGoalSet {
     }
   }
 
+  // A subscriber (e.g. breadcrumbs) can reconcile its watched ids while
+  // listening. Coalesce those changes until all listeners saw this snapshot.
+  bool _emitting = false;
+  bool _emitAgain = false;
+
   void _emit() {
-    if (_output.isClosed) return;
-    _output.add(Map<String, Goal>.from(_current));
+    if (_disposed) return;
+    if (_emitting) {
+      _emitAgain = true;
+      return;
+    }
+    _emitting = true;
+    try {
+      do {
+        _emitAgain = false;
+        _output.add(Map<String, Goal>.from(_current));
+      } while (_emitAgain && !_disposed);
+    } finally {
+      _emitting = false;
+    }
   }
 
   /// Releases every pin held by this set and closes the output stream.
@@ -2328,6 +2387,7 @@ class WatchedGoalSet {
     for (final id in ids) {
       _removeId(id);
     }
+    if (_emitting) await Future<void>.value();
     await _output.close();
   }
 }

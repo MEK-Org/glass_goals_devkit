@@ -40,6 +40,8 @@ abstract class LocalStore {
 
   String get clientId;
 
+  /// Install the pending snapshot immediately so local edits can render
+  /// synchronously. The future completes when the write settles.
   Future<void> setUnsyncedOps(Iterable<Op> ops);
 
   /// Returns the unsynced ops, which are ops that have not yet been synced to the server.

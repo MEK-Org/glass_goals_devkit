@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:collection/collection.dart';
 import 'package:goals_core/src/sync/persistence_service.dart'
-    show LoadOpsResp, PersistenceService;
+    show LoadOpsResp, PersistenceChange, PersistenceService;
 import 'package:goals_core/src/sync/sync_logger.dart' show SyncEventLogger;
 import 'package:goals_core/sync.dart' show SyncClient, MemoryLocalStore, Op;
 import 'package:goals_types/goals_types.dart'
@@ -24,7 +24,7 @@ class DelayedEchoServer implements PersistenceService {
   final strings = <String, String>{};
   final saveCounts = <String, int>{};
   final _pendingEchoes = <Op>[];
-  final _controller = StreamController<void>.broadcast();
+  final _controller = StreamController<PersistenceChange>.broadcast();
 
   /// When true, committed ops are not returned by [load] (stale/cached read).
   bool readsLag = false;
@@ -52,7 +52,7 @@ class DelayedEchoServer implements PersistenceService {
       echoFirstDuringNextSave = false;
       final first = ops.first;
       _pendingEchoes.remove(first);
-      _controller.add(null);
+      _controller.add(PersistenceChange.documents);
       await _drain();
       await _drain();
     }
@@ -61,7 +61,7 @@ class DelayedEchoServer implements PersistenceService {
   /// Delivers [ops] committed by another client through the listener.
   Future<void> deliver(List<Op> ops) async {
     committed.addAll(ops);
-    _controller.add(null);
+    _controller.add(PersistenceChange.documents);
     await _drain();
     await _drain();
   }
@@ -76,7 +76,7 @@ class DelayedEchoServer implements PersistenceService {
     for (final op in reversed ? echoes.reversed : echoes) {
       _pendingEchoes.remove(op);
       for (var copy = 0; copy < (duplicate ? 2 : 1); copy++) {
-        _controller.add(null);
+        _controller.add(PersistenceChange.documents);
         await _drain();
       }
     }
@@ -101,7 +101,7 @@ class DelayedEchoServer implements PersistenceService {
   Future<int> count({String? cursor}) async => committed.length;
 
   @override
-  Stream<void> changes(String? cursor) => _controller.stream;
+  Stream<PersistenceChange> changes(String? cursor) => _controller.stream;
 }
 
 /// Counts the receipt acknowledgements SyncClient logs per op.

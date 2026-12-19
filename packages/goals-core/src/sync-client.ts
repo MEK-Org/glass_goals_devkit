@@ -27,8 +27,8 @@ import {
   isDisableOp,
   isEnableOp,
 } from "./op-utils";
-import { historyBoundary, historyPages, PersistenceService } from "./persistence";
-import { BehaviorSubject } from "./subject";
+import { historyBoundary, historyPages, PersistenceChange, PersistenceService } from "./persistence";
+import { BehaviorSubject, skip, type Subscription } from "rxjs";
 
 // Kept so existing imports of these from "./sync-client" keep working.
 export { CachingLocalStore, MemoryLocalStore } from "./local-store";
@@ -94,6 +94,7 @@ export class SyncClient {
   private readonly emittedWorkingStateOpIds = new Set<string>();
   private readonly workingOps = new Map<string, AnyOp>();
   private readonly pushingOpIds = new Set<string>();
+  private readonly writingOpIds = new Set<string>();
   private readonly goalLoadState = new Map<string, GoalLoadState>();
   private readonly pinCount = new Map<string, number>();
   /** Loads in flight per goal; their base entries must not be evicted. */
@@ -109,7 +110,7 @@ export class SyncClient {
   private readonly clock: () => number;
   private readonly pageSize: number;
   private readonly recentDocuments = new Set<string>();
-  private pullQueued = false;
+  private queuedChange: PersistenceChange | null = null;
   private disposed = false;
   readonly pullPauseChanges = new BehaviorSubject(false);
   get pullPaused(): boolean {
@@ -196,12 +197,20 @@ export class SyncClient {
     if (this.disposed || this.unsubscribePersistence || !this.persistenceService) return;
     this.unsubscribePersistence = this.persistenceService.subscribeChanges(
       this.cursor,
-      () => {
-        if (this.disposed || this.pullQueued || this.pullPaused) return;
-        this.pullQueued = true;
+      (change = "documents") => {
+        if (this.disposed || this.pullPaused) return;
+        // A reconnect upgrades a queued pull, even if more changes follow.
+        if (this.queuedChange) {
+          if (change === "serverConfirmed") this.queuedChange = change;
+          return;
+        }
+        this.queuedChange = change;
         this.serialized(async () => {
-          this.pullQueued = false;
-          if (!this.disposed && !this.pullPaused) await this.pull();
+          const pending = this.queuedChange;
+          this.queuedChange = null;
+          if (this.disposed || this.pullPaused) return;
+          if (pending === "serverConfirmed") await this.syncNow();
+          else await this.pull();
         }).catch(this.onError);
       },
     );
@@ -373,9 +382,9 @@ export class SyncClient {
 
   dispose(): void {
     this.disposed = true;
-    this.pullPauseChanges.close();
-    this.stateSubject.close();
-    this.syncSubject.close();
+    this.pullPauseChanges.complete();
+    this.stateSubject.complete();
+    this.syncSubject.complete();
     this.goalSubjects.closeAll();
     this.unsubscribePersistence?.();
     this.unsubscribePersistence = null;
@@ -386,8 +395,8 @@ export class SyncClient {
    * state the client emits. Returns a function that ends the subscription.
    */
   subscribe(callback: SyncStateCallback): () => void {
-    callback(this.stateSubject.value);
-    return this.stateSubject.subscribe(callback, false);
+    const subscription = this.stateSubject.subscribe(callback);
+    return () => subscription.unsubscribe();
   }
 
   /** A copy of the current state: the loaded goals, not the whole graph. */
@@ -679,10 +688,30 @@ export class SyncClient {
   }
 
   private async handleNewUnsyncedOps(newOps: AnyOp[]): Promise<void> {
-    const unsyncedOps = this.localStore.getUnsyncedOps();
-    void this.localStore.setUnsyncedOps([...unsyncedOps, ...newOps]);
-
+    const resident = this.residentTargets(newOps);
+    for (const op of newOps) this.writingOpIds.add(op.id);
+    try {
+      // The store installs its pending snapshot before the write settles.
+      const write = this.localStore.setUnsyncedOps([
+        ...this.localStore.getUnsyncedOps(), ...newOps,
+      ]);
+      if (resident) this.computeAndEmitUnsyncedState("local edit", resident);
+      await write;
+    } catch (error) {
+      // Project the store's actual snapshot if the write rolled back.
+      if (resident && !this.disposed) {
+        this.lastEmittedStateOpCount = null;
+        this.computeAndEmitUnsyncedState("write failed", resident);
+      }
+      throw error;
+    } finally {
+      for (const op of newOps) this.writingOpIds.delete(op.id);
+    }
     await this.push();
+    if (resident) {
+      this.maybeEvict();
+      return;
+    }
 
     const affectedGoalIds = await this.computeAffectedGoalIds(newOps);
     for (const goalId of affectedGoalIds) {
@@ -704,9 +733,42 @@ export class SyncClient {
       affectedGoalIds,
     );
 
-    // Let listeners see the emission before goals are evicted.
-    await Promise.resolve();
     this.maybeEvict();
+  }
+
+  // Returns all goal IDs affected by the batch, including parents, when
+  // the edit can be published synchronously. Returns null if any affected
+  // goal isn't fully loaded or an undo/redo target can't be resolved in memory.
+  private residentTargets(ops: AnyOp[]): Set<string> | null {
+    const ids = new Set<string>();
+    for (const op of ops) {
+      if (!isDeltaOp(op) && !isEnableOp(op) && !isDisableOp(op)) return null;
+      const target = isDeltaOp(op) ? op : this.lookupOpInMemory(op.opId);
+      if (!target || !isDeltaOp(target)) return null;
+      this.addAffectedDelta(ids, target, !isDeltaOp(op));
+    }
+    for (const id of ids) {
+      if (this.goalLoadState.get(id) !== GoalLoadState.fullyLoaded) return null;
+    }
+    return ids;
+  }
+
+  private addAffectedDelta(result: Set<string>, op: DeltaOp, restoring = false): void {
+    for (const id of getAffectedGoalIdsFromDeltaOp(op)) result.add(id);
+    if (op.delta.logEntry?.type === "setParent") {
+      const goal = this.stateSubject.value.get(op.delta.id);
+      for (const id of goal?.superGoalIds ?? []) result.add(id);
+      if (restoring && goal) {
+        for (const entry of goal.log as ParentEntry[]) {
+          if (entry.type === "addParent" && entry.parentId != null) {
+            result.add(entry.parentId);
+          }
+          if (entry.type === "setParent" && entry.parentId != null) {
+            result.add(entry.parentId);
+          }
+        }
+      }
+    }
   }
 
   private async computeAffectedGoalIds(
@@ -714,34 +776,16 @@ export class SyncClient {
   ): Promise<Set<string>> {
     const result = new Set<string>();
 
-    const addDelta = (op: DeltaOp, restoring = false) => {
-      for (const id of getAffectedGoalIdsFromDeltaOp(op)) result.add(id);
-      if (op.delta.logEntry?.type === "setParent") {
-        const goal = this.stateSubject.value.get(op.delta.id);
-        for (const id of goal?.superGoalIds ?? []) result.add(id);
-        if (restoring && goal) {
-          for (const entry of goal.log as ParentEntry[]) {
-            if (entry.type === "addParent" && entry.parentId != null) {
-              result.add(entry.parentId);
-            }
-            if (entry.type === "setParent" && entry.parentId != null) {
-              result.add(entry.parentId);
-            }
-          }
-        }
-      }
-    };
-
     for (const op of ops) {
       if (isDeltaOp(op)) {
-        addDelta(op);
+        this.addAffectedDelta(result, op);
       } else if (isEnableOp(op) || isDisableOp(op)) {
         let affectedOp = this.lookupOpInMemory(op.opId);
         affectedOp ??= (await this.localStore.loadOpsById([op.opId]))[0];
         if (affectedOp == null || !isDeltaOp(affectedOp)) {
           continue;
         }
-        addDelta(affectedOp, true);
+        this.addAffectedDelta(result, affectedOp, true);
       }
     }
     return result;
@@ -756,20 +800,34 @@ export class SyncClient {
     return null;
   }
 
+  // Drain edits made by synchronous listeners after the current fan-out.
+  private publishing = false;
+  private readonly deferredTargets = new Set<string>();
+
   private computeAndEmitUnsyncedState(
     _trigger: string,
     affectedGoalIds?: Set<string>,
   ): Map<string, Goal> {
-    const opsToApply = [
-      ...this.workingOps.values(),
-      ...this.localStore.getUnsyncedOps(),
-    ];
-    const clonedBase = this.computeStateFromBase(opsToApply);
-    for (const op of opsToApply) {
-      this.emittedWorkingStateOpIds.add(op.id);
+    if (this.publishing) {
+      for (const id of affectedGoalIds ?? this.goalSubjects.subjectIds) {
+        this.deferredTargets.add(id);
+      }
+      return this.stateSubject.value;
     }
-    this.emitState(clonedBase, affectedGoalIds);
-    return clonedBase;
+    this.publishing = true;
+    try {
+      while (true) {
+        const ops = [...this.workingOps.values(), ...this.localStore.getUnsyncedOps()];
+        const state = this.computeStateFromBase(ops);
+        for (const op of ops) this.emittedWorkingStateOpIds.add(op.id);
+        this.emitState(state, affectedGoalIds);
+        if (!this.deferredTargets.size || this.disposed) return state;
+        affectedGoalIds = new Set(this.deferredTargets);
+        this.deferredTargets.clear();
+      }
+    } finally {
+      this.publishing = false;
+    }
   }
 
   /**
@@ -810,7 +868,7 @@ export class SyncClient {
     newState: Map<string, Goal>,
     affectedGoalIds?: Set<string>,
   ): void {
-    if (this.stateSubject.isClosed) return;
+    if (this.disposed) return;
     const emittedStateOpCount =
       this.emittedBaseStateOpIds.size + this.emittedWorkingStateOpIds.size;
     const opsAdvanced = this.lastEmittedStateOpCount !== emittedStateOpCount;
@@ -822,7 +880,7 @@ export class SyncClient {
     if (stateAdvanced) {
       this.lastEmittedStateOpCount = emittedStateOpCount;
       this.loadedSinceEmit.clear();
-      this.stateSubject.add(newState);
+      this.stateSubject.next(newState);
     }
 
     const fanOutIds = affectedGoalIds ?? new Set(this.goalSubjects.subjectIds);
@@ -831,7 +889,7 @@ export class SyncClient {
       if (subject == null) continue;
       const newValue = newState.get(id) ?? null;
       if (subject.value === newValue) continue;
-      subject.add(newValue);
+      subject.next(newValue);
     }
 
     if (!stateAdvanced) return;
@@ -841,7 +899,7 @@ export class SyncClient {
     if (this.syncSubject.value === stateCursor) {
       return;
     }
-    this.syncSubject.add(stateCursor);
+    this.syncSubject.next(stateCursor);
   }
 
   private async modifyGoalsInternal(deltas: GoalDelta[]): Promise<void> {
@@ -1314,7 +1372,7 @@ export class SyncClient {
         try {
           await this.pull(false);
         } catch (failure) {
-          if (!this.disposed) this.pullPauseChanges.add(true);
+          if (!this.disposed) this.pullPauseChanges.next(true);
           throw failure;
         }
         return;
@@ -1370,7 +1428,8 @@ export class SyncClient {
     const ackedOpIds = this.localStore.getAckedOpIds();
     const sortedUnsyncedOps = this.localStore
       .getUnsyncedOps()
-      .filter((op) => !ackedOpIds.has(op.id) && !this.pushingOpIds.has(op.id))
+      .filter((op) => !ackedOpIds.has(op.id) &&
+        !this.writingOpIds.has(op.id) && !this.pushingOpIds.has(op.id))
       .sort(byHlc);
     if (sortedUnsyncedOps.length === 0) {
       return;
@@ -1421,22 +1480,24 @@ export class SyncClient {
   }
 
   sync(): Promise<void> {
-    return this.serialized(async () => {
-      if (this.disposed) return;
-      if (this.persistenceService) {
-        const resuming = this.pullPaused;
-        if (resuming) this.pullPauseChanges.add(false);
-        try {
-          await this.pull();
-        } catch (error) {
-          if (resuming && !this.disposed && !this.pullPaused) this.pullPauseChanges.add(true);
-          throw error;
-        }
-        await this.push();
-        await this.localStore.settled();
+    return this.serialized(() => this.syncNow());
+  }
+
+  private async syncNow(): Promise<void> {
+    if (this.disposed) return;
+    if (this.persistenceService) {
+      const resuming = this.pullPaused;
+      if (resuming) this.pullPauseChanges.next(false);
+      try {
+        await this.pull();
+      } catch (error) {
+        if (resuming && !this.disposed && !this.pullPaused) this.pullPauseChanges.next(true);
+        throw error;
       }
-      this.computeAndEmitUnsyncedState("sync");
-    });
+      await this.push();
+      await this.localStore.settled();
+    }
+    this.computeAndEmitUnsyncedState("sync");
   }
 
   async logOut(): Promise<void> {
@@ -1459,8 +1520,8 @@ export class SyncClient {
     this.goalSubjects.closeAll();
     this.goalNamesIndex.clear();
     this.hlc = new HLC(this.clock(), 0, this.localStore.clientId);
-    this.stateSubject.add(new Map());
-    this.syncSubject.add(null);
+    this.stateSubject.next(new Map());
+    this.syncSubject.next(null);
     this.syncFuture = Promise.resolve();
   }
 
@@ -1527,7 +1588,7 @@ export class GoalRef {
  */
 export class WatchedGoalSet {
   private readonly ids = new Set<string>();
-  private readonly subs = new Map<string, () => void>();
+  private readonly subs = new Map<string, Subscription>();
   private readonly current = new Map<string, Goal>();
   private readonly output = new BehaviorSubject<Map<string, Goal>>(new Map());
   private disposed = false;
@@ -1588,7 +1649,9 @@ export class WatchedGoalSet {
     }
     this.subs.set(
       id,
-      subject.subscribe((goal) => {
+      // Seeded above. Register teardown before notifying watch listeners,
+      // which can remove this id during the initial emission.
+      subject.pipe(skip(1)).subscribe((goal) => {
         if (this.disposed) return;
         const previous = this.current.get(id);
         if (goal != null) {
@@ -1607,6 +1670,8 @@ export class WatchedGoalSet {
         this.emit();
       }),
     );
+    if (seed != null) this.emit();
+    if (!this.ids.has(id)) return;
     this.client.loadGoal(id).catch((error) => {
       console.error("[WatchedGoalSet] loadGoal failed", error);
     });
@@ -1614,7 +1679,7 @@ export class WatchedGoalSet {
 
   private removeId(id: string): void {
     this.ids.delete(id);
-    this.subs.get(id)?.();
+    this.subs.get(id)?.unsubscribe();
     this.subs.delete(id);
     this.current.delete(id);
     this.client._unpin(id);
@@ -1626,9 +1691,25 @@ export class WatchedGoalSet {
     }
   }
 
+  // Reconcile membership changes made by a listener after fan-out.
+  private emitting = false;
+  private emitAgain = false;
+
   private emit(): void {
-    if (this.output.isClosed) return;
-    this.output.add(new Map(this.current));
+    if (this.disposed) return;
+    if (this.emitting) {
+      this.emitAgain = true;
+      return;
+    }
+    this.emitting = true;
+    try {
+      do {
+        this.emitAgain = false;
+        this.output.next(new Map(this.current));
+      } while (this.emitAgain && !this.disposed);
+    } finally {
+      this.emitting = false;
+    }
   }
 
   async dispose(): Promise<void> {
@@ -1637,6 +1718,6 @@ export class WatchedGoalSet {
     for (const id of [...this.ids]) {
       this.removeId(id);
     }
-    this.output.close();
+    this.output.complete();
   }
 }

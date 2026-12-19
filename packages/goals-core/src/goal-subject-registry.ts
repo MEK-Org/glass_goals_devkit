@@ -1,5 +1,5 @@
 import { Goal } from "./model";
-import { BehaviorSubject } from "./subject";
+import { BehaviorSubject } from "rxjs";
 
 /**
  * Port of `GoalSubjectRegistry`: one subject per watched goal, so a change to
@@ -30,18 +30,18 @@ export class GoalSubjectRegistry {
   }
 
   emit(goalId: string, goal: Goal | null): void {
-    this.subjects.get(goalId)?.add(goal);
+    this.subjects.get(goalId)?.next(goal);
   }
 
   close(goalId: string): void {
     const subject = this.subjects.get(goalId);
     this.subjects.delete(goalId);
-    subject?.close();
+    subject?.complete();
   }
 
   closeAll(): void {
     for (const subject of this.subjects.values()) {
-      subject.close();
+      subject.complete();
     }
     this.subjects.clear();
   }

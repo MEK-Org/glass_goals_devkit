@@ -34,7 +34,6 @@ dependencies:
       url: https://github.com/AlabasterAxe/flutter_dropzone.git
       ref: glass-goals
       path: flutter_dropzone
-  connectivity_plus: ^7.0.0
   super_editor:
     git:
       url: https://github.com/MEK-Org/super_editor
