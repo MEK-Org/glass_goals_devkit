@@ -1,28 +1,7 @@
-import 'dart:async' show StreamSubscription;
-
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:goals_core/model.dart' show GoalPath, WorldContext;
 import 'package:rxdart/rxdart.dart' show BehaviorSubject, CombineLatestStream;
 
 import 'time_slice.dart';
-
-final isOnlineProvider = BehaviorSubject<bool>.seeded(false);
-StreamSubscription<List<ConnectivityResult>>? _isOnlineSubscription;
-
-void initIsOnlineProvider() async {
-  final connectivity = Connectivity();
-
-  // Check initial connectivity
-  final result = await connectivity.checkConnectivity();
-  isOnlineProvider.add(!result.contains(ConnectivityResult.none));
-
-  // Listen for connectivity changes
-  _isOnlineSubscription?.cancel();
-  _isOnlineSubscription = connectivity.onConnectivityChanged
-      .listen((List<ConnectivityResult> results) {
-    isOnlineProvider.add(!results.contains(ConnectivityResult.none));
-  });
-}
 
 final selectedGoalsProvider = BehaviorSubject<List<GoalPath>>.seeded([]);
 

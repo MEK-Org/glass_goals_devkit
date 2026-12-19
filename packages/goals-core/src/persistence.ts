@@ -8,6 +8,9 @@ export interface LoadOpsResp {
   cursor: string | null;
 }
 
+// Server confirmation also lets the client retry queued uploads.
+export type PersistenceChange = "documents" | "serverConfirmed";
+
 export interface PersistenceService {
   save(ops: Iterable<AnyOp>): Promise<void>;
   load(options: {
@@ -20,7 +23,7 @@ export interface PersistenceService {
   // A notification requests a pull. Only load establishes coverage.
   subscribeChanges(
     cursor: string | null,
-    callback: () => void,
+    callback: (change?: PersistenceChange) => void,
   ): () => void;
 }
 
@@ -33,7 +36,7 @@ export class MemoryPersistenceService implements PersistenceService {
   ops: AnyOp[] = [];
   strings = new Map<string, string>();
   maxHlc: string | null = null;
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Set<(change?: PersistenceChange) => void>();
   private publishes: Promise<void>[] = [];
 
   constructor(ops: Iterable<AnyOp> = []) {
@@ -87,7 +90,7 @@ export class MemoryPersistenceService implements PersistenceService {
     this.publishes.push(
       new Promise((resolve) =>
         setTimeout(() => {
-          for (const listener of this.listeners) listener();
+          for (const listener of this.listeners) listener("documents");
           resolve();
         }, 0),
       ),
@@ -106,7 +109,7 @@ export class MemoryPersistenceService implements PersistenceService {
 
   subscribeChanges(
     _cursor: string | null,
-    callback: () => void,
+    callback: (change?: PersistenceChange) => void,
   ): () => void {
     this.listeners.add(callback);
     return () => {

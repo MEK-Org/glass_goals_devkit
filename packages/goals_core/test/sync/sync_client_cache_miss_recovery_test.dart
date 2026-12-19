@@ -15,7 +15,7 @@ const _rootTestGoalId = 'UWY6j_uIt4BNRQ';
 class _AppendServer implements PersistenceService {
   final List<Op> committed = [];
   final Map<String, String> strings = {};
-  final _controller = StreamController<void>.broadcast();
+  final _controller = StreamController<PersistenceChange>.broadcast();
   bool failSave = false;
   final List<String?> loadCursors = [];
 
@@ -68,7 +68,7 @@ class _AppendServer implements PersistenceService {
   Future<int> count({String? cursor}) async => committed.length;
 
   @override
-  Stream<void> changes(String? cursor) => _controller.stream;
+  Stream<PersistenceChange> changes(String? cursor) => _controller.stream;
 }
 
 DeltaOp _titleOp(String id, String hlc, String goalId, String text) => DeltaOp(

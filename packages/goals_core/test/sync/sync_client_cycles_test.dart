@@ -44,7 +44,7 @@ Future<SyncClient> _client(
 
 /// A shared server for two devices with controllable delivery.
 class _SharedPersistence extends MemoryPersistenceService {
-  final _controller = StreamController<void>.broadcast();
+  final _controller = StreamController<PersistenceChange>.broadcast();
   bool _paused = false;
   String? _pausedCursor;
   bool _pending = false;
@@ -57,14 +57,14 @@ class _SharedPersistence extends MemoryPersistenceService {
   void resumeDelivery() {
     _paused = false;
     _pausedCursor = null;
-    if (_pending) _controller.add(null);
+    if (_pending) _controller.add(PersistenceChange.documents);
     _pending = false;
   }
 
   void dispose() => _controller.close();
 
   @override
-  Stream<void> changes(String? cursor) => _controller.stream;
+  Stream<PersistenceChange> changes(String? cursor) => _controller.stream;
 
   @override
   Future<LoadOpsResp> load({String? cursor, int? limit}) async {
@@ -87,7 +87,7 @@ class _SharedPersistence extends MemoryPersistenceService {
     if (_paused) {
       _pending = true;
     } else {
-      _controller.add(null);
+      _controller.add(PersistenceChange.documents);
     }
   }
 }

@@ -6,6 +6,7 @@ import {
   historyBoundary,
   historyPages,
   MemoryPersistenceService,
+  type PersistenceChange,
 } from "./persistence";
 import { SyncClient } from "./sync-client";
 import { MemorySyncRepository } from "./sync-repository";
@@ -24,11 +25,11 @@ function edit(seconds: number, count = 0): DeltaOp {
 }
 
 class History extends MemoryPersistenceService {
-  notify = () => {};
+  notify: (change?: PersistenceChange) => void = () => {};
   reads: (string | null)[] = [];
   afterRead?: () => void;
 
-  override subscribeChanges(_cursor: string | null, notify: () => void) {
+  override subscribeChanges(_cursor: string | null, notify: (change?: PersistenceChange) => void) {
     this.notify = notify;
     return () => {
       this.notify = () => {};
@@ -105,6 +106,24 @@ describe("safe inbound history", () => {
     client.dispose();
   });
 
+  it("upgrades a queued pull to a single sync on confirmation", async () => {
+    const server = new History();
+    const repo = new MemorySyncRepository();
+    const push = vi.spyOn(server, "save");
+    const client = new SyncClient(server, new CachingLocalStore(repo), {
+      clock: () => start,
+    });
+    await client.init();
+    await repo.setUnsyncedOps([edit(-3)]);
+    server.notify();
+    server.notify("serverConfirmed");
+    server.notify();
+    await client.syncFuture;
+    expect(server.reads).toHaveLength(2);
+    expect(push).toHaveBeenCalledTimes(1);
+    client.dispose();
+  });
+
   it("refetches a reordered page once after a transient failure", async () => {
     const server = new History();
     const repo = new MemorySyncRepository();
@@ -146,7 +165,7 @@ describe("safe inbound history", () => {
     await client.syncFuture;
     expect(errors).toHaveLength(1);
     server.ops.push(edit(-15));
-    server.notify();
+    server.notify("serverConfirmed");
     await client.syncFuture;
     expect(server.reads).toHaveLength(3);
     expect(client.pullPaused).toBe(true);

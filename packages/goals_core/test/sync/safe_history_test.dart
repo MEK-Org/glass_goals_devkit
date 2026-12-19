@@ -21,14 +21,14 @@ DeltaOp edit(int seconds, {int count = 0}) {
 }
 
 class _History extends MemoryPersistenceService {
-  final pokes = StreamController<void>.broadcast(sync: true);
+  final pokes = StreamController<PersistenceChange>.broadcast(sync: true);
   final reads = <String?>[];
   final starts = <String?>[];
   Future<void> Function()? afterRead;
   int pushes = 0;
 
   @override
-  Stream<void> changes(String? after) {
+  Stream<PersistenceChange> changes(String? after) {
     starts.add(after);
     return pokes.stream;
   }
@@ -205,10 +205,10 @@ void main() {
     server.afterRead = () async {
       server.ops.insert(0, edit(-20));
       for (var i = 0; i < 50; i++) {
-        server.pokes.add(null);
+        server.pokes.add(PersistenceChange.documents);
       }
     };
-    server.pokes.add(null);
+    server.pokes.add(PersistenceChange.documents);
     await client.syncFuture;
     await client.syncFuture;
     expect(server.reads, [null, null, fence, edit(-5).hlcTimestamp]);
@@ -218,12 +218,24 @@ void main() {
     expect(repo.cursor, fence);
   });
 
+  test('a server confirmation upgrades a queued pull to one sync', () async {
+    await client.init();
+    await repo.setUnsyncedOps([edit(-3)]);
+    server.pokes
+      ..add(PersistenceChange.documents)
+      ..add(PersistenceChange.serverConfirmed)
+      ..add(PersistenceChange.documents);
+    await client.syncFuture;
+    expect(server.reads, hasLength(2));
+    expect(server.pushes, 1);
+  });
+
   test('retry starts a fresh scan and accepts a reordered page', () async {
     await client.init();
     server.ops = [edit(-20), edit(-10)];
     server.afterRead = () async => server.ops.insert(0, edit(-30));
     repo.failures = 1;
-    server.pokes.add(null);
+    server.pokes.add(PersistenceChange.documents);
     await client.syncFuture;
     expect(server.reads, [null, null, null, edit(-20).hlcTimestamp]);
     expect(repo.stored, server.ops.map((op) => op.id));
@@ -239,10 +251,10 @@ void main() {
     client.stateSubject.listen((_) {}, onError: error.complete);
     server.ops = [edit(-20), edit(-10)];
     repo.failures = 2;
-    server.pokes.add(null);
+    server.pokes.add(PersistenceChange.documents);
     expect(await error.future, isA<StateError>());
     server.ops.insert(1, edit(-15));
-    server.pokes.add(null);
+    server.pokes.add(PersistenceChange.serverConfirmed);
     await client.syncFuture;
     expect(repo.cursor, isNull);
     expect(server.reads.length, 3);

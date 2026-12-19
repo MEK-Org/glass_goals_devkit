@@ -13,6 +13,10 @@ class LoadOpsResp {
   LoadOpsResp({required this.ops, this.cursor});
 }
 
+/// A server confirmation also lets the client retry queued uploads.
+/// Ordinary document changes only trigger a pull.
+enum PersistenceChange { documents, serverConfirmed }
+
 abstract class PersistenceService {
   Future<void> save(Iterable<Op> ops);
 
@@ -25,7 +29,7 @@ abstract class PersistenceService {
   Future<int> count({String? cursor});
 
   /// Signal that a pull is needed. Only [load] establishes coverage.
-  Stream<void> changes(String? after);
+  Stream<PersistenceChange> changes(String? after);
 }
 
 class MemoryPersistenceService implements PersistenceService {
@@ -36,7 +40,7 @@ class MemoryPersistenceService implements PersistenceService {
   }
 
   Map<String, String> strings = {};
-  final _changes = StreamController<void>.broadcast();
+  final _changes = StreamController<PersistenceChange>.broadcast();
 
   String? get maxHlc => ops.lastOrNull?.hlcTimestamp;
 
@@ -94,7 +98,7 @@ class MemoryPersistenceService implements PersistenceService {
 
     // Notify listeners across an async event loop
     _publishFutures.add(Future.delayed(Duration.zero, () {
-      _changes.add(null);
+      _changes.add(PersistenceChange.documents);
     }));
   }
 
@@ -131,5 +135,5 @@ class MemoryPersistenceService implements PersistenceService {
   }
 
   @override
-  Stream<void> changes(String? after) => _changes.stream;
+  Stream<PersistenceChange> changes(String? after) => _changes.stream;
 }

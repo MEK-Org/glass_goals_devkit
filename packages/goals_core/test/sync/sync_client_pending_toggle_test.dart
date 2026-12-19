@@ -12,7 +12,7 @@ import 'package:test/test.dart';
 class _ControlledPersistence implements PersistenceService {
   final _historyById = <String, Op>{};
   final _pendingEchoes = <List<Op>>[];
-  final _stream = StreamController<void>.broadcast();
+  final _stream = StreamController<PersistenceChange>.broadcast();
 
   _ControlledPersistence(Iterable<Op> seed) {
     _remember(seed);
@@ -54,14 +54,14 @@ class _ControlledPersistence implements PersistenceService {
       .length;
 
   @override
-  Stream<void> changes(String? cursor) => _stream.stream;
+  Stream<PersistenceChange> changes(String? cursor) => _stream.stream;
 
   void deliverNextEcho() {
     if (_pendingEchoes.isEmpty || _pendingEchoes.first.isEmpty) {
       throw StateError('No accepted batch is waiting for an echo');
     }
     _pendingEchoes.removeAt(0);
-    _stream.add(null);
+    _stream.add(PersistenceChange.documents);
   }
 
   Future<void> dispose() => _stream.close();

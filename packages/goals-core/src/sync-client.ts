@@ -27,7 +27,7 @@ import {
   isDisableOp,
   isEnableOp,
 } from "./op-utils";
-import { historyBoundary, historyPages, PersistenceService } from "./persistence";
+import { historyBoundary, historyPages, PersistenceChange, PersistenceService } from "./persistence";
 import { BehaviorSubject, skip, type Subscription } from "rxjs";
 
 // Kept so existing imports of these from "./sync-client" keep working.
@@ -110,7 +110,7 @@ export class SyncClient {
   private readonly clock: () => number;
   private readonly pageSize: number;
   private readonly recentDocuments = new Set<string>();
-  private pullQueued = false;
+  private queuedChange: PersistenceChange | null = null;
   private disposed = false;
   readonly pullPauseChanges = new BehaviorSubject(false);
   get pullPaused(): boolean {
@@ -197,12 +197,20 @@ export class SyncClient {
     if (this.disposed || this.unsubscribePersistence || !this.persistenceService) return;
     this.unsubscribePersistence = this.persistenceService.subscribeChanges(
       this.cursor,
-      () => {
-        if (this.disposed || this.pullQueued || this.pullPaused) return;
-        this.pullQueued = true;
+      (change = "documents") => {
+        if (this.disposed || this.pullPaused) return;
+        // A reconnect upgrades a queued pull, even if more changes follow.
+        if (this.queuedChange) {
+          if (change === "serverConfirmed") this.queuedChange = change;
+          return;
+        }
+        this.queuedChange = change;
         this.serialized(async () => {
-          this.pullQueued = false;
-          if (!this.disposed && !this.pullPaused) await this.pull();
+          const pending = this.queuedChange;
+          this.queuedChange = null;
+          if (this.disposed || this.pullPaused) return;
+          if (pending === "serverConfirmed") await this.syncNow();
+          else await this.pull();
         }).catch(this.onError);
       },
     );
@@ -1472,22 +1480,24 @@ export class SyncClient {
   }
 
   sync(): Promise<void> {
-    return this.serialized(async () => {
-      if (this.disposed) return;
-      if (this.persistenceService) {
-        const resuming = this.pullPaused;
-        if (resuming) this.pullPauseChanges.next(false);
-        try {
-          await this.pull();
-        } catch (error) {
-          if (resuming && !this.disposed && !this.pullPaused) this.pullPauseChanges.next(true);
-          throw error;
-        }
-        await this.push();
-        await this.localStore.settled();
+    return this.serialized(() => this.syncNow());
+  }
+
+  private async syncNow(): Promise<void> {
+    if (this.disposed) return;
+    if (this.persistenceService) {
+      const resuming = this.pullPaused;
+      if (resuming) this.pullPauseChanges.next(false);
+      try {
+        await this.pull();
+      } catch (error) {
+        if (resuming && !this.disposed && !this.pullPaused) this.pullPauseChanges.next(true);
+        throw error;
       }
-      this.computeAndEmitUnsyncedState("sync");
-    });
+      await this.push();
+      await this.localStore.settled();
+    }
+    this.computeAndEmitUnsyncedState("sync");
   }
 
   async logOut(): Promise<void> {

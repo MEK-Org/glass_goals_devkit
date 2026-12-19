@@ -33,7 +33,7 @@ import 'package:queue/queue.dart' show Queue;
 import 'goal_subject_registry.dart' show GoalSubjectRegistry;
 import 'op_history.dart' show OpHistoryEntry, OpHistorySyncState;
 import 'history_scan.dart';
-import 'persistence_service.dart' show PersistenceService;
+import 'persistence_service.dart' show PersistenceChange, PersistenceService;
 
 enum _GoalLoadState {
   loading,
@@ -65,7 +65,7 @@ class SyncClient {
   // Only the open end of the history needs deduplication. Never use this
   // cache to skip the server query or to decide how far it is safe to commit.
   final _recentDocuments = <String>{};
-  bool _pullQueued = false;
+  PersistenceChange? _queuedChange;
   final LocalStore localStore;
 
   Future<void> syncFuture = Future.value();
@@ -206,7 +206,7 @@ class SyncClient {
   // in memory mapping from "action" ids, to the set of hlc timestamps that that action contained
   final modificationMap = <String, Set<String>>{};
 
-  StreamSubscription<void>? persistenceSubscription;
+  StreamSubscription<PersistenceChange>? persistenceSubscription;
 
   List<String> undoStack = [];
   List<String> redoStack = [];
@@ -273,7 +273,7 @@ class SyncClient {
     final source = persistenceService;
     if (source == null) return;
     persistenceSubscription = source.changes(localStore.cursor).listen(
-      (_) => _requestPull(),
+      _onChange,
       onError: _reportPullError,
     );
   }
@@ -282,16 +282,24 @@ class SyncClient {
     if (!_disposed) stateSubject.addError(error, stack);
   }
 
-  // At most one follow-up can be waiting behind a running scan. Clear the
-  // flag at entry so even a notification during the final read is honored.
-  // Notifications never upload edits or resume a paused client.
-  void _requestPull() {
-    if (_disposed || _pullQueued || pullPaused) return;
-    _pullQueued = true;
+  // Coalesce notifications without losing a reconnect behind a queued pull.
+  // Clear the queue at entry so changes during the scan get another pass.
+  void _onChange(PersistenceChange change) {
+    if (_disposed || pullPaused) return;
+    if (_queuedChange != null) {
+      if (change == PersistenceChange.serverConfirmed) _queuedChange = change;
+      return;
+    }
+    _queuedChange = change;
     unawaited(_serialized(() async {
-      _pullQueued = false;
+      final pending = _queuedChange;
+      _queuedChange = null;
       if (_disposed || pullPaused) return;
-      await _pull();
+      if (pending == PersistenceChange.serverConfirmed) {
+        await _sync();
+      } else {
+        await _pull();
+      }
     }).catchError(_reportPullError));
   }
 
@@ -2108,22 +2116,24 @@ class SyncClient {
     return run;
   }
 
-  Future<void> sync() => _serialized(() async {
-        if (_disposed) return;
-        if (persistenceService != null) {
-          final resuming = pullPaused;
-          if (resuming) _pause.add(false);
-          try {
-            await _pull();
-          } catch (_) {
-            if (resuming && !_disposed && !pullPaused) _pause.add(true);
-            rethrow;
-          }
-          await _push();
-          await localStore.settled();
-        }
-        _computeAndEmitUnsyncedState("sync");
-      });
+  Future<void> sync() => _serialized(_sync);
+
+  Future<void> _sync() async {
+    if (_disposed) return;
+    if (persistenceService != null) {
+      final resuming = pullPaused;
+      if (resuming) _pause.add(false);
+      try {
+        await _pull();
+      } catch (_) {
+        if (resuming && !_disposed && !pullPaused) _pause.add(true);
+        rethrow;
+      }
+      await _push();
+      await localStore.settled();
+    }
+    _computeAndEmitUnsyncedState("sync");
+  }
 
   Future<void> logOut() async {
     // Drain any in-flight page before clearing the session.
