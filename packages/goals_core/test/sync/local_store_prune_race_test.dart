@@ -106,6 +106,7 @@ void main() {
       // While the read is paused, an unrelated op for the same goal is
       // stored and indexed and the cursor advances past it.
       await store.storeSyncedOps([_incomingOp]);
+      await store.commitCursor(_incomingOp.hlcTimestamp);
       await store.settled();
       expect(repo.cursor, _incomingOp.hlcTimestamp);
 
@@ -150,6 +151,7 @@ void main() {
       // The missing op lands (stored and cursor-covered) after the read saw
       // it missing but before the prune decision.
       await resolvingStore.storeSyncedOps([_danglingOp]);
+      await resolvingStore.commitCursor(_danglingOp.hlcTimestamp);
       await resolvingStore.settled();
       expect(resolvedRepo.cursor, _danglingOp.hlcTimestamp);
 

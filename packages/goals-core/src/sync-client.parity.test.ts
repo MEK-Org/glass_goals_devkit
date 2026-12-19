@@ -70,6 +70,8 @@ function describeGoal(goal: Goal) {
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 class Runner {
+  now = Date.UTC(2026, 0, 1);
+  pageSize = 4000;
   persistence = new MemoryPersistenceService();
   store = new CountingLocalStore();
   client: SyncClient | null = null;
@@ -86,6 +88,8 @@ class Runner {
   async start(cap: number) {
     this.client = new SyncClient(this.persistence, this.store, {
       residentSoftCap: cap,
+      clock: () => this.now,
+      pageSize: this.pageSize,
     });
     await this.client.init();
   }
@@ -153,9 +157,13 @@ class Runner {
     for (const step of scenario.steps) {
       switch (step.op) {
         case "start":
+          this.pageSize = step.pageSize ?? 4000;
+          if (step.nowMs != null) this.now = step.nowMs;
           await this.start(step.cap ?? 2000);
           break;
         case "restart":
+          this.now += 120_000;
+          await this.client!.sync();
           this.stop();
           await this.start(step.cap ?? 2000);
           break;
@@ -163,6 +171,7 @@ class Runner {
           await this.client!.loadGoal(step.id);
           break;
         case "remote":
+          this.now += 1000;
           await this.persistence.save((step.ops as WireOp[]).map(expandOp));
           break;
         case "modify":

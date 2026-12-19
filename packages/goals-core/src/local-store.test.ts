@@ -184,7 +184,7 @@ describe("CachingLocalStore.settled", () => {
     await settled;
 
     expect((await repo.loadOps(["a", "b"])).map((op) => op?.id)).toEqual(["a", "b"]);
-    expect(repo.cursor).toBe(hlc(2));
+    expect(repo.cursor).toBeNull();
     expect((await repo.loadGoalIndexEntries(["g1"])).get("g1")?.opIds).toEqual([
       "a",
       "b",

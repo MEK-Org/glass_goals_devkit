@@ -272,7 +272,7 @@
       "getAllOps": 0,
       "refs": {},
       "watches": {},
-      "cursor": "000000000003000:00000:srv"
+      "cursor": "000000000002000:00000:"
     },
     {
       "label": "in-session after late batch",
@@ -303,13 +303,13 @@
       ],
       "unsynced": 0,
       "loads": {
-        "g": 2,
-        "q": 2
+        "g": 1,
+        "q": 1
       },
       "getAllOps": 0,
       "refs": {},
       "watches": {},
-      "cursor": "000000000003000:00000:srv"
+      "cursor": "000000000003000:00000:"
     },
     {
       "label": "after restart",
@@ -340,8 +340,8 @@
       ],
       "unsynced": 0,
       "loads": {
-        "g": 3,
-        "q": 3
+        "g": 2,
+        "q": 2
       },
       "getAllOps": 0,
       "refs": {},
@@ -2311,7 +2311,7 @@
       ],
       "unsynced": 0,
       "loads": {
-        "c": 5,
+        "c": 3,
         "p": 1,
         "x": 1,
         "y": 1
@@ -2369,7 +2369,7 @@
       ],
       "unsynced": 0,
       "loads": {
-        "c": 5,
+        "c": 3,
         "p": 1,
         "x": 1,
         "y": 1
@@ -2427,7 +2427,7 @@
       ],
       "unsynced": 0,
       "loads": {
-        "c": 6,
+        "c": 4,
         "p": 2,
         "x": 2,
         "y": 2

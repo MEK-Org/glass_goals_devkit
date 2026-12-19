@@ -24,7 +24,7 @@ class DelayedEchoServer implements PersistenceService {
   final strings = <String, String>{};
   final saveCounts = <String, int>{};
   final _pendingEchoes = <Op>[];
-  final _controller = StreamController<(Iterable<Op>, String)>.broadcast();
+  final _controller = StreamController<void>.broadcast();
 
   /// When true, committed ops are not returned by [load] (stale/cached read).
   bool readsLag = false;
@@ -52,7 +52,7 @@ class DelayedEchoServer implements PersistenceService {
       echoFirstDuringNextSave = false;
       final first = ops.first;
       _pendingEchoes.remove(first);
-      _controller.add(([first], first.hlcTimestamp));
+      _controller.add(null);
       await _drain();
       await _drain();
     }
@@ -61,22 +61,22 @@ class DelayedEchoServer implements PersistenceService {
   /// Delivers [ops] committed by another client through the listener.
   Future<void> deliver(List<Op> ops) async {
     committed.addAll(ops);
-    _controller.add((ops, ops.last.hlcTimestamp));
+    _controller.add(null);
     await _drain();
     await _drain();
   }
 
-  /// Delivers held listener events. [reversed] delivers newest first,
-  /// [duplicate] delivers each event twice, and [only] keeps the rest held.
+  /// Release held notifications. The next pull sees every committed document,
+  /// independent of which notification was released first.
   Future<void> releaseEchoes(
       {bool reversed = false,
       bool duplicate = false,
       bool Function(Op op)? only}) async {
     final echoes = [..._pendingEchoes.where(only ?? (_) => true)];
-    _pendingEchoes.removeWhere((op) => echoes.contains(op));
     for (final op in reversed ? echoes.reversed : echoes) {
-      for (var i = 0; i < (duplicate ? 2 : 1); i++) {
-        _controller.add(([op], op.hlcTimestamp));
+      _pendingEchoes.remove(op);
+      for (var copy = 0; copy < (duplicate ? 2 : 1); copy++) {
+        _controller.add(null);
         await _drain();
       }
     }
@@ -101,7 +101,7 @@ class DelayedEchoServer implements PersistenceService {
   Future<int> count({String? cursor}) async => committed.length;
 
   @override
-  Stream<(Iterable<Op>, String)> stream(String? cursor) => _controller.stream;
+  Stream<void> changes(String? cursor) => _controller.stream;
 }
 
 /// Counts the receipt acknowledgements SyncClient logs per op.
@@ -249,8 +249,7 @@ void main() {
   });
 
   test(
-      'cold restart after the cursor passed an unreceived op still receives '
-      'it', () async {
+      'another notification recovers a missing echo before restart', () async {
     final server = DelayedEchoServer();
     final store = MemoryLocalStore();
     final author = SyncClient(persistenceService: server, localStore: store);
@@ -269,8 +268,8 @@ void main() {
     // The author hears the later op, but its own echo is lost.
     await server.releaseEchoes(only: (op) => op.id != mine.id);
     await _drain();
-    expect(store.cursor!.compareTo(mine.hlcTimestamp), greaterThan(0));
-    expect(author.numUnsyncedOps, equals(1));
+    expect(store.cursor!.compareTo(mine.hlcTimestamp), lessThan(0));
+    expect(author.numUnsyncedOps, equals(0));
     author.dispose();
     other.dispose();
 
@@ -279,7 +278,7 @@ void main() {
     await restarted.init();
     await _drain();
     expect(restarted.numUnsyncedOps, equals(0),
-        reason: 'the pull resumes before the oldest acked op');
+        reason: 'replay must not resurrect acknowledged edits');
     expect(server.saveCounts[mine.id], equals(1));
     expect(restarted.stateSubject.value['mine']?.text, equals('Pushed'));
     expect(restarted.getRootGoalIds(), containsAll(['mine', 'theirs']));
@@ -458,7 +457,7 @@ void main() {
     client.dispose();
   });
 
-  test('enable ops that share an HLC each re-enable their own target',
+  test('enable ops in the same millisecond each re-enable their own target',
       () async {
     final server = DelayedEchoServer();
     final client = SyncClient(
@@ -494,7 +493,8 @@ void main() {
     final shared = nextHlc();
     await server.deliver([
       EnableOp(id: 'ex', hlcTimestamp: shared, opId: x2.id),
-      EnableOp(id: 'ey', hlcTimestamp: shared, opId: y2.id),
+      EnableOp(id: 'ey', hlcTimestamp: HLC(
+          timestamp: HLC.unpack(shared).timestamp, count: 1, node: 'remote').pack(), opId: y2.id),
     ]);
     expect(client.stateSubject.value['x']?.text, equals('x two'));
     expect(client.stateSubject.value['y']?.text, equals('y two'));

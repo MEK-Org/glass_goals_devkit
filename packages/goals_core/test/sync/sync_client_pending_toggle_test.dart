@@ -12,7 +12,7 @@ import 'package:test/test.dart';
 class _ControlledPersistence implements PersistenceService {
   final _historyById = <String, Op>{};
   final _pendingEchoes = <List<Op>>[];
-  final _stream = StreamController<(Iterable<Op>, String)>.broadcast();
+  final _stream = StreamController<void>.broadcast();
 
   _ControlledPersistence(Iterable<Op> seed) {
     _remember(seed);
@@ -54,18 +54,14 @@ class _ControlledPersistence implements PersistenceService {
       .length;
 
   @override
-  Stream<(Iterable<Op>, String)> stream(String? cursor) => _stream.stream;
+  Stream<void> changes(String? cursor) => _stream.stream;
 
   void deliverNextEcho() {
     if (_pendingEchoes.isEmpty || _pendingEchoes.first.isEmpty) {
       throw StateError('No accepted batch is waiting for an echo');
     }
-    final batch = _pendingEchoes.removeAt(0);
-    final cursor = (batch.toList()
-          ..sort((a, b) => a.hlcTimestamp.compareTo(b.hlcTimestamp)))
-        .last
-        .hlcTimestamp;
-    _stream.add((batch, cursor));
+    _pendingEchoes.removeAt(0);
+    _stream.add(null);
   }
 
   Future<void> dispose() => _stream.close();
@@ -189,8 +185,11 @@ void main() {
     expect(_text(client), 'Original');
     await client.redo();
     expect(_text(client), 'Changed');
+    // Both changes are visible on the first notification.
     await _deliverAndSettle(persistence, repository, store);
-    await _deliverAndSettle(persistence, repository, store);
+    persistence.deliverNextEcho();
+    await Future<void>.delayed(Duration.zero);
+    await client.syncFuture;
     expect(_text(client), 'Changed');
 
     await client.undo();

@@ -101,9 +101,23 @@ TS `BehaviorSubject`; subscribe to it with `stream.subscribe(listener)`.
 
 Other modules:
 
-- `InitialOpFetcher` (`initial_op_fetcher.dart`) is not ported.
+- The MCP app ports `InitialOpFetcher` in `mcp/src/initial-op-fetcher.ts`.
 - `MemoryLocalStore` used to live in `sync-client.ts` and is still re-exported
   from there.
+
+## Inbound history
+
+Both clients treat subscription events as notifications to pull. A scan starts
+from the durable cursor, rewinding for older acknowledged operations when
+necessary. Each page starts strictly after the previous page’s final HLC.
+The stored checkpoint is capped at 90 seconds before the scan started. Only
+the in-memory page position advances through newer documents.
+
+A page waits for local writes and indexes before acknowledging pending edits.
+A failed write restarts the scan from the committed cursor once. A failed
+retry pauses notification pulls until an explicit sync resumes them.
+The initial download stages all pages before committing the global indexes
+and checkpoint. The shared late-arrival scenario exercises two-document pages.
 
 ## Implementation differences that do not change observed behavior
 
@@ -116,13 +130,8 @@ Other modules:
   pending; the Dart writes the repository copy unconditionally. Because a
   concurrent read of the same goal joins the pending request, no known
   sequence reaches this, so the guard is defensive only.
-- `CachingLocalStore.settled()` exists in both clients. It drains queued op
-  storage, including batches queued while it waits, so the repository and its
-  cursor cover those batches when it resolves. `SyncClient.sync()` awaits this
-  barrier after its pull and push in both clients. It covers storage already
-  queued by the pull or an echo; a pushed operation whose server echo arrives
-  only after that drain can still remain pending/acknowledged when `sync()`
-  returns.
+- `CachingLocalStore.settled()` drains queued storage. An accepted push
+  remains pending until a subsequent pull stores it.
 - `MemoryPersistenceService.settled()` is a method; the Dart's is a getter.
 - After `dispose`, a late emission is dropped. The Dart throws "Cannot add new
   events after calling close" into the zone.
@@ -133,11 +142,9 @@ Other modules:
 When the app passes a `baseFoldWindow` (Glass Goals passes two minutes; the
 default is off), the Dart client folds working ops older than it into the
 base and drops them from memory, on a timer that runs 10 s after the last op
-or 60 s after the first, whichever comes first. It also stamps each
-new local op from the wall clock, where the port increments the last HLC.
-The TS client does not fold: its base stays where startup left it. Both
-clients handle an op behind the base the same way (1 and 2 below), which is
-all the shared fixture can observe.
+or 60 s after the first, whichever comes first. Both clients fold the safe
+prefix at startup and stamp new edits using the wall clock. TypeScript does
+not schedule additional folds during the session.
 
 ## Known Dart behaviors the port keeps
 

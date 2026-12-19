@@ -25,9 +25,9 @@ abstract class LocalStore {
   /// all pages and their global indexes have succeeded.
   String? get cursor;
   Future<void> commitCursor(String value);
+  Future<void> limitCursor(String upperBound);
 
-  /// Initial download builds its global indexes only after the final page.
-  Future<void> stageInitialOps(Iterable<Op> ops);
+  void clearCaches();
 
   Future<void> init();
 
@@ -51,6 +51,8 @@ abstract class LocalStore {
   Set<String> getAckedOpIds();
   Future<void> setAckedOpIds(Iterable<String> opIds);
 
+  /// Store operations and their per-goal indexes. Only a reader of ordered
+  /// history can establish coverage and call [commitCursor].
   Future<void> storeSyncedOps(Iterable<Op> ops);
 
   /// Populates in-memory op and string caches without writing to the repository.
@@ -114,9 +116,6 @@ class CachingLocalStore implements LocalStore {
   final _opCache = <String, Op>{};
 
   final _opStorageQueue = Queue();
-  // A queued successor cannot establish continuity after an earlier failure.
-  // Require the missing operations to be replayed before advancing again.
-  Map<String, String> _missing = {};
 
   final _opReadQueue = Queue();
 
@@ -133,6 +132,7 @@ class CachingLocalStore implements LocalStore {
     required this.repo,
   });
 
+  @override
   void clearCaches() {
     _stringCache.clear();
     _opCache.clear();
@@ -162,10 +162,14 @@ class CachingLocalStore implements LocalStore {
   String? get cursor => repo.cursor;
 
   @override
-  Future<void> commitCursor(String value) async {
-    if (_missing.isNotEmpty) {
-      throw StateError('Cannot advance past an incomplete op batch');
+  Future<void> limitCursor(String upperBound) async {
+    if (cursor != null && cursor!.comesAfter(upperBound)) {
+      await repo.commitCursor(upperBound);
     }
+  }
+
+  @override
+  Future<void> commitCursor(String value) async {
     if (cursor == null || value.comesAfter(cursor!)) {
       await repo.commitCursor(value);
     }
@@ -570,37 +574,16 @@ class CachingLocalStore implements LocalStore {
   }
 
   @override
-  Future<void> storeSyncedOps(Iterable<Op> ops) =>
-      _storeBatch(ops, advance: true);
-
-  @override
-  Future<void> stageInitialOps(Iterable<Op> ops) =>
-      _storeBatch(ops, advance: false);
-
-  Future<void> _storeBatch(Iterable<Op> ops, {required bool advance}) async {
+  Future<void> storeSyncedOps(Iterable<Op> ops) async {
     final batch = ops.toList();
     if (batch.isEmpty) return;
     await _opStorageQueue.add(() async {
-      if (_missing.isNotEmpty) {
-        final incoming = {for (final op in batch) op.id: op.hlcTimestamp};
-        if (_missing.entries.any((e) => incoming[e.key] != e.value)) {
-          throw StateError('Replay the failed op batch before advancing');
-        }
-      }
       cacheOps(batch);
       try {
         await _doOpStorage(batch);
-        _missing.clear();
-        if (advance) {
-          await commitCursor(batch.map((op) => op.hlcTimestamp).max);
-        }
       } catch (_) {
-        // In particular, an optimistic goal index entry must not cause the
-        // retry to skip a failed durable index write.
+        // An optimistic index entry must not hide a failed durable write.
         clearCaches();
-        if (advance) {
-          _missing = {for (final op in batch) op.id: op.hlcTimestamp};
-        }
         rethrow;
       }
     });
@@ -787,7 +770,6 @@ class CachingLocalStore implements LocalStore {
       await _opStorageQueue.onComplete;
     }
     await repo.clear();
-    _missing.clear();
     clearCaches();
   }
 

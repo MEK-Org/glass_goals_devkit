@@ -410,9 +410,13 @@ void main() {
     final persistenceService = MemoryPersistenceService();
 
     // Setup client (client1) to establish the backend state
+    // Let the seed edits age past the replay window before reopening.
+    var now = DateTime.now().subtract(const Duration(minutes: 2));
     final client1 = SyncClient(
-        localStore: sharedLocalStore,
-        persistenceService: MemoryPersistenceService());
+      clock: () => now,
+      localStore: sharedLocalStore,
+      persistenceService: persistenceService,
+    );
     await client1.init();
 
     // R (root)
@@ -447,6 +451,8 @@ void main() {
     await Future.delayed(Duration(milliseconds: 1));
 
     // Test client (client2)
+    now = DateTime.now();
+    await client1.sync();
     final client2 = SyncClient(
         localStore: sharedLocalStore, persistenceService: persistenceService);
     await client2.init();
@@ -596,8 +602,13 @@ void main() {
     final sequenceOfStates = <Map<String, Goal>>[];
 
     // Setup client (client1)
-    final client1 =
-        SyncClient(localStore: store1, persistenceService: persistenceService);
+    // Let the seed edits age past the replay window before reopening.
+    var now = DateTime.now().subtract(const Duration(minutes: 2));
+    final client1 = SyncClient(
+      clock: () => now,
+      localStore: store1,
+      persistenceService: persistenceService,
+    );
 
     await client1.init();
 
@@ -616,6 +627,8 @@ void main() {
     await Future.delayed(Duration.zero);
 
     final logger = MemoryEventLogger();
+    now = DateTime.now();
+    await client1.sync();
     final client2 = SyncClient(
         localStore: store1,
         persistenceService: persistenceService,
@@ -705,10 +718,14 @@ void main() {
     final logger1 = MemoryEventLogger();
 
     // Setup client (client1)
+    // Let the seed edits age past the replay window before reopening.
+    var now = DateTime.now().subtract(const Duration(minutes: 2));
     final client1 = SyncClient(
-        localStore: store,
-        persistenceService: persistenceService,
-        logger: logger1);
+      clock: () => now,
+      localStore: store,
+      persistenceService: persistenceService,
+      logger: logger1,
+    );
 
     await client1.init();
 
@@ -726,6 +743,7 @@ void main() {
     await persistenceService.settled;
     // client1 moves the cursor only once it has stored the echoed ops
     // (#42); sync so client2 starts from fully stored local state.
+    now = DateTime.now();
     await client1.sync();
 
     final logger2 = MemoryEventLogger();
@@ -760,10 +778,14 @@ void main() {
     final logger1 = MemoryEventLogger();
 
     // Setup client (client1)
+    // Let the seed edits age past the replay window before reopening.
+    var now = DateTime.now().subtract(const Duration(minutes: 2));
     final client1 = SyncClient(
-        localStore: store,
-        persistenceService: persistenceService,
-        logger: logger1);
+      clock: () => now,
+      localStore: store,
+      persistenceService: persistenceService,
+      logger: logger1,
+    );
 
     await client1.init();
 
@@ -794,6 +816,7 @@ void main() {
     await persistenceService.settled;
     // client1 moves the cursor only once it has stored the echoed ops
     // (#42); sync so client2 starts from fully stored local state.
+    now = DateTime.now();
     await client1.sync();
 
     final logger2 = MemoryEventLogger();

@@ -4,7 +4,7 @@
 // The scenarios live in fixtures/sync_parity_scenarios.json and the observed
 // output in fixtures/sync_parity_expected.json. The TypeScript suite
 // (goals-core/src/sync-client.parity.test.ts) asserts the same expected file,
-// so a behavior change on either side fails one of the two suites.
+// including exact cursor values and read counts.
 //
 // Regenerate the expected output from Dart with:
 //   UPDATE_SYNC_PARITY=1 dart test test/sync/sync_parity_fixture_test.dart
@@ -58,6 +58,8 @@ class _Runner {
   final persistence = MemoryPersistenceService();
   final store = CountingLocalStore();
   SyncClient? client;
+  DateTime now = DateTime.utc(2026);
+  int pageSize = 4000;
   final refs = <String, GoalRef>{};
   final watches = <String, WatchedGoalSet>{};
 
@@ -75,6 +77,8 @@ class _Runner {
       persistenceService: persistence,
       localStore: store,
       residentSoftCap: cap,
+      clock: () => now,
+      pageSize: pageSize,
     );
     await client!.init();
   }
@@ -137,13 +141,21 @@ class _Runner {
         .cast<Map<String, dynamic>>()) {
       switch (step['op']) {
         case 'start':
+          pageSize = step['pageSize'] ?? 4000;
+          if (step['nowMs'] != null) {
+            now = DateTime.fromMillisecondsSinceEpoch(step['nowMs']);
+          }
           await start(step['cap'] ?? 2000);
         case 'restart':
+          // Reopen after the final edits have aged out of replay.
+          now = now.add(const Duration(minutes: 2));
+          await client!.sync();
           stop();
           await start(step['cap'] ?? 2000);
         case 'load':
           await client!.loadGoal(step['id']);
         case 'remote':
+          now = now.add(const Duration(seconds: 1));
           await persistence.save((step['ops'] as List<dynamic>)
               .map((json) => Op.fromJsonMap(json))
               .toList());

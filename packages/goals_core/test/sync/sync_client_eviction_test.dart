@@ -37,7 +37,10 @@ Future<({SyncClient client, MemoryLocalStore store, MemoryPersistenceService per
   final persistence = MemoryPersistenceService();
   final store = MemoryLocalStore();
 
+  // Let the seed edits age past the replay window before reopening.
+  var now = DateTime.now().subtract(const Duration(minutes: 2));
   final producer = SyncClient(
+    clock: () => now,
     persistenceService: persistence,
     localStore: store,
   );
@@ -49,6 +52,8 @@ Future<({SyncClient client, MemoryLocalStore store, MemoryPersistenceService per
   // Drain the persistence-subscription microtasks so the cursor reflects all
   // saved ops before we dispose.
   await Future<void>.delayed(Duration.zero);
+  now = DateTime.now();
+  await producer.sync();
   producer.dispose();
 
   final client = SyncClient(

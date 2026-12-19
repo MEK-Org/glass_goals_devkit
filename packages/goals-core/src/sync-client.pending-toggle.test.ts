@@ -16,7 +16,7 @@ import { SyncClient } from "./sync-client";
 class ControlledPersistence implements PersistenceService {
   private readonly historyById = new Map<string, AnyOp>();
   private readonly listeners = new Set<
-    (ops: AnyOp[], cursor: string) => void
+    () => void
   >();
   private readonly pendingEchoes: AnyOp[][] = [];
 
@@ -65,9 +65,9 @@ class ControlledPersistence implements PersistenceService {
     ).length;
   }
 
-  subscribeJSON(
+  subscribeChanges(
     _cursor: string | null,
-    callback: (ops: AnyOp[], cursor: string) => void,
+    callback: () => void,
   ): () => void {
     this.listeners.add(callback);
     return () => this.listeners.delete(callback);
@@ -79,8 +79,7 @@ class ControlledPersistence implements PersistenceService {
     if (batch == null || batch.length === 0) {
       throw new Error("No accepted batch is waiting for an echo");
     }
-    const cursor = [...batch].sort(byHlc).at(-1)!.hlcTimestamp;
-    for (const listener of this.listeners) listener(batch, cursor);
+    for (const listener of this.listeners) listener();
   }
 
   private remember(ops: Iterable<AnyOp>): void {
@@ -135,7 +134,7 @@ class TrackingStore extends CachingLocalStore {
     return new Promise((resolve) => this.completionWaiters.set(count, resolve));
   }
 
-  override async storeSyncedOps(ops: Iterable<AnyOp>): Promise<void> {
+  override async storeSyncedOps(ops: readonly AnyOp[]): Promise<void> {
     await super.storeSyncedOps(ops);
     this.completedWrites++;
     for (const [count, resolve] of this.completionWaiters) {
@@ -195,8 +194,10 @@ describe("SyncClient pending toggle persistence boundary (#42)", () => {
     expect(textOf(client)).toBe("Original");
     await client.redo();
     expect(textOf(client)).toBe("Changed");
+    // The first notification pulls both changes.
     await deliverAndSettle(persistence, repository, store);
-    await deliverAndSettle(persistence, repository, store);
+    persistence.deliverNextEcho();
+    await client.syncFuture;
     expect(textOf(client)).toBe("Changed");
 
     await client.undo();
