@@ -1,7 +1,7 @@
 // glass_goals#527: a resting 1px "Whisper" hairline between goal rows, inset
 // 16 on the right and 16 + 16 * sepDepth on the left, where active hover,
 // drag and shift-select indicators still take its place.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath;

@@ -1,6 +1,6 @@
 // glass_goals#527: GoalsTheme.itemSeparatorColor, defaulting to Whisper
 // #ECE7DA, colors the resting hairline between goal rows.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath;
 import 'package:goals_core/sync.dart'

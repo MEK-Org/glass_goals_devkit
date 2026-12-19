@@ -6,7 +6,7 @@
 // one hit target across both toggle directions. The actions always come
 // after the arrow, at the row's trailing edge (glass_goals#549).
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath, WorldContext;
 import 'package:goals_core/sync.dart'

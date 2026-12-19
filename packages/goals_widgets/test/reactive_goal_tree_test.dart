@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:fade_shimmer/fade_shimmer.dart' show FadeShimmer, FadeTheme;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show Goal, GoalPath, WorldContext;
 import 'package:goals_core/sync.dart'

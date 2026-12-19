@@ -1,4 +1,4 @@
-import "package:flutter/material.dart" show ThemeExtension, Color, TextStyle;
+import "package:material_ui/material_ui.dart" show ThemeExtension, Color, TextStyle;
 
 class GoalsTheme extends ThemeExtension<GoalsTheme> {
   final double uiUnit;

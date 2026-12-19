@@ -1,7 +1,7 @@
 // Regression tests for MEK-Org/glass_goals#508: ctrl/cmd-click multi-selection
 // not always highlighted.
 import 'package:flutter/gestures.dart' show kPrimaryMouseButton, PointerDeviceKind;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath;

@@ -4,7 +4,7 @@
 // its trailing actions slot on hover, and a path that fitted at rest folded
 // to `… > leaf` exactly when the pointer reached it to drag or edit.
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath, WorldContext;
 import 'package:goals_core/sync.dart'

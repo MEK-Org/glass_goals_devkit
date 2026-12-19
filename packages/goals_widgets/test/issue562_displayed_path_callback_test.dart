@@ -1,7 +1,7 @@
 // glass_goals#562: `>` displayed-path search works on parentless goal items
 // (e.g. embedded document references) and hover headers when `onSelectPath` /
 // `onSelectDisplayedPath` is supplied.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath, WorldContext;
 import 'package:goals_core/sync.dart'
