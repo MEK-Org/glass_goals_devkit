@@ -9,7 +9,8 @@
     "test": "vitest"
   },
   "dependencies": {
-    "@thkp-eng/goals-types": "workspace:*"
+    "@thkp-eng/goals-types": "workspace:*",
+    "rxjs": "^7.8.2"
   },
   "devDependencies": {
     "@types/node": "^25.3.2",

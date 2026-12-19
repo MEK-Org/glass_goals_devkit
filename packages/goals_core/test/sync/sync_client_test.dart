@@ -646,7 +646,7 @@ void main() {
     expect(goals2['0']!.text, equals('root'));
   });
 
-  test("async emit reflects the modification once its future resolves",
+  test("an unloaded target waits for its history before publication",
       () async {
     final store1 = MemoryLocalStore();
     final persistenceService = MemoryPersistenceService();
@@ -662,8 +662,8 @@ void main() {
       text: 'root',
     ));
 
-    // Emission is no longer synchronous: nothing is reflected in
-    // `stateSubject` before the modify future resolves.
+    // This id has never been loaded. Publishing now could expose a
+    // partial goal before its stored history is available.
     expect(client1.stateSubject.value['0'], isNull);
 
     await modification;

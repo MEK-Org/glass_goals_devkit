@@ -33,6 +33,7 @@ export interface LocalStore {
   init(): Promise<void>;
   incrementFullSyncCount(): void;
 
+  /** Install the pending snapshot synchronously, then await persistence. */
   setUnsyncedOps(ops: Iterable<AnyOp>): Promise<void>;
   /** Unsynced ops, deduped by id and sorted by HLC. */
   getUnsyncedOps(): AnyOp[];
@@ -267,16 +268,18 @@ export class CachingLocalStore implements LocalStore {
 
   async setUnsyncedOps(ops: Iterable<AnyOp>): Promise<void> {
     const opMap = new Map<string, AnyOp>();
+    const writes: Promise<void>[] = [];
     for (const op of ops) {
       opMap.set(op.id, op);
       // Eagerly store the text in the string box
       const text = extractEntryTextField(op);
       if (text) {
         this.stringCache.put(text.entryId, text.text);
-        void this.repo.storeString(text.entryId, text.text);
+        writes.push(this.repo.storeString(text.entryId, text.text));
       }
     }
-    await this.repo.setUnsyncedOps([...opMap.values()].sort(byHlc));
+    writes.push(this.repo.setUnsyncedOps([...opMap.values()].sort(byHlc)));
+    await Promise.all(writes);
   }
 
   private async getGoalIndexBatch(): Promise<void> {

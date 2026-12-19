@@ -60,7 +60,7 @@ The scenarios cover:
 | `local_store.dart` `LocalStore`, `CachingLocalStore`, `MemoryLocalStore`, `CacheMissException` | `local-store.ts` |
 | `sync_repository.dart` `SyncRepository`, `MemorySyncRepository` | `sync-repository.ts` |
 | `persistence_service.dart` `PersistenceService`, `MemoryPersistenceService` | `persistence.ts` |
-| rxdart `BehaviorSubject` | `subject.ts` (minimal) |
+| rxdart `BehaviorSubject` | RxJS `BehaviorSubject` |
 | `getAffectedGoalIdsFromDeltaOp`, `Op.extractEntryTextField` (goals_types) | `op-utils.ts` |
 
 ## SyncClient API inventory
@@ -97,13 +97,33 @@ The Dart takes named parameters, including `logger`.
 | — | `stats.appliedDeltaOps` | TS only. A diagnostic counter used by the cost tests. |
 
 `GoalRef` and `WatchedGoalSet` match the Dart. `WatchedGoalSet.stream` is the
-TS `BehaviorSubject`; subscribe to it with `stream.subscribe(listener)`.
+RxJS `BehaviorSubject`. Calling `stream.subscribe(listener)` immediately replays
+the current snapshot and returns a subscription. Use `subscription.unsubscribe()`
+to detach, or `stream.pipe(skip(1))` to observe only future changes.
+`SyncClient.subscribe(cb)` retains its function-based cleanup API.
 
 Other modules:
 
 - The MCP app ports `InitialOpFetcher` in `mcp/src/initial-op-fetcher.ts`.
 - `MemoryLocalStore` used to live in `sync-client.ts` and is still re-exported
   from there.
+
+## Local publication
+
+For fully loaded goals, both clients publish a local edit to state and active
+watches in the calling turn. This includes undo and redo when the original
+operation is in memory. An edit that needs an unloaded goal, a prior parent
+or a folded operation takes the asynchronous load path. Await the mutation
+when callers need that path to finish or need to observe a storage error.
+
+Pending writes expose their snapshot synchronously. Upload waits for local
+persistence. If the store rolls back, the client projects the remaining
+snapshot and propagates the write error. Listeners can dispatch edits or
+change their watched ids during delivery. Those notifications drain after
+the current snapshot reaches the other listeners.
+
+Timing assertions live in the paired local publication tests. The shared
+scenario fixtures check the settled results.
 
 ## Inbound history
 

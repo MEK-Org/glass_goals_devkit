@@ -19,7 +19,7 @@ class GoalSubjectRegistry {
     if (existing != null) {
       return existing;
     }
-    final subject = BehaviorSubject<Goal?>.seeded(initial());
+    final subject = BehaviorSubject<Goal?>.seeded(initial(), sync: true);
     _subjects[goalId] = subject;
     return subject;
   }
@@ -41,7 +41,8 @@ class GoalSubjectRegistry {
   /// subject exists.
   void close(String goalId) {
     final subject = _subjects.remove(goalId);
-    subject?.close();
+    // The last pin may be released inside this very subject's listener.
+    if (subject != null) Future<void>.microtask(subject.close);
   }
 
   /// Closes every subject in the registry. Called from [SyncClient.logOut]
