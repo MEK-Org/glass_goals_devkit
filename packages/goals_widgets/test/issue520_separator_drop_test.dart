@@ -1,6 +1,6 @@
 // glass_goals#520: dropping on the separator after the last child of an
 // expanded parent, and the separator's drop indicator.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart'

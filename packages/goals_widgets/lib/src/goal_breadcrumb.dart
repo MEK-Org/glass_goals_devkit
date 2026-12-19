@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' show Color, FontWeight, Offset, Shadow;
 
 import 'package:fade_shimmer/fade_shimmer.dart' show FadeShimmer;
-import 'package:flutter/material.dart'
+import 'package:material_ui/material_ui.dart'
     show
         Colors,
         IconButton,

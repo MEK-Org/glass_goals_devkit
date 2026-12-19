@@ -3,7 +3,7 @@
 // open the crumb's goal as a tap does, and while it shows it holds open the
 // `…` list it was opened from. Without a builder a crumb is just its label.
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath, WorldContext;
 import 'package:goals_core/sync.dart'

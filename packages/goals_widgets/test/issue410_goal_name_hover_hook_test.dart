@@ -3,7 +3,7 @@
 // breadcrumbHoverBuilder (#404). The hover wraps the name only, can open the
 // row's goal as tapping the row does, and leaves clicking the name to edit
 // its title alone. Without a builder a row renders as before.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath;
 import 'package:goals_core/sync.dart'

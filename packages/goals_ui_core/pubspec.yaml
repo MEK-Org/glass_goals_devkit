@@ -9,6 +9,7 @@ environment:
 
 dependencies:
   connectivity_plus: ^7.0.0
+  material_ui: ^1.12.0
   flutter:
     sdk: flutter
   goals_core:

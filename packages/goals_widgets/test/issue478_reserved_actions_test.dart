@@ -13,7 +13,7 @@
 // then the actions at the trailing edge. The actions never move before the
 // arrow; on hover the arrow moves left with the title instead.
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:goals_core/model.dart' show GoalPath, WorldContext;
 import 'package:goals_core/sync.dart'

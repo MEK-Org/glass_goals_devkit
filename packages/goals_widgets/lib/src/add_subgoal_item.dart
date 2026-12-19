@@ -1,6 +1,6 @@
 import 'dart:async' show StreamSubscription;
 
-import 'package:flutter/material.dart' show Colors, Icons, Material, Theme;
+import 'package:material_ui/material_ui.dart' show Colors, Icons, Material, Theme;
 import 'package:flutter/painting.dart'
     show EdgeInsets, EdgeInsetsGeometry, TextStyle;
 import 'package:flutter/services.dart' show SystemMouseCursors, TextSelection;

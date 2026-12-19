@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:goals_core/model.dart';
 import 'package:goals_core/sync.dart';
 import 'package:goals_ui_core/core.dart';

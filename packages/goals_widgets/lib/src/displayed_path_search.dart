@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart' show Material;
+import 'package:material_ui/material_ui.dart' show Material;
 import 'package:flutter/widgets.dart';
 import 'package:goals_core/model.dart' show GoalPath;
 import 'package:goals_ui_core/core.dart'

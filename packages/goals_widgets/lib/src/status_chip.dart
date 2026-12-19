@@ -1,6 +1,6 @@
 import 'dart:async' show StreamSubscription;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:goals_core/model.dart'
     show Goal, GoalPath, WorldContext, getGoalStatus;
 import 'package:goals_core/sync.dart';

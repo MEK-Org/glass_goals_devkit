@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_dropzone/flutter_dropzone.dart'
     show DropzoneViewController;
-import 'package:flutter/material.dart'
+import 'package:material_ui/material_ui.dart'
     show Colors, IconButton, Icons, Theme;
 import 'dart:ui' show FontWeight;
 import 'package:flutter/painting.dart'
