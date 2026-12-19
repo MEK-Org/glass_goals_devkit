@@ -201,7 +201,7 @@ class _Harness {
     final field = adding ? _add : _inline;
     if (field.evaluate().isEmpty) {
       await tester.tap(
-        adding ? find.text('[Add goal]').last : find.text('Old goal'),
+        adding ? find.text('[Add goal]').last : find.text(inlineText),
       );
       await tester.pumpAndSettle();
     }
@@ -576,15 +576,17 @@ void main() {
     );
   }
   for (final newestFirst in [false, true]) {
-    testWidgets('inline revert to live text awaits older edit newestFirst=$newestFirst', (tester) async {
+    testWidgets('inline revert while the first save is pending newestFirst=$newestFirst', (tester) async {
       final h = _Harness(tester);
       await h.start();
       await h.edit();
       h.remote.hold = true;
       await h.submit();
-      expect(h.client.stateSubject.value['g1']!.text, 'Old goal');
+      // Holding the remote save does not delay local publication.
+      expect(h.client.stateSubject.value['g1']!.text, 'New goal');
       await h.edit(text: 'Old goal');
       await h.submit();
+      expect(h.client.stateSubject.value['g1']!.text, 'Old goal');
       expect(h.remote.calls, hasLength(2));
       expect(_inline, findsOneWidget);
       expect(h.inlineText, 'Old goal');
@@ -645,6 +647,8 @@ void main() {
       if (change == 'cancel') {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
+        expect(_inline, findsNothing);
+        expect(h.inlineText, 'New goal');
         await h.edit(text: 'Second goal');
       }
       if (change == 'dispose') await tester.pumpWidget(const SizedBox());
