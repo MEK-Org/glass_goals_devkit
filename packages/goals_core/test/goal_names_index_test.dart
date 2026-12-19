@@ -103,30 +103,23 @@ void main() {
       expect(syncClient.searchGoalsByName(''), isEmpty);
     });
 
-    // Regression for MEK-Org/glass_goals#77 (Matt's explicit ask on PR #78):
-    // search must return goal ids for goals that a fresh client has NEVER
-    // loaded into its resident working set. On init a client eagerly loads
-    // only root goals (and, transitively, their direct children via the
-    // parent-indexed AddParentLogEntry edge). A *grandchild* of a root is
-    // therefore never resident until an explicit loadGoal — yet search must
-    // still find it, because search reads the persisted name index, not the
-    // resident state. (The modal fix in PR #78 folds resident state in for the
-    // freshly-created-this-session case; this test covers the complementary
-    // case where the goal exists on disk but was never loaded at all.)
-    //
-    // Build the corpus with a short-lived *producer* client, then dispose it so
-    // the shared localStore's cursor is advanced, and open a fresh *consumer*
-    // client over the same store+persistence — the corpus is then
-    // promotable-but-not-resident (same idiom as
-    // sync_client_eviction_test.dart's `_setupConsumerWithCorpus`).
+    // Regression for MEK-Org/glass_goals#77. With the corpus fully
+    // checkpointed, startup loads roots and their direct children. Search
+    // must still find grandchildren through the persisted name index.
     test(
         'search returns ids for goals never loaded into the working set '
         '(persisted grandchildren of an unloaded subtree) (#77)', () async {
       final persistence = MemoryPersistenceService();
       final store = MemoryLocalStore();
 
-      final producer =
-          SyncClient(persistenceService: persistence, localStore: store);
+      var now = DateTime.utc(2026, 1, 1);
+      SyncClient newClient() => SyncClient(
+            persistenceService: persistence,
+            localStore: store,
+            clock: () => now,
+          );
+
+      final producer = newClient();
       await producer.init();
 
       // root -> child -> grandchild. The grandchild's only parent edge is
@@ -153,16 +146,14 @@ void main() {
             )),
       ]);
       await persistence.settled;
-      // Drain the persistence-subscription microtasks so the shared cursor and
-      // the persisted name index reflect every saved op before we dispose.
-      await Future<void>.delayed(Duration.zero);
+      // Recent edits replay on startup and would load the grandchild.
+      // Advance beyond the replay window and checkpoint the entire corpus.
+      now = now.add(const Duration(minutes: 2));
+      await producer.sync();
+      expect(store.cursor, persistence.maxHlc);
       producer.dispose();
 
-      // Fresh consumer over the same store: it loads the persisted name index
-      // and eagerly loads only the root subtree, leaving the grandchild
-      // unloaded.
-      final consumer =
-          SyncClient(persistenceService: persistence, localStore: store);
+      final consumer = newClient();
       await consumer.init();
 
       // Precondition: the grandchild really is absent from the resident working
