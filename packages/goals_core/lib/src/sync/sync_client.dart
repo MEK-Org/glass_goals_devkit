@@ -32,7 +32,8 @@ import 'package:queue/queue.dart' show Queue;
 
 import 'goal_subject_registry.dart' show GoalSubjectRegistry;
 import 'op_history.dart' show OpHistoryEntry, OpHistorySyncState;
-import 'persistence_service.dart' show LoadOpsResp, PersistenceService;
+import 'history_scan.dart';
+import 'persistence_service.dart' show PersistenceService;
 
 enum _GoalLoadState {
   loading,
@@ -60,6 +61,11 @@ class SyncClient {
   late HLC hlc;
 
   final PersistenceService? persistenceService;
+  final int pageSize;
+  // Only the open end of the history needs deduplication. Never use this
+  // cache to skip the server query or to decide how far it is safe to commit.
+  final _recentDocuments = <String>{};
+  bool _pullQueued = false;
   final LocalStore localStore;
 
   Future<void> syncFuture = Future.value();
@@ -172,6 +178,7 @@ class SyncClient {
 
   SyncClient({
     this.persistenceService,
+    this.pageSize = 4000,
     LocalStore? localStore,
     logger,
     this.residentSoftCap = 2000,
@@ -196,7 +203,7 @@ class SyncClient {
   // in memory mapping from "action" ids, to the set of hlc timestamps that that action contained
   final modificationMap = <String, Set<String>>{};
 
-  StreamSubscription? persistenceSubscription;
+  StreamSubscription<void>? persistenceSubscription;
 
   List<String> undoStack = [];
   List<String> redoStack = [];
@@ -209,6 +216,10 @@ class SyncClient {
   Future<void> init() async {
     print('[SYNC-DIAG] SyncClient.init: start');
     await localStore.init();
+    if (persistenceService != null) {
+      // Pre-upgrade stores may have committed the newest observed HLC.
+      await localStore.limitCursor(historyBoundary(_clock(), lateArrivalWindow));
+    }
     hlc = HLC(timestamp: _nowMs(), count: 0, node: localStore.clientId);
     if (localStore.cursor != null) {
       hlc = hlc.receive(HLC.unpack(localStore.cursor!), now: _nowMs());
@@ -230,13 +241,20 @@ class SyncClient {
       await sync();
       print('[SYNC-DIAG] SyncClient.init: sync() completed');
     } catch (e, stackTrace) {
+      // An offline startup must still receive a notification on reconnect.
+      _listenForChanges();
       print('[SYNC-DIAG] SyncClient.init: sync() THREW error=$e');
       print('[SYNC-DIAG] SyncClient.init: stack=$stackTrace');
       rethrow;
     }
 
-    // it's possible the base was updated during sync, so we set it again
-    _baseStateCursor = localStore.cursor;
+    // Startup pulls use the same working state as live pulls. Fold the
+    // completed prefix so older goals can be evicted and loaded on demand.
+    final checkpoint = localStore.cursor;
+    if (checkpoint != null) {
+      // Keep the freshly fetched entries warm for the root loads below.
+      _foldSettledOps('startup', to: checkpoint, trimCache: false);
+    }
 
     final futures = <Future<void>>[];
     for (final goalId in getRootGoalIds()) {
@@ -244,50 +262,43 @@ class SyncClient {
     }
     await Future.wait(futures);
 
-    if (persistenceService != null) {
-      // asyncMap pauses delivery until this batch finishes. Explicit pulls
-      // share the same serialization boundary, including their index writes.
-      persistenceSubscription = persistenceService!
-          .stream(localStore.cursor)
-          .asyncMap((event) => _receive(event.$1.toList()))
-          .listen((_) {}, onError: (Object error, StackTrace stack) {
-        if (!_disposed) stateSubject.addError(error, stack);
-      });
-    }
+    _listenForChanges();
   }
 
-  // Hold a failed batch until an explicit sync retries it. In particular a
-  // late echo may be older than the current cursor and absent from a pull.
-  Future<void> Function()? _failedBatch;
-  Completer<void>? _resumeDelivery;
-
-  Future<void> _receive(List<Op> ops) async {
-    while (!_disposed) {
-      var deferred = false;
-      await _serialized(() async {
-        if (_disposed) return;
-        if (_failedBatch != null) {
-          deferred = true;
-          return;
-        }
-        await _commitBatch(() => _applyRemote(ops));
-      });
-      if (!deferred) return;
-      await _resumeDelivery?.future;
-    }
+  void _listenForChanges() {
+    if (_disposed || persistenceSubscription != null) return;
+    final source = persistenceService;
+    if (source == null) return;
+    persistenceSubscription = source.changes(localStore.cursor).listen(
+      (_) => _requestPull(),
+      onError: _reportPullError,
+    );
   }
 
-  Future<void> _commitBatch(Future<void> Function() apply) async {
-    try {
-      await apply();
-    } catch (_) {
-      _failedBatch = apply;
-      _resumeDelivery ??= Completer<void>();
-      rethrow;
-    }
+  void _reportPullError(Object error, StackTrace stack) {
+    if (!_disposed) stateSubject.addError(error, stack);
   }
 
-  Future<void> _applyRemote(List<Op> ops) async {
+  // At most one follow-up can be waiting behind a running scan. Clear the
+  // flag at entry so even a notification during the final read is honored.
+  // Notifications never upload edits or resume a paused client.
+  void _requestPull() {
+    if (_disposed || _pullQueued || pullPaused) return;
+    _pullQueued = true;
+    unawaited(_serialized(() async {
+      _pullQueued = false;
+      if (_disposed || pullPaused) return;
+      await _pull();
+    }).catchError(_reportPullError));
+  }
+
+  // Only an explicit sync resumes notifications after a failed retry.
+  final _pause = BehaviorSubject<bool>.seeded(false);
+  bool get pullPaused => _pause.value;
+  Stream<bool> get pullPauseChanges => _pause.stream;
+
+  Future<void> _applyRemote(List<Op> ops,
+      {required String checkpoint}) async {
     _pokeOpActivity();
     _remoteBatchesInFlight++;
     try {
@@ -297,34 +308,20 @@ class SyncClient {
       final baseStateCursor = _baseStateCursor;
       final ownEchoIds =
           localStore.getUnsyncedOps().map((op) => op.id).toSet();
+      // Keep unpersisted edits out of the working set. A retry can see
+      // different page boundaries if another client inserted an earlier op.
+      await _persistOps(ops);
       final lateOps = <Op>[];
-
-      // The local store moves the cursor past these ops once it has
-      // stored and indexed them, so a stop before then pulls them again
-      // on restart (#42).
       for (final op in ops) {
         if (baseStateCursor != null &&
             op.hlcTimestamp.comesBeforeOrEquals(baseStateCursor)) {
+          // A previous attempt may have stored the op but failed its index.
+          // Its presence on disk alone cannot prove it is in the base.
           lateOps.add(op);
-          continue;
+        } else {
+          _workingOps[op.id] = op;
         }
-        _logger?.log(
-            'Received op from remote, updating entry in _workingOps',
-            opId: op.id);
-        _workingOps[op.id] = op;
       }
-      if (lateOps.isNotEmpty) {
-        // A redelivered op that is already stored is already in the
-        // base of every loaded goal it touches.
-        final storedHlcs = {
-          for (final op in await localStore
-              .loadOpsById(lateOps.map((op) => op.id)))
-            if (op != null) op.id: op.hlcTimestamp,
-        };
-        lateOps.removeWhere(
-            (op) => storedHlcs[op.id] == op.hlcTimestamp);
-      }
-      await _persistOps(ops);
       final affectedIds = await _computeAffectedGoalIds(ops);
 
       final behindBase = <Op, String>{
@@ -338,7 +335,10 @@ class SyncClient {
         await _recomputeGoalsBehindBase(behindBase, source: 'remote');
       }
 
+      await localStore.commitCursor(checkpoint);
+      await _acknowledgeReceivedOps(ops);
       if (_disposed) return;
+      _maybeEvict();
       _computeAndEmitUnsyncedState(
         "remote ops received",
         affectedGoalIds: affectedIds,
@@ -354,10 +354,8 @@ class SyncClient {
 
   void dispose() {
     _disposed = true;
-    _resumeDelivery?.complete();
-    _resumeDelivery = null;
-    _failedBatch = null;
     _cancelFoldTimers();
+    _pause.close();
     stateSubject.close();
     syncSubject.close();
     _goalSubjects.closeAll();
@@ -455,7 +453,7 @@ class SyncClient {
   Future<bool> _advanceBase(String trigger) async {
     if (baseFoldWindow == null || _disposed) return false;
     if (_pinnedBaseCursor != null) return false;
-    if (_folding || _failedBatch != null) return false;
+    if (_folding || pullPaused) return false;
     _folding = true;
     try {
       for (var attempt = 0; attempt < 3; attempt++) {
@@ -486,7 +484,8 @@ class SyncClient {
   ///
   /// [to] replaces the window as the place the base moves to; the base then
   /// moves there even when no op in memory is that old.
-  bool _foldSettledOps(String trigger, {String? to}) {
+  bool _foldSettledOps(String trigger,
+      {String? to, bool trimCache = true}) {
     final sw = Stopwatch()..start();
     final unsyncedOps = localStore.getUnsyncedOps().toList();
 
@@ -561,7 +560,7 @@ class SyncClient {
     _baseStateCursor = cutoff;
     _baseEpoch++;
     _baseFoldCount++;
-    if (localStore is CachingLocalStore) {
+    if (trimCache && localStore is CachingLocalStore) {
       (localStore as CachingLocalStore).evictCachedOps(before: cutoff);
     }
 
@@ -1643,18 +1642,7 @@ class SyncClient {
     return disabledOps;
   }
 
-  Future<void> _persistOps(
-    Iterable<Op> newSyncedOps, {
-    bool loadAffectedGoals = true,
-    bool asBase = false,
-  }) async {
-    if (newSyncedOps.isEmpty) {
-      if (asBase) {
-        _baseState = _computeStateFromBase(_workingOps.values);
-      }
-      return;
-    }
-
+  Future<void> _persistOps(Iterable<Op> newSyncedOps) async {
     // Prime the in-memory op and string caches before loading affected goals so
     // an incoming op already listed in goalOpsIndex resolves without a miss.
     localStore.cacheOps(newSyncedOps);
@@ -1665,26 +1653,18 @@ class SyncClient {
       _touch(goalId);
     }
 
-    if (loadAffectedGoals) {
-      final futures = <Future<void>>[];
-      for (final goalId in affectedGoalIds) {
-        if (_goalLoadState[goalId] == _GoalLoadState.fullyLoaded) {
-          // if the goal is already fully loaded, we don't need to load it again
-          continue;
-        }
+    final futures = <Future<void>>[];
+    for (final goalId in affectedGoalIds) {
+      if (_goalLoadState[goalId] == _GoalLoadState.fullyLoaded) {
+        // if the goal is already fully loaded, we don't need to load it again
+        continue;
+      }
 
-        _goalLoadState[goalId] = _GoalLoadState.loading;
-        _logger?.log('Loading goal $goalId due to new synced ops');
-        futures.add(loadGoal(goalId));
-      }
-      await Future.wait(futures);
-    } else {
-      for (final goalId in affectedGoalIds) {
-        if (_goalLoadState[goalId] != _GoalLoadState.fullyLoaded) {
-          _goalLoadState[goalId] = _GoalLoadState.fullyLoaded;
-        }
-      }
+      _goalLoadState[goalId] = _GoalLoadState.loading;
+      _logger?.log('Loading goal $goalId due to new synced ops');
+      futures.add(loadGoal(goalId));
     }
+    await Future.wait(futures);
 
     final state = _computeStateFromBase(
       _workingOps.isEmpty
@@ -1745,24 +1725,6 @@ class SyncClient {
     // original can leave the pending queue.
     await localStore.storeSyncedOps(newSyncedOps);
     _storeSeq++;
-    if (asBase) {
-      // A concurrent load can install a goal while the disk writes await.
-      // Fold into the current base, never replace it with the earlier snapshot.
-      _baseState = _computeStateFromBase(
-        _workingOps.isEmpty
-            ? newSyncedOps
-            : [..._workingOps.values, ...newSyncedOps],
-      );
-      for (final op in newSyncedOps) {
-        if (!_emittedWorkingStateOpIds.contains(op.id)) {
-          _emittedBaseStateOpIds.add(op.id);
-        }
-      }
-    }
-
-    await _acknowledgeReceivedOps(newSyncedOps);
-
-    _maybeEvict();
   }
 
   Future<Goal?> loadGoal(String goalId) async {
@@ -1938,45 +1900,50 @@ class SyncClient {
     return opMap.values;
   }
 
-  Future<void> _pull() async {
-    if (persistenceService == null) {
-      print('[SYNC-DIAG] _pull: skipped (no persistenceService)');
-      return;
+  Future<void> _pull({bool retry = true}) async {
+    final service = persistenceService!;
+    final pages = historyPages(service,
+        start: _clock(), after: _pullStartCursor(), pageSize: pageSize);
+    await for (final page in pages) {
+      if (_disposed) return;
+      final ops = page.ops
+          .where((op) => !_recentDocuments.contains(op.hlcTimestamp))
+          .toList();
+      for (final op in ops) {
+        hlc = hlc.receive(HLC.unpack(op.hlcTimestamp), now: _nowMs());
+      }
+      try {
+        await _applyHistoryPage(ops, page.checkpoint);
+      } catch (_) {
+        localStore.clearCaches();
+        if (_disposed || !retry) rethrow;
+        // Discard this scan's page position. Read failures normally propagate
+        // directly, but a failed recovery read also leaves syncing paused.
+        try {
+          await _pull(retry: false);
+        } catch (_) {
+          if (!_disposed) _pause.add(true);
+          rethrow;
+        }
+        return;
+      }
     }
+    if (!_disposed) localStore.lastSyncTime = _clock();
+  }
 
-    LoadOpsResp result;
-    String? latestCursor = _pullStartCursor();
-    const int batchSize = 4000;
-    print('[SYNC-DIAG] _pull: start cursor=$latestCursor');
-
-    try {
-      do {
-        result = await persistenceService!
-            .load(cursor: latestCursor, limit: batchSize);
-        print(
-            '[SYNC-DIAG] _pull: loaded ${result.ops.length} ops, newCursor=${result.cursor}');
-
-        for (Op op in result.ops) {
-          HLC.unpack(op.hlcTimestamp);
-          hlc = hlc.receive(HLC.unpack(op.hlcTimestamp), now: _nowMs());
-        }
-
-        final page = result.ops;
-        await _commitBatch(() => _persistOps(page, asBase: true));
-
-        if (result.cursor != null &&
-            (latestCursor == null ||
-                result.cursor!.compareTo(latestCursor) > 0)) {
-          latestCursor = result.cursor;
-        }
-      } while (result.ops.length >= batchSize);
-
-      localStore.lastSyncTime = DateTime.now();
-      print('[SYNC-DIAG] _pull: end cursor=${localStore.cursor}');
-    } catch (e, stackTrace) {
-      print('[SYNC-DIAG] _pull: FAILED error=$e');
-      print('[SYNC-DIAG] _pull: stack=$stackTrace');
-      rethrow;
+  Future<void> _applyHistoryPage(List<Op> ops, String checkpoint) async {
+    if (ops.isEmpty) {
+      // Previously stored recent documents can now be old enough to seal.
+      await localStore.commitCursor(checkpoint);
+    } else {
+      await _applyRemote(ops, checkpoint: checkpoint);
+    }
+    final committed = localStore.cursor!;
+    _recentDocuments.removeWhere((id) => id.compareTo(committed) <= 0);
+    for (final op in ops) {
+      if (op.hlcTimestamp.compareTo(committed) > 0) {
+        _recentDocuments.add(op.hlcTimestamp);
+      }
     }
   }
 
@@ -2003,7 +1970,7 @@ class SyncClient {
   }
 
   /// An op is synced once the server sends it back, not when a push succeeds.
-  /// Called by [_persistOps] after it has indexed [ops].
+  /// Called after the page and its checkpoint are durable.
   Future<void> _acknowledgeReceivedOps(Iterable<Op> ops) async {
     final receivedIds = ops.map((op) => op.id).toSet();
     final unsyncedOps = localStore.getUnsyncedOps().toList();
@@ -2107,14 +2074,14 @@ class SyncClient {
   Future<void> sync() => _serialized(() async {
         if (_disposed) return;
         if (persistenceService != null) {
-          final failed = _failedBatch;
-          if (failed != null) {
-            await failed();
-            _failedBatch = null;
-            _resumeDelivery?.complete();
-            _resumeDelivery = null;
+          final resuming = pullPaused;
+          if (resuming) _pause.add(false);
+          try {
+            await _pull();
+          } catch (_) {
+            if (resuming && !_disposed && !pullPaused) _pause.add(true);
+            rethrow;
           }
-          await _pull();
           await _push();
           await localStore.settled();
         }
@@ -2122,14 +2089,11 @@ class SyncClient {
       });
 
   Future<void> logOut() async {
-    // No retained batch from this session may run after clearing its store.
+    // Drain any in-flight page before clearing the session.
     _disposed = true;
-    _resumeDelivery?.complete();
-    _resumeDelivery = null;
     await persistenceSubscription?.cancel();
     persistenceSubscription = null;
     await syncFuture;
-    _failedBatch = null;
     try {
       await localStore.clear();
     } catch (e) {

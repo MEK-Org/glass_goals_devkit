@@ -61,7 +61,7 @@ describe("HLC wire format — counter is radix 36, matching the Dart", () => {
   });
 });
 
-describe("MemoryLocalStore.storeSyncedOps — cursor advances via a faithful unpack", () => {
+describe("MemoryLocalStore.commitCursor", () => {
   function op(counter: number): DeltaOp {
     return {
       hlcTimestamp: new HLC(TS, counter, "node").pack(),
@@ -84,6 +84,9 @@ describe("MemoryLocalStore.storeSyncedOps — cursor advances via a faithful unp
     await store.init();
     await store.storeSyncedOps([earlier, later] as AnyOp[]);
 
+    expect(store.cursor).toBeNull();
+    store.commitCursor(later.hlcTimestamp);
+    store.commitCursor(earlier.hlcTimestamp);
     expect(store.cursor).toBe(later.hlcTimestamp);
   });
 });

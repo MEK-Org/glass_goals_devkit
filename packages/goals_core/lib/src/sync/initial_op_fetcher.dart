@@ -1,7 +1,7 @@
 import 'dart:convert' show jsonEncode;
 
 import 'package:goals_core/sync.dart'
-    show LocalStore, PersistenceService, LoadOpsResp;
+    show LocalStore, PersistenceService;
 import 'package:goals_types/goals_types.dart'
     show
         Op,
@@ -17,6 +17,8 @@ import 'package:goals_types/goals_types.dart'
         ClearStatusLogEntry,
         GoalStatus;
 import 'package:rxdart/subjects.dart' show BehaviorSubject;
+
+import 'history_scan.dart' show historyPages;
 
 class InitialOpFetcher {
   final PersistenceService persistenceService;
@@ -241,7 +243,7 @@ class InitialOpFetcher {
   }
 
   Future<void> doInitialFetch() async {
-    int batchSize = 4000;
+    final start = DateTime.now();
 
     int totalOpsDownloaded = 0;
     int totalOpsProcessed = 0;
@@ -268,19 +270,16 @@ class InitialOpFetcher {
         .add((downloaded: 0, total: 0, isComplete: false));
 
     String? lastCursor;
-    await _streamOps(batchSize)
-        .asyncMap((resp) async {
-          totalOpsDownloaded += resp.ops.length;
-          emitProgress();
-          print('Processing ${resp.ops.length} ops');
-          _processOps(resp.ops);
-          await localStore.stageInitialOps(resp.ops);
-          lastCursor = resp.cursor;
-          totalOpsProcessed += resp.ops.length;
-          emitProgress();
-        })
-        .listen((_) {})
-        .asFuture();
+    await for (final resp in historyPages(persistenceService, start: start)) {
+      totalOpsDownloaded += resp.ops.length;
+      emitProgress();
+      print('Processing ${resp.ops.length} ops');
+      _processOps(resp.ops);
+      await localStore.storeSyncedOps(resp.ops);
+      lastCursor = resp.checkpoint;
+      totalOpsProcessed += resp.ops.length;
+      emitProgress();
+    }
 
     final effectiveOps = _computeEffectiveOps();
     final effectiveOpIds = {for (final op in effectiveOps) op.id};
@@ -296,37 +295,12 @@ class InitialOpFetcher {
     await localStore.setSearchIndex(
         "goalNamesIndex", jsonEncode(_buildGoalSearchIndex()));
 
-    if (lastCursor != null) await localStore.commitCursor(lastCursor!);
+    if (lastCursor != null) await localStore.commitCursor(lastCursor);
     localStore.lastSyncTime = DateTime.now();
 
     // Clear initial load progress when done
     initialLoadProgressSubject.add(
         (downloaded: totalOpsCount, total: totalOpsCount, isComplete: true));
-  }
-
-  /// Stream cursor ranges by listing docs in chunks
-  Stream<LoadOpsResp> _streamOps(int batchSize) async* {
-    String? listCursor;
-
-    while (true) {
-      final resp = await persistenceService.load(
-        cursor: listCursor,
-        limit: batchSize,
-      );
-
-      if (resp.ops.isEmpty) {
-        break;
-      }
-
-      yield resp;
-
-      listCursor = resp.cursor;
-
-      // If we got fewer docs than requested, we're done
-      if (resp.ops.length < batchSize) {
-        break;
-      }
-    }
   }
 
   /// Process operations and update internal tracking maps

@@ -355,7 +355,7 @@ class PullRacingLocalStore extends GatedLocalStore {
     });
   }
 
-  override storeSyncedOps(ops: Iterable<AnyOp>): Promise<void> {
+  override storeSyncedOps(ops: readonly AnyOp[]): Promise<void> {
     this.release?.();
     this.release = null;
     return super.storeSyncedOps(ops);

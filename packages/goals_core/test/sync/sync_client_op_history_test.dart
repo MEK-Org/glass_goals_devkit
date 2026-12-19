@@ -13,7 +13,7 @@ import 'package:test/test.dart';
 class _EchoServer implements PersistenceService {
   final committed = <Op>[];
   final _pending = <Op>[];
-  final _controller = StreamController<(Iterable<Op>, String)>.broadcast();
+  final _controller = StreamController<void>.broadcast();
 
   @override
   Future<void> save(Iterable<Op> ops) async {
@@ -22,10 +22,9 @@ class _EchoServer implements PersistenceService {
   }
 
   Future<void> releaseEchoes() async {
-    final ops = [..._pending];
-    _pending.clear();
-    for (final op in ops) {
-      _controller.add(([op], op.hlcTimestamp));
+    if (_pending.isNotEmpty) {
+      _pending.clear();
+      _controller.add(null);
       await _drain();
     }
   }
@@ -48,7 +47,7 @@ class _EchoServer implements PersistenceService {
   Future<int> count({String? cursor}) async => committed.length;
 
   @override
-  Stream<(Iterable<Op>, String)> stream(String? cursor) => _controller.stream;
+  Stream<void> changes(String? cursor) => _controller.stream;
 }
 
 Future<void> _drain() async {

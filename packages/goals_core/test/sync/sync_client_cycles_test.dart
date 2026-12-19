@@ -43,13 +43,11 @@ Future<SyncClient> _client(
 }
 
 /// A shared server for two devices with controllable delivery.
-/// MemoryPersistenceService.save keeps only the batch it was given, so each
-/// save here carries the existing ops too.
 class _SharedPersistence extends MemoryPersistenceService {
-  final _controller = StreamController<(Iterable<Op>, String)>.broadcast();
+  final _controller = StreamController<void>.broadcast();
   bool _paused = false;
   String? _pausedCursor;
-  final List<(Iterable<Op>, String)> _pendingEvents = [];
+  bool _pending = false;
 
   void pauseDelivery() {
     _paused = true;
@@ -59,16 +57,14 @@ class _SharedPersistence extends MemoryPersistenceService {
   void resumeDelivery() {
     _paused = false;
     _pausedCursor = null;
-    for (final event in _pendingEvents) {
-      _controller.add(event);
-    }
-    _pendingEvents.clear();
+    if (_pending) _controller.add(null);
+    _pending = false;
   }
 
   void dispose() => _controller.close();
 
   @override
-  Stream<(Iterable<Op>, String)> stream(String? cursor) => _controller.stream;
+  Stream<void> changes(String? cursor) => _controller.stream;
 
   @override
   Future<LoadOpsResp> load({String? cursor, int? limit}) async {
@@ -87,12 +83,11 @@ class _SharedPersistence extends MemoryPersistenceService {
 
   @override
   Future<void> save(Iterable<Op> ops) async {
-    await super.save([...this.ops, ...ops]);
-    final event = (ops, maxHlc ?? '');
+    await super.save(ops);
     if (_paused) {
-      _pendingEvents.add(event);
+      _pending = true;
     } else {
-      _controller.add(event);
+      _controller.add(null);
     }
   }
 }

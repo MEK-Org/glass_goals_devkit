@@ -90,7 +90,7 @@ void main() {
       expect(repo.getAckedOpIds(), {echo.id});
       repo.fail = null;
       await client.sync();
-      expect(repo.cursor, echo.hlcTimestamp);
+      expect(repo.cursor!.compareTo(echo.hlcTimestamp), lessThan(0));
       expect(repo.getUnsyncedOps(), isEmpty);
       expect(repo.getAckedOpIds(), isEmpty);
       expect((await repo.loadGoalIndexEntry('g'))!['opIds'], [echo.id]);
@@ -98,21 +98,15 @@ void main() {
     });
   }
 
-  test('a queued write cannot jump a failed batch', () async {
+  test('raw queued writes never advance the history cursor', () async {
     final repo = _Repo()..fail = 'ops';
     final store = CachingLocalStore(repo: repo);
     await store.init();
-    await Future.wait([
-      expectLater(store.storeSyncedOps([_op(1)]), throwsStateError),
-      expectLater(store.storeSyncedOps([_op(2)]), throwsStateError),
-    ]);
-    expect(repo.cursor, isNull);
-    expect(repo.writes, ['op1']);
-    await expectLater(store.commitCursor(_op(2).hlcTimestamp), throwsStateError);
+    await expectLater(store.storeSyncedOps([_op(1)]), throwsStateError);
     repo.fail = null;
-    await store.storeSyncedOps([_op(1)]);
     await store.storeSyncedOps([_op(2)]);
-    expect(repo.cursor, _op(2).hlcTimestamp);
+    expect(repo.cursor, isNull);
+    expect((await repo.loadAllSyncedOps()).single.id, 'op2');
   });
 
   test('pending echo and a later delivery wait for the cursor write', () async {
@@ -126,14 +120,19 @@ void main() {
     final echo = server.committed.single;
     await server.releaseEchoes();
     await repo.committing.future;
-    await server.deliver([_op(2)]);
+    final later = DeltaOp(
+        id: 'later',
+        hlcTimestamp: HLC.now('peer').pack(),
+        delta: GoalDelta(id: 'later', text: 'later'));
+    await server.deliver([later]);
     expect(repo.writes, [echo.id]);
     expect(repo.getUnsyncedOps().single.id, echo.id);
     expect(repo.cursor, isNull);
     repo.gate!.complete();
     await client.sync();
+    expect(repo.writes, [echo.id, later.id]);
     expect(repo.getUnsyncedOps(), isEmpty);
-    expect(repo.cursor, echo.hlcTimestamp);
+    expect(repo.cursor!.compareTo(echo.hlcTimestamp), lessThan(0));
   });
 
   test('a failed listener holds later batches until explicit sync', () async {
@@ -154,12 +153,14 @@ void main() {
     expect(await failure.future, isA<StateError>());
     await server.deliver([_op(3)]);
     expect(repo.cursor, _op(1).hlcTimestamp);
-    expect(repo.writes, ['op1', 'op2']);
+    expect(repo.writes, ['op1', 'op2', 'op2']);
+    expect(client.pullPaused, isTrue);
     await expectLater(client.sync(), throwsStateError);
     expect(repo.cursor, _op(1).hlcTimestamp);
-    expect(repo.writes, ['op1', 'op2', 'op2']);
+    expect(repo.writes, ['op1', 'op2', 'op2', 'op2', 'op3', 'op2', 'op3']);
     repo.fail = null;
     await client.sync();
+    expect(client.pullPaused, isFalse);
     expect(repo.cursor, _op(3).hlcTimestamp);
     expect((await repo.loadAllSyncedOps()).map((op) => op.id),
         unorderedEquals(['op1', 'op2', 'op3']));

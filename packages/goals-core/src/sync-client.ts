@@ -27,7 +27,7 @@ import {
   isDisableOp,
   isEnableOp,
 } from "./op-utils";
-import { LoadOpsResp, PersistenceService } from "./persistence";
+import { historyBoundary, historyPages, PersistenceService } from "./persistence";
 import { BehaviorSubject } from "./subject";
 
 // Kept so existing imports of these from "./sync-client" keep working.
@@ -42,6 +42,9 @@ export interface SyncClientOptions {
    * evicted from memory. They are reloaded from the local store on demand.
    */
   residentSoftCap?: number;
+  pageSize?: number;
+  /** Current time in milliseconds, injectable for deterministic scans. */
+  clock?: () => number;
   /** Receives errors from background work: remote batches, op storage, push. */
   onError?: (error: unknown) => void;
 }
@@ -68,11 +71,6 @@ type ParentEntry = LogEntry & { parentId?: string | null; isSlice?: boolean };
  * [watchGoals] pin goals.
  *
  * `stateSubject.value` holds the loaded goals only. It is not the whole graph.
- *
- * Behavior intentionally matches the Dart, including its known in-session
- * divergences (see SYNC_PARITY.md): a late op older than the base cursor, and
- * an Enable/Disable whose target is at or before the base cursor, are not
- * reflected until the client restarts.
  */
 export class SyncClient {
   readonly stateSubject = new BehaviorSubject<Map<string, Goal>>(new Map());
@@ -108,14 +106,30 @@ export class SyncClient {
   readonly goalSubjects = new GoalSubjectRegistry();
   private readonly indexers = new Map<string, (goal: Goal) => boolean>();
   private goalNamesIndex = new Map<string, string>();
+  private readonly clock: () => number;
+  private readonly pageSize: number;
+  private readonly recentDocuments = new Set<string>();
+  private pullQueued = false;
+  private disposed = false;
+  readonly pullPauseChanges = new BehaviorSubject(false);
+  get pullPaused(): boolean {
+    return this.pullPauseChanges.value;
+  }
   private unsubscribePersistence: (() => void) | null = null;
   private readonly onError: (error: unknown) => void;
 
   constructor(
     readonly persistenceService: PersistenceService | null = null,
     readonly localStore: LocalStore = new MemoryLocalStore(),
-    { residentSoftCap = 2000, onError }: SyncClientOptions = {},
+    {
+      residentSoftCap = 2000,
+      onError,
+      pageSize = 4000,
+      clock = Date.now,
+    }: SyncClientOptions = {},
   ) {
+    this.clock = clock;
+    this.pageSize = pageSize;
     this.residentSoftCap = residentSoftCap;
     this.onError =
       onError ?? ((error) => console.error("[SyncClient]", error));
@@ -123,9 +137,13 @@ export class SyncClient {
 
   async init(): Promise<void> {
     await this.localStore.init();
-    this.hlc = HLC.now(this.localStore.clientId);
+    const fence = historyBoundary(this.clock());
+    if (this.persistenceService && this.cursor != null && this.cursor > fence) {
+      this.localStore.cursor = fence;
+    }
+    this.hlc = new HLC(this.clock(), 0, this.localStore.clientId);
     if (this.localStore.cursor != null) {
-      this.hlc = this.hlc.receive(HLC.unpack(this.localStore.cursor));
+      this.hlc = this.hlc.receive(HLC.unpack(this.localStore.cursor), this.clock());
     }
 
     this.indexers.set("rootGoals", (goal) => this.isRootGoal(goal));
@@ -134,30 +152,64 @@ export class SyncClient {
     await this.loadGoalNamesIndex();
 
     this.baseStateCursor = this.localStore.cursor;
-    await this.sync();
-    this.baseStateCursor = this.localStore.cursor;
-
+    try {
+      await this.sync();
+    } catch (error) {
+      this.listenForChanges();
+      throw error;
+    }
+    this.foldStartup();
     await Promise.all(
       [...this.getRootGoalIds()].map((goalId) => this.loadGoal(goalId)),
     );
+    this.listenForChanges();
+  }
 
-    if (this.persistenceService) {
-      this.unsubscribePersistence = this.persistenceService.subscribeJSON(
-        this.localStore.cursor,
-        (ops) => {
-          this.handleRemoteOps(ops).catch(this.onError);
-        },
-      );
+  private foldStartup(): void {
+    let cutoff = this.cursor;
+    if (!cutoff) return;
+    const pending = this.localStore.getUnsyncedOps();
+    const oldest = pending[0]?.hlcTimestamp;
+    if (oldest && oldest <= cutoff) {
+      cutoff = new HLC(HLC.unpack(oldest).timestamp - 1, 0, "").pack();
     }
+    if (this.baseStateCursor != null && cutoff <= this.baseStateCursor) return;
+    const effective = this.applyEnableAndDisableOps([...this.workingOps.values(), ...pending]);
+    const state = new Map(this.baseState);
+    for (const op of effective.filter(isDeltaOp).sort(byHlc)) {
+      if (op.hlcTimestamp <= cutoff) this.applyDeltaOp(state, op);
+    }
+    for (const [id, goal] of state) {
+      if (this.baseState.has(id) || this.goalLoadState.get(id) === GoalLoadState.fullyLoaded) {
+        this.baseState.set(id, goal);
+      }
+    }
+    for (const [id, op] of this.workingOps) {
+      if (op.hlcTimestamp > cutoff) continue;
+      this.workingOps.delete(id);
+      if (this.emittedWorkingStateOpIds.delete(id)) this.emittedBaseStateOpIds.add(id);
+    }
+    this.baseStateCursor = cutoff;
   }
 
-  // The local store moves the cursor past these ops once it has stored and
-  // indexed them, so a stop before then pulls them again on restart (#42).
-  private async handleRemoteOps(ops: AnyOp[]): Promise<void> {
-    await this.receiveSyncedOps(ops, "remote ops received");
+  private listenForChanges(): void {
+    if (this.disposed || this.unsubscribePersistence || !this.persistenceService) return;
+    this.unsubscribePersistence = this.persistenceService.subscribeChanges(
+      this.cursor,
+      () => {
+        if (this.disposed || this.pullQueued || this.pullPaused) return;
+        this.pullQueued = true;
+        this.serialized(async () => {
+          this.pullQueued = false;
+          if (!this.disposed && !this.pullPaused) await this.pull();
+        }).catch(this.onError);
+      },
+    );
   }
 
-  private async receiveSyncedOps(ops: AnyOp[], trigger: string): Promise<void> {
+  private async receiveSyncedOps(
+    ops: AnyOp[], trigger: string, checkpoint: string | null,
+  ): Promise<void> {
     // An op at or before the base cursor cannot join the working ops: they
     // are applied after the base, and this one belongs inside it. The goals
     // it touches are recomputed from the store below.
@@ -165,31 +217,16 @@ export class SyncClient {
     const ownEchoIds = new Set(
       this.localStore.getUnsyncedOps().map((op) => op.id),
     );
-    let lateOps: AnyOp[] = [];
-    for (const op of ops) {
-      if (
-        baseStateCursor != null &&
-        compareHlc(op.hlcTimestamp, baseStateCursor) <= 0
-      ) {
-        lateOps.push(op);
-        continue;
-      }
-      this.workingOps.set(op.id, op);
-    }
-    if (lateOps.length > 0) {
-      // A redelivered op that is already stored is already in the base of
-      // every loaded goal it touches.
-      const storedHlcs = new Map<string, string>();
-      for (const op of await this.localStore.loadOpsById(
-        lateOps.map((op) => op.id),
-      )) {
-        if (op != null) storedHlcs.set(op.id, op.hlcTimestamp);
-      }
-      lateOps = lateOps.filter(
-        (op) => storedHlcs.get(op.id) !== op.hlcTimestamp,
-      );
-    }
+    // A retry can see different pages. Publish only durable operations.
     await this.persistOps(ops);
+    const lateOps: AnyOp[] = [];
+    for (const op of ops) {
+      if (baseStateCursor != null && op.hlcTimestamp <= baseStateCursor) {
+        lateOps.push(op);
+      } else {
+        this.workingOps.set(op.id, op);
+      }
+    }
     const affectedIds = await this.computeAffectedGoalIds(ops);
 
     const behindBase = new Map<AnyOp, string>();
@@ -205,6 +242,10 @@ export class SyncClient {
       await this.recomputeGoalsBehindBase(behindBase, "remote");
     }
 
+    if (checkpoint != null) this.localStore.commitCursor(checkpoint);
+    await this.acknowledgeReceivedOps(ops);
+    if (this.disposed) return;
+    this.maybeEvict();
     this.computeAndEmitUnsyncedState(trigger, affectedIds);
   }
 
@@ -331,6 +372,8 @@ export class SyncClient {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.pullPauseChanges.close();
     this.stateSubject.close();
     this.syncSubject.close();
     this.goalSubjects.closeAll();
@@ -359,7 +402,10 @@ export class SyncClient {
    */
   async applyOps(ops: AnyOp[]): Promise<void> {
     if (ops.length === 0) return;
-    await this.receiveSyncedOps(ops, "ops applied");
+    await this.serialized(async () => {
+      if (this.pullPaused) throw new Error("Sync the failed page first");
+      await this.receiveSyncedOps(ops, "ops applied", null);
+    });
   }
 
   async modifyGoal(delta: GoalDelta): Promise<void> {
@@ -611,7 +657,7 @@ export class SyncClient {
     const actionOpIds = new Set<string>();
     const deltaOps: DeltaOp[] = [];
     for (const delta of deltas) {
-      this.hlc = this.hlc.increment();
+      this.hlc = this.hlc.receive(this.hlc, this.clock());
       const op: DeltaOp = {
         id: Cupid.random().encode(),
         hlcTimestamp: this.hlc.pack(),
@@ -831,7 +877,7 @@ export class SyncClient {
     }
     const newOps: AnyOp[] = [];
     for (const opId of actionOpIds) {
-      this.hlc = this.hlc.increment();
+      this.hlc = this.hlc.receive(this.hlc, this.clock());
       const op: DisableOp = {
         id: Cupid.random().encode(),
         hlcTimestamp: this.hlc.pack(),
@@ -851,7 +897,7 @@ export class SyncClient {
     }
     const newOps: AnyOp[] = [];
     for (const opId of actionOpIds) {
-      this.hlc = this.hlc.increment();
+      this.hlc = this.hlc.receive(this.hlc, this.clock());
       const op: EnableOp = {
         id: Cupid.random().encode(),
         hlcTimestamp: this.hlc.pack(),
@@ -970,7 +1016,7 @@ export class SyncClient {
   private applyDeltaOp(goalMap: Map<string, Goal>, op: DeltaOp): Set<string> {
     const modifiedGoalIds = new Set<string>();
     const opHlc = HLC.unpack(op.hlcTimestamp);
-    this.hlc = this.hlc.receive(opHlc);
+    this.hlc = this.hlc.receive(opHlc, this.clock());
     this.touch(op.delta.id);
 
     let goal = goalMap.get(op.delta.id);
@@ -1032,24 +1078,9 @@ export class SyncClient {
 
   /**
    * Loads the goals [newSyncedOps] affect, applies the ops, updates the root,
-   * status and name indices, and queues the ops for local storage.
-   *
-   * With [asBase], the state also becomes the base as soon as it is built. A
-   * caller that assigned it after the await would drop any goal a concurrent
-   * `loadGoal` installed into the old base in between.
+   * status and name indices, and persists the page before acknowledging it.
    */
-  private async persistOps(
-    newSyncedOps: AnyOp[],
-    loadAffectedGoals = true,
-    asBase = false,
-  ): Promise<void> {
-    if (newSyncedOps.length === 0) {
-      if (asBase) {
-        this.baseState = this.computeStateFromBase(this.workingOps.values());
-      }
-      return;
-    }
-
+  private async persistOps(newSyncedOps: AnyOp[]): Promise<void> {
     // Prime the in-memory op and string caches before loading affected goals so
     // an incoming op already listed in goalOpsIndex resolves without a miss.
     this.localStore.cacheOps(newSyncedOps);
@@ -1059,41 +1090,17 @@ export class SyncClient {
       this.touch(goalId);
     }
 
-    if (loadAffectedGoals) {
-      const loads: Promise<unknown>[] = [];
-      for (const goalId of affectedGoalIds) {
-        if (this.goalLoadState.get(goalId) === GoalLoadState.fullyLoaded) {
-          continue;
-        }
-        this.goalLoadState.set(goalId, GoalLoadState.loading);
-        loads.push(this.loadGoal(goalId));
-      }
-      const results = await Promise.allSettled(loads);
-      for (const result of results) {
-        if (result.status === "rejected") {
-          throw result.reason;
-        }
-      }
-    } else {
-      for (const goalId of affectedGoalIds) {
-        this.goalLoadState.set(goalId, GoalLoadState.fullyLoaded);
-      }
-    }
+    await Promise.all([...affectedGoalIds].map(async (id) => {
+      if (this.goalLoadState.get(id) === GoalLoadState.fullyLoaded) return;
+      this.goalLoadState.set(id, GoalLoadState.loading);
+      await this.loadGoal(id);
+    }));
 
     const state = this.computeStateFromBase(
       this.workingOps.size === 0
         ? newSyncedOps
         : [...this.workingOps.values(), ...newSyncedOps],
     );
-    if (asBase) {
-      this.baseState = state;
-      for (const op of newSyncedOps) {
-        if (!this.emittedWorkingStateOpIds.has(op.id)) {
-          this.emittedBaseStateOpIds.add(op.id);
-        }
-      }
-    }
-
     const newIndexValues = new Map<string, Set<string>>();
     for (const indexKey of this.indexers.keys()) {
       newIndexValues.set(indexKey, this.localStore.getIndexGoalIds(indexKey));
@@ -1114,7 +1121,7 @@ export class SyncClient {
       }
     }
     for (const [indexKey, goalIds] of newIndexValues) {
-      this.localStore.setIndexGoalIds(indexKey, goalIds);
+      await this.localStore.setIndexGoalIds(indexKey, goalIds);
     }
 
     for (const goalId of affectedGoalIds) {
@@ -1130,12 +1137,10 @@ export class SyncClient {
       }
     }
     if (affectedGoalIds.size > 0) {
-      this.saveGoalNamesIndex().catch(this.onError);
+      await this.saveGoalNamesIndex();
     }
 
-    this.acknowledgeReceivedOps(newSyncedOps);
-    this.localStore.storeSyncedOps(newSyncedOps).catch(this.onError);
-    this.maybeEvict();
+    await this.localStore.storeSyncedOps(newSyncedOps);
   }
 
   private removeGoalName(goalId: string): void {
@@ -1246,7 +1251,7 @@ export class SyncClient {
       }
       // Increment first, like the Dart: the current HLC already stamps the
       // newest local op, which may still be unsynced.
-      this.hlc = this.hlc.increment();
+      this.hlc = this.hlc.receive(this.hlc, this.clock());
       result.push({ ...op, hlcTimestamp: this.hlc.pack() });
     }
     return result;
@@ -1278,33 +1283,44 @@ export class SyncClient {
     return [...opMap.values()];
   }
 
-  private async pull(): Promise<void> {
-    if (this.persistenceService == null) {
-      return;
+  private async pull(retry = true): Promise<void> {
+    if (!this.persistenceService) return;
+    const pages = historyPages(
+      this.persistenceService, this.clock(), this.pullStartCursor(), this.pageSize,
+    );
+    for await (const page of pages) {
+      if (this.disposed) return;
+      const ops = page.ops.filter((op) => !this.recentDocuments.has(op.hlcTimestamp));
+      for (const op of ops) {
+        this.hlc = this.hlc.receive(HLC.unpack(op.hlcTimestamp), this.clock());
+      }
+      try {
+        if (ops.length) {
+          await this.receiveSyncedOps(ops, "remote ops received", page.checkpoint);
+        } else {
+          this.localStore.commitCursor(page.checkpoint);
+        }
+        const committed = this.cursor!;
+        for (const id of this.recentDocuments) {
+          if (id <= committed) this.recentDocuments.delete(id);
+        }
+        for (const op of ops) {
+          if (op.hlcTimestamp > committed) this.recentDocuments.add(op.hlcTimestamp);
+        }
+      } catch (error) {
+        this.localStore.clearCaches();
+        if (this.disposed || !retry) throw error;
+        // Discard the failed scan and fetch from the durable cursor once.
+        try {
+          await this.pull(false);
+        } catch (failure) {
+          if (!this.disposed) this.pullPauseChanges.add(true);
+          throw failure;
+        }
+        return;
+      }
     }
-    let result: LoadOpsResp;
-    let latestCursor = this.pullStartCursor();
-    const batchSize = 4000;
-    do {
-      result = await this.persistenceService.load({
-        cursor: latestCursor,
-        limit: batchSize,
-      });
-      for (const op of result.ops) {
-        this.hlc = this.hlc.receive(HLC.unpack(op.hlcTimestamp));
-      }
-      await this.persistOps(result.ops, true, true);
-      if (result.ops.length >= batchSize) {
-        await this.localStore.settled();
-      }
-      if (
-        result.cursor != null &&
-        (latestCursor == null || compareHlc(result.cursor, latestCursor) > 0)
-      ) {
-        latestCursor = result.cursor;
-      }
-    } while (result.ops.length >= batchSize);
-    this.localStore.lastSyncTime = new Date();
+    if (!this.disposed) this.localStore.lastSyncTime = new Date(this.clock());
   }
 
   /**
@@ -1331,17 +1347,17 @@ export class SyncClient {
     return new HLC(oldestHlc.timestamp - 1, 0, oldestHlc.clientId).pack();
   }
 
-  private acknowledgeReceivedOps(ops: AnyOp[]): void {
+  private async acknowledgeReceivedOps(ops: AnyOp[]): Promise<void> {
     const receivedIds = new Set(ops.map((op) => op.id));
     const unsyncedOps = this.localStore.getUnsyncedOps();
     if (unsyncedOps.some((op) => receivedIds.has(op.id))) {
-      void this.localStore.setUnsyncedOps(
+      await this.localStore.setUnsyncedOps(
         unsyncedOps.filter((op) => !receivedIds.has(op.id)),
       );
     }
     const ackedOpIds = this.localStore.getAckedOpIds();
     if ([...ackedOpIds].some((id) => receivedIds.has(id))) {
-      void this.localStore.setAckedOpIds(
+      await this.localStore.setAckedOpIds(
         [...ackedOpIds].filter((id) => !receivedIds.has(id)),
       );
     }
@@ -1398,29 +1414,37 @@ export class SyncClient {
     }
   }
 
-  /** Pulls then pushes; concurrent calls run one after another. */
-  async sync(): Promise<void> {
-    const currentSyncFuture = this.syncFuture;
-    let complete!: () => void;
-    this.syncFuture = new Promise((resolve) => (complete = resolve));
-    try {
-      await currentSyncFuture;
-      if (this.persistenceService != null) {
-        await this.pull();
+  private serialized(work: () => Promise<void>): Promise<void> {
+    const run = this.syncFuture.then(work);
+    this.syncFuture = run.catch(() => {});
+    return run;
+  }
+
+  sync(): Promise<void> {
+    return this.serialized(async () => {
+      if (this.disposed) return;
+      if (this.persistenceService) {
+        const resuming = this.pullPaused;
+        if (resuming) this.pullPauseChanges.add(false);
+        try {
+          await this.pull();
+        } catch (error) {
+          if (resuming && !this.disposed && !this.pullPaused) this.pullPauseChanges.add(true);
+          throw error;
+        }
         await this.push();
-        // sync() is the durability barrier: a restart on this store must
-        // start from fully stored local state, so the store cursor may only
-        // cover the ops above once they are actually stored and indexed
-        // (#42).
         await this.localStore.settled();
       }
       this.computeAndEmitUnsyncedState("sync");
-    } finally {
-      complete();
-    }
+    });
   }
 
   async logOut(): Promise<void> {
+    this.disposed = true;
+    this.unsubscribePersistence?.();
+    this.unsubscribePersistence = null;
+    await this.syncFuture;
+    this.recentDocuments.clear();
     try {
       await this.localStore.clear();
     } catch (error) {
@@ -1434,7 +1458,7 @@ export class SyncClient {
     this.lastAccessed.clear();
     this.goalSubjects.closeAll();
     this.goalNamesIndex.clear();
-    this.hlc = HLC.now(this.localStore.clientId);
+    this.hlc = new HLC(this.clock(), 0, this.localStore.clientId);
     this.stateSubject.add(new Map());
     this.syncSubject.add(null);
     this.syncFuture = Promise.resolve();

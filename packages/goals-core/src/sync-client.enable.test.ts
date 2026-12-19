@@ -13,7 +13,7 @@ import { SyncClient } from "./sync-client";
 class DelayedEchoServer implements PersistenceService {
   committed: AnyOp[] = [];
   private pending: AnyOp[] = [];
-  private listener: ((ops: AnyOp[], cursor: string) => void) | null = null;
+  private listener: (() => void) | null = null;
   /** The next save delivers its first op's echo before it returns. */
   echoFirstDuringNextSave = false;
 
@@ -26,7 +26,7 @@ class DelayedEchoServer implements PersistenceService {
       this.echoFirstDuringNextSave = false;
       const first = saved[0];
       this.pending = this.pending.filter((op) => op !== first);
-      this.listener?.([first], first.hlcTimestamp);
+      this.listener?.();
       await drain();
       await drain();
     }
@@ -35,8 +35,8 @@ class DelayedEchoServer implements PersistenceService {
   async releaseEchoes(): Promise<void> {
     const echoes = this.pending;
     this.pending = [];
-    for (const op of echoes) {
-      this.listener?.([op], op.hlcTimestamp);
+    for (let i = 0; i < echoes.length; i++) {
+      this.listener?.();
       await drain();
     }
   }
@@ -44,7 +44,7 @@ class DelayedEchoServer implements PersistenceService {
   /** Delivers [ops] committed by another client through the listener. */
   async deliver(ops: AnyOp[]): Promise<void> {
     this.committed.push(...ops);
-    this.listener?.(ops, ops[ops.length - 1].hlcTimestamp);
+    this.listener?.();
     await drain();
     await drain();
   }
@@ -74,9 +74,9 @@ class DelayedEchoServer implements PersistenceService {
     return this.committed.length;
   }
 
-  subscribeJSON(
+  subscribeChanges(
     _cursor: string | null,
-    callback: (ops: AnyOp[], cursor: string) => void,
+    callback: () => void,
   ): () => void {
     this.listener = callback;
     return () => {
@@ -163,7 +163,7 @@ describe("re-enabled ops", () => {
     client.dispose();
   });
 
-  it("enable ops that share an HLC each re-enable their own target", async () => {
+  it("enable ops in the same millisecond each re-enable their own target", async () => {
     const { server, client } = await connectedClient();
     const text = (id: string) => client.stateSubject.value.get(id)?.text;
     let seq = 0;
@@ -195,9 +195,10 @@ describe("re-enabled ops", () => {
     expect([text("x"), text("y")]).toEqual(["x one", "y one"]);
 
     const shared = nextHlc();
+    const second = new HLC(HLC.unpack(shared).timestamp, 1, "remote").pack();
     await server.deliver([
       { id: "ex", hlcTimestamp: shared, version: 6, type: "enable", opId: x2.id } as AnyOp,
-      { id: "ey", hlcTimestamp: shared, version: 6, type: "enable", opId: y2.id } as AnyOp,
+      { id: "ey", hlcTimestamp: second, version: 6, type: "enable", opId: y2.id } as AnyOp,
     ]);
     expect([text("x"), text("y")]).toEqual(["x two", "y two"]);
     client.dispose();

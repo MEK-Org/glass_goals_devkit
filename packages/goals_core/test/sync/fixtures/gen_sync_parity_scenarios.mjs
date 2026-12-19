@@ -42,9 +42,9 @@ const scenarios = [
   },
   {
     name: "late_older_hlc_batch",
-    seed: [create("o1", 1000, "g", "old"), text("o2", 3000, "g", "new"), create("q1", 1000, "q", "Q")],
+    seed: [create("o1", 1000, "g", "old"), text("o2", 3000, "g", "new"), create("q1", 1001, "q", "Q")],
     steps: [
-      { op: "start" }, snap("before late batch", { cursor: true }),
+      { op: "start", nowMs: 92000, pageSize: 2 }, snap("before late batch", { cursor: true }),
       { op: "remote", ops: [text("o3", 2000, "g", "late"), addParent("o4", 2500, "q", "g")] },
       snap("in-session after late batch", { cursor: true }),
       { op: "restart" }, { op: "load", id: "g" }, { op: "load", id: "q" }, snap("after restart", { cursor: true }),

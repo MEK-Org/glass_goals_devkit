@@ -44,7 +44,10 @@ export interface LocalStore {
   getAckedOpIds(): Set<string>;
   setAckedOpIds(opIds: Iterable<string>): Promise<void>;
 
-  storeSyncedOps(ops: Iterable<AnyOp>): Promise<void>;
+  clearCaches(): void;
+  /** Store the batch without making any claim about history coverage. */
+  storeSyncedOps(ops: readonly AnyOp[]): Promise<void>;
+  commitCursor(value: string): void;
 
   /** Populates in-memory op and string caches without writing to the repository. */
   cacheOps(ops: Iterable<AnyOp>): void;
@@ -56,7 +59,7 @@ export interface LocalStore {
   settled(): Promise<void>;
 
   getIndexGoalIds(key: string): Set<string>;
-  setIndexGoalIds(key: string, goalIds: Set<string>): void;
+  setIndexGoalIds(key: string, goalIds: Set<string>): Promise<void>;
 
   loadSearchIndex(indexKey: string): Promise<string | null>;
   setSearchIndex(indexKey: string, indexData: string): Promise<void>;
@@ -551,14 +554,25 @@ export class CachingLocalStore implements LocalStore {
     }
   }
 
-  async storeSyncedOps(ops: Iterable<AnyOp>): Promise<void> {
-    const batch = [...ops];
-    // Synchronously update the caches.
-    this.cacheOps(batch);
+  commitCursor(value: string): void {
+    // Repository metadata setters are synchronous, including SQLite.
+    if (this.cursor == null || value > this.cursor) this.cursor = value;
+  }
 
-    // Queue storage behind any earlier batch.
+  async storeSyncedOps(ops: readonly AnyOp[]): Promise<void> {
+    if (!ops.length) return;
+    // Snapshot the batch before the queued write yields to the caller.
+    const batch = [...ops];
     this.pendingStorage++;
-    const run = this.opStorageQueue.then(() => this.doOpStorage(batch));
+    const run = this.opStorageQueue.then(async () => {
+      this.cacheOps(batch);
+      try {
+        await this.doOpStorage(batch);
+      } catch (error) {
+        this.clearCaches();
+        throw error;
+      }
+    });
     this.opStorageQueue = run
       .catch(() => {})
       .finally(() => {
@@ -601,26 +615,11 @@ export class CachingLocalStore implements LocalStore {
   }
 
   private async doOpStorage(ops: AnyOp[]): Promise<void> {
-    const sortedOps = [...ops].sort(byHlc);
+    const sortedOps = ops.sort(byHlc);
     const stringsToWrite = new Map<string, string>();
     const addedOpIds = new Map<string, Set<string>>();
     const opsToWrite: AnyOp[] = [];
-    let maxHlc: string | null = null;
     for (const op of sortedOps) {
-      if (maxHlc == null || compareHlc(op.hlcTimestamp, maxHlc) > 0) {
-        maxHlc = op.hlcTimestamp;
-      }
-
-      // Remove the op from unsyncedOps one at a time to avoid clobbering
-      // other updates to unsyncedOps that may have happened while this
-      // function was running.
-      const unsyncedOps = this.repo.getUnsyncedOps();
-      const index = unsyncedOps.findIndex((unsynced) => unsynced.id === op.id);
-      if (index !== -1) {
-        unsyncedOps.splice(index, 1);
-        void this.setUnsyncedOps(unsyncedOps);
-      }
-
       const text = extractEntryTextField(op);
       if (text) {
         stringsToWrite.set(text.entryId, text.text);
@@ -730,15 +729,6 @@ export class CachingLocalStore implements LocalStore {
       });
     }
 
-    // Only now that the ops are stored and indexed does the cursor cover
-    // them; a stop before this point pulls them again on restart (#42).
-    // Keep the cursor monotonic so a late older-HLC batch never rewinds it.
-    if (
-      maxHlc != null &&
-      (this.repo.cursor == null || compareHlc(maxHlc, this.repo.cursor) > 0)
-    ) {
-      this.repo.cursor = maxHlc;
-    }
   }
 
   async clear(): Promise<void> {
@@ -757,8 +747,8 @@ export class CachingLocalStore implements LocalStore {
     return this.repo.getIndexGoalIds(key);
   }
 
-  setIndexGoalIds(key: string, goalIds: Set<string>): void {
-    void this.repo.setIndexGoalIds(key, goalIds);
+  setIndexGoalIds(key: string, goalIds: Set<string>): Promise<void> {
+    return this.repo.setIndexGoalIds(key, goalIds);
   }
 
   async loadSearchIndex(indexKey: string): Promise<string | null> {

@@ -21,7 +21,7 @@ class AppendServer implements PersistenceService {
   strings = new Map<string, string>();
   failSave = false;
   loadCursors: Array<string | null> = [];
-  private listeners = new Set<(ops: AnyOp[], cursor: string) => void>();
+  private listeners = new Set<() => void>();
 
   constructor(initialOps: AnyOp[] = []) {
     for (const op of initialOps) {
@@ -79,9 +79,9 @@ class AppendServer implements PersistenceService {
     return this.committed.length;
   }
 
-  subscribeJSON(
+  subscribeChanges(
     _cursor: string | null,
-    callback: (ops: AnyOp[], cursor: string) => void,
+    callback: () => void,
   ): () => void {
     this.listeners.add(callback);
     return () => this.listeners.delete(callback);

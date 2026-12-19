@@ -306,18 +306,18 @@ void main() {
     });
 
     test('an op that arrives behind the base is ordered by its HLC', () async {
-      final s = _Session();
+      final s = _Session(window: const Duration(seconds: 20));
       await s.start();
       addTearDown(s.stop);
 
       await s.remote('r1', GoalDelta(id: 'g', text: 'old'));
-      s.advance(const Duration(minutes: 1));
+      s.advance(const Duration(seconds: 10));
       final lateHlc =
           HLC(timestamp: s.now.millisecondsSinceEpoch, count: 0, node: 'slow')
               .pack();
-      s.advance(const Duration(minutes: 1));
+      s.advance(const Duration(seconds: 10));
       await s.remote('r2', GoalDelta(id: 'g', text: 'new'));
-      s.advance(const Duration(minutes: 3));
+      s.advance(const Duration(seconds: 25));
       await s.remote('r3', GoalDelta(id: 'h', text: 'recent'));
       expect(await s.fold(), isTrue);
 

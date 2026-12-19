@@ -56,13 +56,8 @@ export class HLC {
    *
    *   HLC increment() => copy(count: count + 1);
    *
-   * A pure counter bump — the timestamp is NOT advanced from the wall clock
-   * here. The Dart's timestamp only moves forward via `receive()` (folding a
-   * later remote op) or a fresh `HLC.now()`; local op creation just climbs the
-   * counter on the frozen timestamp. The previous TS implementation consulted
-   * `Date.now()` and reset to `(now, 0)` whenever the wall clock had advanced,
-   * which diverged from the Dart at every op-creation site. Refs
-   * MEK-Org/meta-coder#1174.
+   * A pure counter bump. SyncClient uses receive() with its wall clock
+   * when stamping new edits, matching Dart's _nextHlc.
    */
   public increment(): HLC {
     return new HLC(this._timestamp, this._counter + 1, this.clientId);
@@ -83,8 +78,7 @@ export class HLC {
     return this.pack();
   }
 
-  public receive(remote: HLC): HLC {
-    const now = Date.now();
+  public receive(remote: HLC, now = Date.now()): HLC {
     const maxTs = Math.max(now, this._timestamp, remote.timestamp);
 
     if (maxTs > this._timestamp && maxTs > remote.timestamp) {

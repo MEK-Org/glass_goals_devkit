@@ -124,6 +124,7 @@ describe("CachingLocalStore loadOpsForGoal prune under concurrent indexing (#375
     // While the read is paused, an unrelated op for the same goal is stored
     // and indexed and the cursor advances past it.
     await store.storeSyncedOps([INCOMING_OP]);
+    store.commitCursor(INCOMING_OP.hlcTimestamp);
     await store.settled();
     expect(repo.cursor).toBe(INCOMING_OP.hlcTimestamp);
 
@@ -156,6 +157,7 @@ describe("CachingLocalStore loadOpsForGoal prune under concurrent indexing (#375
     // The missing op lands (stored and cursor-covered) after the read saw it
     // missing but before the prune decision.
     await store.storeSyncedOps([DANGLING_OP]);
+    store.commitCursor(DANGLING_OP.hlcTimestamp);
     await store.settled();
     expect(repo.cursor).toBe(DANGLING_OP.hlcTimestamp);
 
