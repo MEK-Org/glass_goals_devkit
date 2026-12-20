@@ -317,6 +317,11 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
     final worldContext = worldContextProvider.value;
     final expandedGoalPaths = expandedGoalsProvider.value;
     final textFocus = textFocusProvider.value;
+    // The add row is already a visible child. Reserve the parent's arrow
+    // while typing so submitting the first child doesn't move the label.
+    final addParent = parseChildIndexPathPart(textFocus?.lastOrNull) == null
+        ? null
+        : textFocus?.parentPath;
     final goalMap = _goalMap;
     final priorityComparator = getPriorityComparator(goalMap);
     final List<FlattenedGoalItem> flattenedGoals = [];
@@ -423,7 +428,7 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
         flattenedGoals.add((
           childIndex: childIndex,
           path: fullGoalPath,
-          hasRenderableChildren: goal.subGoalIds.where((gId) {
+          hasRenderableChildren: fullGoalPath == addParent || goal.subGoalIds.any((gId) {
             final childGoal = goalMap[gId];
             if (childGoal == null) {
               return false;
@@ -451,7 +456,7 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
               return false;
             }
             return true;
-          }).isNotEmpty,
+          }),
           renderedPath: isRoot && matchingRootPath.length > 1
               ? matchingRootPath
               : relationshipEntry is AddParentLogEntry &&
