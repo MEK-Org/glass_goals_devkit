@@ -353,7 +353,7 @@ enum DocMarkKind {
 /// asset (a PDF or a video), or the citation series of a cited work.
 ///
 /// - An asset PDF page has a 1-based [pdfPage] and may name its printed
-///   [page].
+///   [page] and the [box] of the block on that page the text came from.
 /// - An asset video moment has a [time] in seconds and no page.
 /// - A citation series has a printed [page] only.
 final class DocSource extends Equatable {
@@ -361,17 +361,47 @@ final class DocSource extends Equatable {
   final int? pdfPage;
   final String? page;
   final double? time;
-  const DocSource(this.source, {this.pdfPage, this.page, this.time});
+  final DocBox? box;
+  const DocSource(this.source,
+      {this.pdfPage, this.page, this.time, this.box});
+
+  /// This source without its [box]: what a page or time chip points at.
+  DocSource get withoutBox => box == null
+      ? this
+      : DocSource(source, pdfPage: pdfPage, page: page, time: time);
 
   Map<String, Object?> toJson() => {
         'source': source,
         if (pdfPage != null) 'pdfPage': pdfPage,
         if (page != null) 'page': page,
         if (time != null) 'time': _jsonSeconds(time!),
+        if (box != null) 'box': box!.toJson(),
       };
 
   @override
-  List<Object?> get props => [source, pdfPage, page, time];
+  List<Object?> get props => [source, pdfPage, page, time, box];
+}
+
+/// The block of a PDF page that text came from, as fractions of the page from
+/// its top left: each edge from 0 to 1, with [left] < [right] and
+/// [top] < [bottom]. Stored as `[left, top, right, bottom]`. Page and time
+/// chips ignore it.
+final class DocBox extends Equatable {
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+  const DocBox(this.left, this.top, this.right, this.bottom);
+
+  List<num> toJson() => [
+        _jsonSeconds(left),
+        _jsonSeconds(top),
+        _jsonSeconds(right),
+        _jsonSeconds(bottom),
+      ];
+
+  @override
+  List<Object?> get props => [left, top, right, bottom];
 }
 
 /// A styled range `[a, b)`. Only a [DocMarkKind.link] has an [href], and
@@ -510,8 +540,8 @@ final class DocNoteEnd extends DocEmbed {
 
 const _maxSafeInteger = 9007199254740991;
 
-/// Seconds as JSON writes them on the JS side: whole values without a
-/// fraction, so both languages encode the same bytes. A value too large to be
+/// Seconds (or a box edge) as JSON writes them on the JS side: whole values
+/// without a fraction, so both languages encode the same bytes. A value too large to be
 /// an integer (or not finite) is left as it is for validation to reject.
 num _jsonSeconds(double seconds) => seconds.isFinite &&
         seconds.abs() <= _maxSafeInteger &&
@@ -609,7 +639,8 @@ const _assetSourcePrefix = 'gg://a/';
 /// The source fields of a src mark, first problem only. An asset
 /// (`gg://a/<id>`) has exactly one of a positive `pdfPage` (with an optional
 /// printed `page`) or a `time` (with no page); any other source is a citation
-/// series with a printed `page` and neither `pdfPage` nor `time`.
+/// series with a printed `page` and neither `pdfPage` nor `time`. Only a
+/// `pdfPage` source may have a `box`, with left < right and top < bottom.
 DocSource _readSource(_Json object, String path) {
   final source = object['source'] as String;
   final pdfPage = _optionalInt(object['pdfPage']);
@@ -633,7 +664,30 @@ DocSource _readSource(_Json object, String path) {
   } else if (page == null) {
     _invalid('$path/page', 'a citation source needs a printed page');
   }
-  return DocSource(source, pdfPage: pdfPage, page: page, time: time);
+  if (object['box'] != null && pdfPage == null) {
+    _invalid('$path/box', 'only a PDF page source (pdfPage) has a box');
+  }
+  final box = _readBox(object['box'], path);
+  return DocSource(source, pdfPage: pdfPage, page: page, time: time, box: box);
+}
+
+/// A validated `[left, top, right, bottom]` box, or null when absent. The
+/// schema has checked four numbers from 0 to 1; NaN, which only a Dart caller
+/// can build, fails the ordering check.
+DocBox? _readBox(Object? value, String path) {
+  if (value == null) return null;
+  double edge(Object? n) {
+    final d = (n as num).toDouble();
+    return d == 0 ? 0.0 : d;
+  }
+
+  final edges = value as List<Object?>;
+  final box = DocBox(edge(edges[0]), edge(edges[1]), edge(edges[2]),
+      edge(edges[3]));
+  if (!(box.left < box.right && box.top < box.bottom)) {
+    _invalid('$path/box', 'expected left < right and top < bottom');
+  }
+  return box;
 }
 
 final _markKinds = {for (final kind in DocMarkKind.values) kind.json: kind};

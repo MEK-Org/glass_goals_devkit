@@ -589,6 +589,96 @@
       "path": "/blocks/0/text/marks/2/a"
     },
     {
+      "name": "src-box-on-time",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/lecture.mp4\",\"time\":2,\"box\":[0,0,1,1]}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box"
+    },
+    {
+      "name": "src-box-on-citation",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://cite\",\"page\":\"3\",\"box\":[0,0,1,1]}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box"
+    },
+    {
+      "name": "src-box-not-array",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"box\":\"0,0,1,1\"}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box"
+    },
+    {
+      "name": "src-box-object",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"box\":{\"left\":0,\"top\":0,\"right\":1,\"bottom\":1}}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box"
+    },
+    {
+      "name": "src-box-too-short",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"box\":[0,0,1]}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box"
+    },
+    {
+      "name": "src-box-too-long",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"box\":[0,0,1,1,1]}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box"
+    },
+    {
+      "name": "src-box-null",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"box\":null}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box"
+    },
+    {
+      "name": "src-box-string-edge",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"box\":[0,\"0\",1,1]}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box/1"
+    },
+    {
+      "name": "src-box-above-one",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"box\":[0,0,1.5,1]}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box/2"
+    },
+    {
+      "name": "src-box-negative",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"box\":[-0.1,0,1,1]}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box/0"
+    },
+    {
+      "name": "src-box-left-equals-right",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"box\":[0.5,0,0.5,1]}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box"
+    },
+    {
+      "name": "src-box-left-after-right",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"box\":[0.6,0,0.4,1]}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box"
+    },
+    {
+      "name": "src-box-top-equals-bottom",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"box\":[0,0.3,1,0.3]}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box"
+    },
+    {
+      "name": "src-box-top-after-bottom",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":3,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":1,\"box\":[0,0.7,1,0.2]}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0/box"
+    },
+    {
+      "name": "bold-with-box",
+      "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"abc\",\"marks\":[{\"k\":\"bold\",\"a\":0,\"b\":1,\"box\":[0,0,1,1]}]}}]}",
+      "error": "invalid",
+      "path": "/blocks/0/text/marks/0"
+    },
+    {
       "name": "list-start-on-unordered",
       "raw": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"list\",\"ordered\":false,\"start\":2,\"items\":[]}]}",
       "error": "invalid",
