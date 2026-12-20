@@ -299,13 +299,28 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
     }));
   }
 
-  void _onAdd(String id) {
+  // Keep the editor's key and focus path stable while persistence is pending.
+  // Its visual position follows the latest submission, even across watch echoes.
+  ({GoalPath editor, GoalPath goal})? _inlineInsertion;
+
+  int? _onAdd(GoalPath editor, String id) {
     // Publication can precede registration, or the watch can be throttled.
     // In either case resolve the real row before the add field paints.
     final client = GoalWidgetsContext.of(context).syncClient;
-    if (!client.stateSubject.value.containsKey(id)) return;
+    if (!client.stateSubject.value.containsKey(id)) return null;
     _watch?.add(id);
+    final goal = GoalPath([...editor.parentPath, id]);
+    if (editor == textFocusProvider.value &&
+        parseChildIndexPathPart(editor.goalId) != -1) {
+      _inlineInsertion = (editor: editor, goal: goal);
+    }
     _updateFlattenedGoalItems();
+    if (_inlineInsertion?.goal != goal) return null;
+    // A second Enter can arrive before the previous save advances focus.
+    // Use the actual sibling index rather than incrementing the old slot.
+    final inserted =
+        _flattenedGoalItems.firstWhereOrNull((item) => item.path == goal);
+    return inserted == null ? null : inserted.childIndex + 1;
   }
 
   void _updateFlattenedGoalItems() {
@@ -526,6 +541,22 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
       },
       childTraversalComparator: priorityComparator,
     );
+
+    final insertion = _inlineInsertion;
+    if (insertion != null) {
+      if (insertion.editor != textFocus) {
+        _inlineInsertion = null;
+      } else {
+        final editor =
+            flattenedGoals.indexWhere((item) => item.path == insertion.editor);
+        final goal =
+            flattenedGoals.indexWhere((item) => item.path == insertion.goal);
+        if (editor >= 0 && goal > editor) {
+          // Removing the earlier row shifts the goal back one position.
+          flattenedGoals.insert(goal, flattenedGoals.removeAt(editor));
+        }
+      }
+    }
 
     // If the widget requested a showAddGoal, we add a final add goal item to the end of
     // the list, in the case that the last goal isn't already an add goal item.
@@ -908,7 +939,7 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
           : AddSubgoalItemWidget(
               key: ValueKey(flattenedGoal.path),
               path: flattenedGoal.path,
-              onAdd: _onAdd,
+              onAdd: (id) => _onAdd(flattenedGoal.path, id),
               prevSiblingPath: _getPrevSiblingPath(i),
               nextSiblingPath: this
                           ._flattenedGoalItems
