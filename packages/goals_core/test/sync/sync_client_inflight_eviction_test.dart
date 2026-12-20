@@ -188,7 +188,9 @@ void main() {
       final rootRef = await client.loadGoalRef('root');
 
       store.failNext = StateError('store unavailable');
-      await expectLater(client.loadGoal('slow'), throwsStateError);
+      final pins = client.numPinnedGoals;
+      await expectLater(client.loadGoalRef('slow'), throwsStateError);
+      expect(client.numPinnedGoals, pins);
 
       // With root pinned, only slow and fast can go; a leaked protection on
       // slow would leave two goals resident.

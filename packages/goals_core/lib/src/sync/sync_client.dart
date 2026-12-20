@@ -374,10 +374,13 @@ class SyncClient {
     persistenceSubscription = null;
   }
 
+  /// Publishes immediately. For an existing goal, load it before editing
+  /// and keep it pinned across asynchronous work (see [loadGoalRef]).
   Future<void> modifyGoal(GoalDelta delta) async {
     await _modifyGoals([delta]);
   }
 
+  /// Like [modifyGoal], publishes the whole batch before awaiting storage.
   Future<void> modifyGoals(List<GoalDelta> deltas) async {
     await _modifyGoals(deltas);
   }
@@ -1131,7 +1134,8 @@ class SyncClient {
     return deltaOps;
   }
 
-  Future<void> _handleNewUnsyncedOps(Iterable<Op> newOps) async {
+  Future<void> _handleNewUnsyncedOps(
+      Iterable<Op> newOps, Set<String>? targets) async {
     _logger?.log("_handleNewUnsyncedOps");
     final totalSw = Stopwatch()..start();
 
@@ -1139,22 +1143,19 @@ class SyncClient {
 
     // The store installs the pending snapshot before its first await. Use the
     // same projection as a pull, without waiting for disk or the server.
-    final resident = _residentTargets(newOps);
     final ids = newOps.map((op) => op.id).toSet();
     _writingOpIds.addAll(ids);
     try {
-      await _stageLocalEdit(newOps, resident);
+      await _stageLocalEdit(newOps, targets);
     } finally {
       _writingOpIds.removeAll(ids);
     }
     _perfLog('setUnsyncedOps ${_ms(phaseSw)}');
     await _push();
-    if (resident != null) {
-      _maybeEvict();
-      return;
-    }
 
-    final affectedGoalIds = await _computeAffectedGoalIds(newOps);
+    // A direct edit has already published. Reconcile any missing history
+    // before completion without treating an unfamiliar ID as fully loaded.
+    final affectedGoalIds = targets ?? await _computeAffectedGoalIds(newOps);
     phaseSw
       ..reset()
       ..start();
@@ -1169,6 +1170,11 @@ class SyncClient {
       loadedCount++;
     }
     _perfLog('loadGoal_loop ${_ms(phaseSw)} (loaded=$loadedCount)');
+
+    if (targets != null) {
+      _maybeEvict();
+      return;
+    }
 
     // An undo or redo of an op that has been folded into the base cannot be
     // applied on top of it; recompute the goals it touches.
@@ -1191,39 +1197,37 @@ class SyncClient {
     _perfLog('TOTAL handleNewUnsyncedOps ${_ms(totalSw)}');
   }
 
-  Future<void> _stageLocalEdit(Iterable<Op> ops, Set<String>? resident) async {
+  Future<void> _stageLocalEdit(Iterable<Op> ops, Set<String>? targets) async {
     final write = localStore.setUnsyncedOps([...localStore.getUnsyncedOps(), ...ops]);
     _pokeOpActivity();
-    if (resident != null) {
-      _computeAndEmitUnsyncedState('local edit', affectedGoalIds: resident);
+    if (targets != null) {
+      _computeAndEmitUnsyncedState('local edit', affectedGoalIds: targets);
     }
     try {
       await write;
     } catch (_) {
       // Hive may roll back its optimistic snapshot. Project what remains
       // in the store, including edits made while this write was pending.
-      if (resident != null && !_disposed) {
+      if (targets != null && !_disposed) {
         _lastEmittedStateOpCount = null;
-        _computeAndEmitUnsyncedState('write failed', affectedGoalIds: resident);
+        _computeAndEmitUnsyncedState('write failed', affectedGoalIds: targets);
       }
       rethrow;
     }
   }
 
-  // Returns all goal IDs affected by the batch, including parents, when
-  // the edit can be published synchronously. Returns null if any affected
-  // goal isn't fully loaded or an undo/redo target can't be resolved in memory.
-  Set<String>? _residentTargets(Iterable<Op> ops) {
+  // Only undo/redo can require history before publishing: a referenced
+  // operation may have been folded into the base or its goal evicted.
+  Set<String>? _toggleTargets(Iterable<Op> ops) {
     final ids = <String>{};
     for (final op in ops) {
       final target = switch (op) {
-        DeltaOp() => op,
         EnableOp(:final opId) || DisableOp(:final opId) =>
           _lookupOpInMemory(opId),
         _ => null,
       };
       if (target is! DeltaOp) return null;
-      _addAffectedDelta(ids, target, restoring: op is! DeltaOp);
+      _addAffectedDelta(ids, target, restoring: true);
     }
     return ids.every((id) => _goalLoadState[id] == _GoalLoadState.fullyLoaded)
         ? ids
@@ -1439,7 +1443,11 @@ class SyncClient {
       return;
     }
     final newOps = _processDeltas(deltas);
-    await _handleNewUnsyncedOps(newOps);
+    final targets = <String>{};
+    for (final op in newOps) {
+      _addAffectedDelta(targets, op);
+    }
+    await _handleNewUnsyncedOps(newOps, targets);
   }
 
   Future<void> undo() async {
@@ -1480,7 +1488,7 @@ class SyncClient {
     }
     _logger
         ?.log('Undoing action: $actionId with ops: ${newOps.map((e) => e.id)}');
-    await _handleNewUnsyncedOps(newOps);
+    await _handleNewUnsyncedOps(newOps, _toggleTargets(newOps));
   }
 
   Future<void> _redoAction(String actionId) async {
@@ -1499,7 +1507,7 @@ class SyncClient {
       newOps.add(op);
     }
 
-    await _handleNewUnsyncedOps(newOps);
+    await _handleNewUnsyncedOps(newOps, _toggleTargets(newOps));
   }
 
   bool _checkCycles(Map<String, Goal> goalMap, String goalId,
@@ -1815,7 +1823,8 @@ class SyncClient {
       _goalLoadState[goalId] = _GoalLoadState.fullyLoaded;
       _touch(goalId);
       _perfLog('loadGoal($goalId) TOTAL ${_ms(totalSw)} (empty)');
-      return null;
+      // A new local goal can be visible before its first indexed server op.
+      return stateSubject.value[goalId];
     }
 
     // Ops up through the baseStateCursor are applied to the base state.
@@ -1868,9 +1877,15 @@ class SyncClient {
   /// the duration of a handler (drop targets, keybinding actions, document
   /// computations).
   Future<GoalRef> loadGoalRef(String goalId) async {
-    await loadGoal(goalId);
+    // The load itself can evict goals before returning.
     _pin(goalId);
-    return GoalRef._(this, goalId);
+    try {
+      await loadGoal(goalId);
+      return GoalRef._(this, goalId);
+    } catch (_) {
+      _unpin(goalId);
+      rethrow;
+    }
   }
 
   /// Returns a [WatchedGoalSet] that holds one pin per id in [goalIds] and

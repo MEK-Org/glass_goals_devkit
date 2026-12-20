@@ -54,12 +54,17 @@ class AddSubgoalItemWidget extends StatefulWidget {
   final EdgeInsetsGeometry padding;
   final GoalPath? prevSiblingPath;
   final GoalPath? nextSiblingPath;
+
+  /// Claim a synchronously created goal and return the slot following it.
+  final int? Function(String goalId)? onAdd;
+
   const AddSubgoalItemWidget({
     super.key,
     required this.path,
     this.padding = const EdgeInsets.all(0),
     this.prevSiblingPath,
     this.nextSiblingPath,
+    this.onAdd,
   });
 
   @override
@@ -394,8 +399,10 @@ class _AddSubgoalItemWidgetState extends State<AddSubgoalItemWidget> {
     // A stream echo may insert the new goal before the callback completes.
     // This reusable row now owns the NEXT draft, not the submitted one.
     _setDraft('');
+    int? nextIndex;
     if (_pendingGoalRegistry != null) {
       _pendingGoalRegistry!.register(submission.goalId);
+      nextIndex = widget.onAdd?.call(submission.goalId);
       setState(() {
         _pendingGoals[submission.goalId] =
             _PendingGoal(id: submission.goalId, text: draft);
@@ -419,7 +426,10 @@ class _AddSubgoalItemWidgetState extends State<AddSubgoalItemWidget> {
       final index = parseChildIndexPathPart(path.goalId);
       if (index != null && index != -1) {
         textFocusProvider.add(
-          GoalPath([...path.parentPath, getChildIndexPathPart(index + 1)]),
+          GoalPath([
+            ...path.parentPath,
+            getChildIndexPathPart(nextIndex ?? index + 1),
+          ]),
         );
       }
     } catch (_) {

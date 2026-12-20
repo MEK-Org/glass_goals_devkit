@@ -17,6 +17,25 @@ class GatedStore extends MemoryLocalStore {
   }
 }
 
+it("publishes a fresh goal before its first write settles", async () => {
+  const store = new GatedStore();
+  const client = new SyncClient(null, store);
+  await client.init();
+  const id = "fresh";
+  expect(client.stateSubject.value.has(id)).toBe(false);
+  const edit = client.modifyGoal({ id, text: "new" });
+  expect(client.stateSubject.value.get(id)?.text).toBe("new");
+  expect(client.getRootGoalIds().has(id)).toBe(true);
+  expect((await client.loadGoal(id))?.text).toBe("new");
+  store.release();
+  await edit;
+  await client.undo();
+  expect(client.stateSubject.value.has(id)).toBe(false);
+  await client.redo();
+  expect(client.stateSubject.value.get(id)?.text).toBe("new");
+  client.dispose();
+});
+
 it("publishes loaded edits before the write settles, including undo and redo", async () => {
   const store = new GatedStore();
   const client = new SyncClient(null, store);
@@ -102,16 +121,6 @@ it("explicit sync cannot upload a visible edit before its write", async () => {
   store.release();
   await edit;
   expect(server.ops).toHaveLength(1);
-  client.dispose();
-});
-
-it("waits for history before publishing an unloaded target", async () => {
-  const client = new SyncClient();
-  await client.init();
-  const edit = client.modifyGoal({ id: "cold", text: "root" });
-  expect(client.stateSubject.value.has("cold")).toBe(false);
-  await edit;
-  expect(client.stateSubject.value.get("cold")?.text).toBe("root");
   client.dispose();
 });
 

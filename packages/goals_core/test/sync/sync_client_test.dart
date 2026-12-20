@@ -646,7 +646,7 @@ void main() {
     expect(goals2['0']!.text, equals('root'));
   });
 
-  test("an unloaded target waits for its history before publication",
+  test("a new goal publishes before its first save and is indexed on receipt",
       () async {
     final store1 = MemoryLocalStore();
     final persistenceService = MemoryPersistenceService();
@@ -662,9 +662,7 @@ void main() {
       text: 'root',
     ));
 
-    // This id has never been loaded. Publishing now could expose a
-    // partial goal before its stored history is available.
-    expect(client1.stateSubject.value['0'], isNull);
+    expect(client1.stateSubject.value['0']?.text, 'root');
 
     await modification;
 

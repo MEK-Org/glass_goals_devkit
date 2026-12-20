@@ -417,10 +417,13 @@ export class SyncClient {
     });
   }
 
+  /** Publishes immediately. Load existing goals before editing and keep
+   * them pinned across asynchronous work. */
   async modifyGoal(delta: GoalDelta): Promise<void> {
     await this.modifyGoalsInternal([delta]);
   }
 
+  /** Like modifyGoal, publishes the whole batch before awaiting storage. */
   async modifyGoals(deltas: GoalDelta[]): Promise<void> {
     await this.modifyGoalsInternal(deltas);
   }
@@ -687,38 +690,42 @@ export class SyncClient {
     return deltaOps;
   }
 
-  private async handleNewUnsyncedOps(newOps: AnyOp[]): Promise<void> {
-    const resident = this.residentTargets(newOps);
+  private async handleNewUnsyncedOps(
+    newOps: AnyOp[], targets: Set<string> | null,
+  ): Promise<void> {
     for (const op of newOps) this.writingOpIds.add(op.id);
     try {
       // The store installs its pending snapshot before the write settles.
       const write = this.localStore.setUnsyncedOps([
         ...this.localStore.getUnsyncedOps(), ...newOps,
       ]);
-      if (resident) this.computeAndEmitUnsyncedState("local edit", resident);
+      if (targets) this.computeAndEmitUnsyncedState("local edit", targets);
       await write;
     } catch (error) {
       // Project the store's actual snapshot if the write rolled back.
-      if (resident && !this.disposed) {
+      if (targets && !this.disposed) {
         this.lastEmittedStateOpCount = null;
-        this.computeAndEmitUnsyncedState("write failed", resident);
+        this.computeAndEmitUnsyncedState("write failed", targets);
       }
       throw error;
     } finally {
       for (const op of newOps) this.writingOpIds.delete(op.id);
     }
     await this.push();
-    if (resident) {
-      this.maybeEvict();
-      return;
-    }
 
-    const affectedGoalIds = await this.computeAffectedGoalIds(newOps);
+    // Reconcile missing history before completion, even for an edit that
+    // has already published. An unfamiliar ID need not be a new goal.
+    const affectedGoalIds = targets ?? await this.computeAffectedGoalIds(newOps);
     for (const goalId of affectedGoalIds) {
       if (this.goalLoadState.get(goalId) === GoalLoadState.fullyLoaded) {
         continue;
       }
       await this.loadGoal(goalId);
+    }
+
+    if (targets) {
+      this.maybeEvict();
+      return;
     }
 
     // An undo or redo of an op that is already in the base cannot be
@@ -736,16 +743,15 @@ export class SyncClient {
     this.maybeEvict();
   }
 
-  // Returns all goal IDs affected by the batch, including parents, when
-  // the edit can be published synchronously. Returns null if any affected
-  // goal isn't fully loaded or an undo/redo target can't be resolved in memory.
-  private residentTargets(ops: AnyOp[]): Set<string> | null {
+  // Only undo/redo can require history before publishing: a referenced
+  // operation may have been folded into the base or its goal evicted.
+  private toggleTargets(ops: AnyOp[]): Set<string> | null {
     const ids = new Set<string>();
     for (const op of ops) {
-      if (!isDeltaOp(op) && !isEnableOp(op) && !isDisableOp(op)) return null;
-      const target = isDeltaOp(op) ? op : this.lookupOpInMemory(op.opId);
+      if (!isEnableOp(op) && !isDisableOp(op)) return null;
+      const target = this.lookupOpInMemory(op.opId);
       if (!target || !isDeltaOp(target)) return null;
-      this.addAffectedDelta(ids, target, !isDeltaOp(op));
+      this.addAffectedDelta(ids, target, true);
     }
     for (const id of ids) {
       if (this.goalLoadState.get(id) !== GoalLoadState.fullyLoaded) return null;
@@ -907,7 +913,9 @@ export class SyncClient {
       return;
     }
     const newOps = this.processDeltas(deltas);
-    await this.handleNewUnsyncedOps(newOps);
+    const targets = new Set<string>();
+    for (const op of newOps) this.addAffectedDelta(targets, op);
+    await this.handleNewUnsyncedOps(newOps, targets);
   }
 
   async undo(): Promise<void> {
@@ -945,7 +953,7 @@ export class SyncClient {
       };
       newOps.push(op);
     }
-    await this.handleNewUnsyncedOps(newOps);
+    await this.handleNewUnsyncedOps(newOps, this.toggleTargets(newOps));
   }
 
   private async redoAction(actionId: string): Promise<void> {
@@ -965,7 +973,7 @@ export class SyncClient {
       };
       newOps.push(op);
     }
-    await this.handleNewUnsyncedOps(newOps);
+    await this.handleNewUnsyncedOps(newOps, this.toggleTargets(newOps));
   }
 
   /**
@@ -1247,7 +1255,8 @@ export class SyncClient {
     if (opsToApply.length === 0) {
       this.goalLoadState.set(goalId, GoalLoadState.fullyLoaded);
       this.touch(goalId);
-      return null;
+      // A new local goal can be visible before its first indexed server op.
+      return this.stateSubject.value.get(goalId) ?? null;
     }
 
     const baseOps: AnyOp[] = [];
@@ -1291,9 +1300,15 @@ export class SyncClient {
 
   /** Loads [goalId] and pins it until the returned ref is disposed. */
   async loadGoalRef(goalId: string): Promise<GoalRef> {
-    await this.loadGoal(goalId);
+    // The load itself can evict goals before returning.
     this._pin(goalId);
-    return new GoalRef(this, goalId);
+    try {
+      await this.loadGoal(goalId);
+      return new GoalRef(this, goalId);
+    } catch (error) {
+      this._unpin(goalId);
+      throw error;
+    }
   }
 
   /** Watches, pins and loads [goalIds], and any children they gain later. */

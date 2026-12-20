@@ -24,6 +24,25 @@ class _RollingBackStore extends MemoryLocalStore {
 }
 
 void main() {
+  test('a fresh goal publishes before its first write settles', () async {
+    final store = _GatedStore();
+    final client = SyncClient(localStore: store);
+    addTearDown(client.dispose);
+    await client.init();
+    const id = 'fresh';
+    expect(client.stateSubject.value.containsKey(id), isFalse);
+    final edit = client.modifyGoal(GoalDelta(id: id, text: 'new'));
+    expect(client.stateSubject.value[id]?.text, 'new');
+    expect(client.getRootGoalIds(), contains(id));
+    expect((await client.loadGoal(id))?.text, 'new');
+    store.release.complete();
+    await edit;
+    await client.undo();
+    expect(client.stateSubject.value.containsKey(id), isFalse);
+    await client.redo();
+    expect(client.stateSubject.value[id]?.text, 'new');
+  });
+
   test('a failed pending write restores the store snapshot', () async {
     final client = SyncClient(localStore: _RollingBackStore());
     addTearDown(client.dispose);

@@ -299,6 +299,30 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
     }));
   }
 
+  // Keep the editor's key and focus path stable while persistence is pending.
+  // Its visual position follows the latest submission, even across watch echoes.
+  ({GoalPath editor, GoalPath goal})? _inlineInsertion;
+
+  int? _onAdd(GoalPath editor, String id) {
+    // Publication can precede registration, or the watch can be throttled.
+    // In either case resolve the real row before the add field paints.
+    final client = GoalWidgetsContext.of(context).syncClient;
+    if (!client.stateSubject.value.containsKey(id)) return null;
+    _watch?.add(id);
+    final goal = GoalPath([...editor.parentPath, id]);
+    if (editor == textFocusProvider.value &&
+        parseChildIndexPathPart(editor.goalId) != -1) {
+      _inlineInsertion = (editor: editor, goal: goal);
+    }
+    _updateFlattenedGoalItems();
+    if (_inlineInsertion?.goal != goal) return null;
+    // A second Enter can arrive before the previous save advances focus.
+    // Use the actual sibling index rather than incrementing the old slot.
+    final inserted =
+        _flattenedGoalItems.firstWhereOrNull((item) => item.path == goal);
+    return inserted == null ? null : inserted.childIndex + 1;
+  }
+
   void _updateFlattenedGoalItems() {
     if (!mounted) {
       return;
@@ -308,6 +332,11 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
     final worldContext = worldContextProvider.value;
     final expandedGoalPaths = expandedGoalsProvider.value;
     final textFocus = textFocusProvider.value;
+    // The add row is already a visible child. Reserve the parent's arrow
+    // while typing so submitting the first child doesn't move the label.
+    final addParent = parseChildIndexPathPart(textFocus?.lastOrNull) == null
+        ? null
+        : textFocus?.parentPath;
     final goalMap = _goalMap;
     final priorityComparator = getPriorityComparator(goalMap);
     final List<FlattenedGoalItem> flattenedGoals = [];
@@ -414,7 +443,7 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
         flattenedGoals.add((
           childIndex: childIndex,
           path: fullGoalPath,
-          hasRenderableChildren: goal.subGoalIds.where((gId) {
+          hasRenderableChildren: fullGoalPath == addParent || goal.subGoalIds.any((gId) {
             final childGoal = goalMap[gId];
             if (childGoal == null) {
               return false;
@@ -442,7 +471,7 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
               return false;
             }
             return true;
-          }).isNotEmpty,
+          }),
           renderedPath: isRoot && matchingRootPath.length > 1
               ? matchingRootPath
               : relationshipEntry is AddParentLogEntry &&
@@ -512,6 +541,22 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
       },
       childTraversalComparator: priorityComparator,
     );
+
+    final insertion = _inlineInsertion;
+    if (insertion != null) {
+      if (insertion.editor != textFocus) {
+        _inlineInsertion = null;
+      } else {
+        final editor =
+            flattenedGoals.indexWhere((item) => item.path == insertion.editor);
+        final goal =
+            flattenedGoals.indexWhere((item) => item.path == insertion.goal);
+        if (editor >= 0 && goal > editor) {
+          // Removing the earlier row shifts the goal back one position.
+          flattenedGoals.insert(goal, flattenedGoals.removeAt(editor));
+        }
+      }
+    }
 
     // If the widget requested a showAddGoal, we add a final add goal item to the end of
     // the list, in the case that the last goal isn't already an add goal item.
@@ -894,6 +939,7 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
           : AddSubgoalItemWidget(
               key: ValueKey(flattenedGoal.path),
               path: flattenedGoal.path,
+              onAdd: (id) => _onAdd(flattenedGoal.path, id),
               prevSiblingPath: _getPrevSiblingPath(i),
               nextSiblingPath: this
                           ._flattenedGoalItems
