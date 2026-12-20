@@ -299,6 +299,15 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
     }));
   }
 
+  void _onAdd(String id) {
+    // Publication can precede registration, or the watch can be throttled.
+    // In either case resolve the real row before the add field paints.
+    final client = GoalWidgetsContext.of(context).syncClient;
+    if (!client.stateSubject.value.containsKey(id)) return;
+    _watch?.add(id);
+    _updateFlattenedGoalItems();
+  }
+
   void _updateFlattenedGoalItems() {
     if (!mounted) {
       return;
@@ -894,6 +903,7 @@ class _FlattenedGoalTreeState extends State<FlattenedGoalTree>
           : AddSubgoalItemWidget(
               key: ValueKey(flattenedGoal.path),
               path: flattenedGoal.path,
+              onAdd: _onAdd,
               prevSiblingPath: _getPrevSiblingPath(i),
               nextSiblingPath: this
                           ._flattenedGoalItems

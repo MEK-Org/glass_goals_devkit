@@ -317,7 +317,9 @@ describe("lazy SyncClient — loads in flight during eviction", () => {
     const rootRef = await client.loadGoalRef("root");
 
     store.failNext = new Error("store unavailable");
-    await expect(client.loadGoal("slow")).rejects.toThrow("store unavailable");
+    const pins = client.numPinnedGoals;
+    await expect(client.loadGoalRef("slow")).rejects.toThrow("store unavailable");
+    expect(client.numPinnedGoals).toBe(pins);
 
     // With root pinned, only slow and fast can go; a leaked protection on
     // slow would leave two goals resident.

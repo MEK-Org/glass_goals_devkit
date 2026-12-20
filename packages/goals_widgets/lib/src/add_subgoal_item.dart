@@ -54,12 +54,16 @@ class AddSubgoalItemWidget extends StatefulWidget {
   final EdgeInsetsGeometry padding;
   final GoalPath? prevSiblingPath;
   final GoalPath? nextSiblingPath;
+  /// Let the owning tree claim a synchronously created goal before paint.
+  final void Function(String goalId)? onAdd;
+
   const AddSubgoalItemWidget({
     super.key,
     required this.path,
     this.padding = const EdgeInsets.all(0),
     this.prevSiblingPath,
     this.nextSiblingPath,
+    this.onAdd,
   });
 
   @override
@@ -396,6 +400,7 @@ class _AddSubgoalItemWidgetState extends State<AddSubgoalItemWidget> {
     _setDraft('');
     if (_pendingGoalRegistry != null) {
       _pendingGoalRegistry!.register(submission.goalId);
+      widget.onAdd?.call(submission.goalId);
       setState(() {
         _pendingGoals[submission.goalId] =
             _PendingGoal(id: submission.goalId, text: draft);
