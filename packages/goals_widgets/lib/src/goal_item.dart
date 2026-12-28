@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Offset, PointerDeviceKind;
 
 import 'package:flutter_dropzone/flutter_dropzone.dart'
     show DropzoneViewController;
@@ -26,6 +27,8 @@ import 'package:flutter/widgets.dart'
         BuildContext,
         CallbackAction,
         Center,
+        Stack,
+        Positioned,
         Container,
         DragTarget,
         Draggable,
@@ -35,6 +38,7 @@ import 'package:flutter/widgets.dart'
         FocusManager,
         FocusScopeNode,
         GestureDetector,
+        Listener,
         Icon,
         MediaQuery,
         MouseRegion,
@@ -65,7 +69,7 @@ import 'package:goals_ui_core/core.dart';
 import 'package:fade_shimmer/fade_shimmer.dart' show FadeShimmer, FadeTheme;
 import 'package:rxdart/rxdart.dart' show ThrottleExtensions;
 
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart' show RenderBox, RenderParagraph;
 import 'package:super_editor/super_editor.dart'
     show AttributedText, AttributedTextEditingController;
 
@@ -76,6 +80,8 @@ import 'goal_breadcrumb.dart';
 import 'goal_row_layout.dart';
 import 'hover_actions_builder.dart';
 import 'status_chip.dart';
+import 'touch_context_menu_guard_stub.dart'
+    if (dart.library.js_interop) 'touch_context_menu_guard_web.dart';
 
 typedef FileDropOnGoalCallback = Future<void> Function({
   required BuildContext context,
@@ -188,6 +194,9 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
 
   /// The read-only name, asked where in the text a click landed.
   final GlobalKey _nameTextKey = GlobalKey();
+  final GlobalKey _rowKey = GlobalKey();
+  final GoalRowActionsController _rowActions = GoalRowActionsController();
+  final TouchContextMenuGuard _touchContextMenu = TouchContextMenuGuard();
 
   String get _draft => _textController.text.toPlainText();
 
@@ -263,6 +272,8 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
 
   // TODO: maybe this should be a state machine?
   bool _editing = false;
+  bool _editHasFocus = false;
+  bool _touchActionsMounted = false;
 
   /// Whether one of the row's breadcrumbs is editing its goal's name
   /// (glass_goals#512). The row then neither opens on a click nor drags.
@@ -363,6 +374,12 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
   }
 
   _focusListener() {
+    if (_focusNode.hasFocus && _editing) _editHasFocus = true;
+    if (!_hasMouse && !_focusNode.hasFocus && _editing &&
+        _editHasFocus && !_pathSearch.active) {
+      _updateGoal();
+      return;
+    }
     if (!this._focusNode.hasFocus &&
         pathsMatch(textFocusProvider.value, this.widget.path)) {
       final revision = _focusRevision;
@@ -383,6 +400,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
       subscription.cancel();
     }
     _watch?.dispose();
+    _touchContextMenu.dispose();
     _pathSearch.dispose();
     _focusNode.dispose();
     _textController.dispose();
@@ -554,6 +572,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
           .offset;
     }
     _setDraft(goal!.text, caretOffset: caretOffset);
+    _editHasFocus = false;
     textFocusProvider.add(this.widget.path);
     this._focusNode.unfocus();
     setState(() {
@@ -624,9 +643,23 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     final pathParentEntry = getPathParentEntry(_goalMap, widget.path);
     final isInstanceSpecific = pathParentEntry?.path != null;
     final isGoalInstance = goal is GoalInstance;
-    // Narrow viewports never show the hover actions.
-    final hoverActions =
-        isNarrow ? null : widget.hoverActionsBuilder?.call(widget.path);
+    // Touch rows mount their menu on first use without reserving toolbar
+    // space. Desktop retains the existing hover-only layout.
+    final actions = (!hasMouse || !isNarrow)
+        ? widget.hoverActionsBuilder?.call(widget.path)
+        : null;
+    final touchActions = !hasMouse &&
+        actions is GoalRowActions &&
+        widget.dragHandle != GoalItemDragHandle.item &&
+        goal != null;
+    _rowActions.rename = _startEditing;
+    final hoverActions = hasMouse && actions != null
+        ? GoalRowActionsScope(
+            controller: _rowActions,
+            touchMenuOnly: false,
+            child: actions,
+          )
+        : null;
     final bullet = SizedBox(
       key: GoalItemWidget.bulletKey,
       width: uiUnit(10),
@@ -662,6 +695,18 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
         }
       },
       child: GestureDetector(
+        onLongPressStart: touchActions && !_writtenIn
+            ? (details) {
+                final rowBox = _rowKey.currentContext?.findRenderObject();
+                if (rowBox is RenderBox) {
+                  final position = rowBox.globalToLocal(details.globalPosition);
+                  _rowActions.openAt(position);
+                  if (!_touchActionsMounted) {
+                    setState(() => _touchActionsMounted = true);
+                  }
+                }
+              }
+            : null,
         onTap: _editing || _crumbEditing
             ? null
             : () {
@@ -735,6 +780,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                           contextPath: widget.path,
                                           maxWidth: null,
                                           editableCrumbs: true,
+                                          touchLongPressToEdit: !touchActions,
                                           // `>` on the row's own goal sets
                                           // the path shown (#505).
                                           displayedPathRowPath: widget.path,
@@ -768,7 +814,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                                 onTapUp: hasMouse
                                                     ? _onNameTap
                                                     : null,
-                                                onLongPress: !hasMouse
+                                                onLongPress: !hasMouse && !touchActions
                                                     ? _startEditing
                                                     : null,
                                                 child: Text(
@@ -890,7 +936,37 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                     // Kept in the tree, so an edited crumb under it stays.
                     enabled: !_crumbEditing,
                   )
-                : content,
+                : touchActions
+                    ? Listener(
+                        onPointerDown: (event) {
+                          if (event.kind != PointerDeviceKind.touch) return;
+                          final box =
+                              _rowKey.currentContext?.findRenderObject();
+                          if (box is RenderBox) {
+                            _touchContextMenu.start(
+                                box.localToGlobal(Offset.zero) & box.size);
+                          }
+                        },
+                        onPointerUp: (_) => _touchContextMenu.release(),
+                        onPointerCancel: (_) => _touchContextMenu.release(),
+                        child: Stack(
+                          key: _rowKey,
+                          children: [
+                            content,
+                            if (_touchActionsMounted)
+                              Positioned(
+                                left: 0,
+                                top: 0,
+                                child: GoalRowActionsScope(
+                                  controller: _rowActions,
+                                  touchMenuOnly: true,
+                                  child: actions!,
+                                ),
+                              ),
+                          ],
+                        ),
+                      )
+                    : content,
       ),
     );
 
