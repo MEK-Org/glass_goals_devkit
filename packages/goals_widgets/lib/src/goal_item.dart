@@ -563,6 +563,7 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
     if (goal == null || _editing) {
       return;
     }
+    _touchContextMenu.dispose();
     _editRevision++;
     int? caretOffset;
     final nameBox = _nameTextKey.currentContext?.findRenderObject();
@@ -790,9 +791,13 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                                           // does what Enter in the row's
                                           // single name does (#538).
                                           onCrumbSubmitted: widget.onEnter,
-                                          onCrumbEditingChanged: (editing) =>
-                                              setState(() =>
-                                                  _crumbEditing = editing),
+                                          onCrumbEditingChanged: (editing) {
+                                            if (editing) {
+                                              _touchContextMenu.dispose();
+                                            }
+                                            setState(() =>
+                                                _crumbEditing = editing);
+                                          },
                                           // As on the row's own name (#506).
                                           onCrumbModifierTap: () {
                                             onSelected.call(widget.path);
@@ -939,7 +944,8 @@ class _GoalItemWidgetState extends State<GoalItemWidget> {
                 : touchActions
                     ? Listener(
                         onPointerDown: (event) {
-                          if (event.kind != PointerDeviceKind.touch) return;
+                          if (event.kind != PointerDeviceKind.touch ||
+                              _writtenIn) return;
                           final box =
                               _rowKey.currentContext?.findRenderObject();
                           if (box is RenderBox) {

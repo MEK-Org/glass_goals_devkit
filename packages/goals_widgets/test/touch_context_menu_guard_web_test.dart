@@ -37,7 +37,16 @@ void main() {
     expect(contextPrevented(200, 30), isFalse);
     expect(selectionPrevented(), isTrue);
     guard.release();
+    expect(selectionPrevented(), isFalse);
+    expect(contextPrevented(50, 30), isTrue);
+    guard.start(const Rect.fromLTWH(10, 10, 100, 40));
+    expect(selectionPrevented(), isTrue);
+    guard.release();
     await tester.pump(const Duration(milliseconds: 751));
+    expect(contextPrevented(50, 30), isFalse);
+    expect(selectionPrevented(), isFalse);
+    guard.start(const Rect.fromLTWH(10, 10, 100, 40));
+    guard.dispose();
     expect(contextPrevented(50, 30), isFalse);
     expect(selectionPrevented(), isFalse);
   });

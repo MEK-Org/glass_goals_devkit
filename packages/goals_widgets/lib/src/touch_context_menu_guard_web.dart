@@ -25,13 +25,14 @@ class TouchContextMenuGuard {
     _releaseTimer?.cancel();
     if (_rowBounds == null) {
       web.window.addEventListener('contextmenu', _contextMenu, true.toJS);
-      web.window.addEventListener('selectstart', _selection, true.toJS);
     }
+    web.window.addEventListener('selectstart', _selection, true.toJS);
     _rowBounds = rowBounds;
   }
 
   void release() {
     _releaseTimer?.cancel();
+    web.window.removeEventListener('selectstart', _selection, true.toJS);
     // Some browsers issue contextmenu after pointer cancellation or release.
     _releaseTimer = Timer(const Duration(milliseconds: 750), dispose);
   }
@@ -39,7 +40,6 @@ class TouchContextMenuGuard {
   void dispose() {
     _releaseTimer?.cancel();
     _releaseTimer = null;
-    if (_rowBounds == null) return;
     web.window.removeEventListener('contextmenu', _contextMenu, true.toJS);
     web.window.removeEventListener('selectstart', _selection, true.toJS);
     _rowBounds = null;
