@@ -148,6 +148,9 @@ class Breadcrumb extends StatefulWidget {
   /// An editable crumb is not underlined and shows a text cursor.
   final bool editable;
 
+  /// Whether a touch long press edits this crumb.
+  final bool touchLongPressToEdit;
+
   /// Told the draft while an [editable] crumb is edited, and null once the
   /// edit is saved or cancelled, so the path can give the draft its width.
   final ValueChanged<String?>? onEditingChanged;
@@ -182,6 +185,7 @@ class Breadcrumb extends StatefulWidget {
     this.onTap,
     this.onHoverShowingChanged,
     this.editable = false,
+    this.touchLongPressToEdit = true,
     this.onEditingChanged,
     this.onModifierTap,
     this.displayedPathRowPath,
@@ -497,7 +501,9 @@ class _BreadcrumbState extends State<Breadcrumb> {
           // With no pointer to hover, no card can open the crumb's goal, so
           // a tap opens it, as before #512, and a long press edits it.
           onTap: hasMouse ? null : _openGoal,
-          onLongPress: hasMouse ? null : _startEditing,
+          onLongPress: !hasMouse && widget.touchLongPressToEdit
+              ? _startEditing
+              : null,
           child: Text(
             key: _textKey,
             crumbText,
@@ -587,6 +593,9 @@ class PathBreadcrumb extends StatefulWidget {
   /// (glass_goals#512). Crumbs listed in the `…` popup still open their goal.
   final bool editableCrumbs;
 
+  /// Whether a touch long press edits a crumb.
+  final bool touchLongPressToEdit;
+
   /// Told when an [editableCrumbs] crumb starts and stops being edited.
   final ValueChanged<bool>? onCrumbEditingChanged;
 
@@ -618,6 +627,7 @@ class PathBreadcrumb extends StatefulWidget {
     this.abbreviationStrategy = CrumbAbbreviationStrategy.none,
     this.maxWidth = defaultMaxWidth,
     this.editableCrumbs = false,
+    this.touchLongPressToEdit = true,
     this.onCrumbEditingChanged,
     this.onCrumbModifierTap,
     this.displayedPathRowPath,
@@ -783,6 +793,7 @@ class _PathBreadcrumbState extends State<PathBreadcrumb> {
                 allowTapping: widget.allowTappingCrumbs,
                 abbreviateGoalName: shouldAbbreviate,
                 editable: widget.editableCrumbs,
+                touchLongPressToEdit: widget.touchLongPressToEdit,
                 onEditingChanged: widget.editableCrumbs
                     ? (draft) => _onCrumbEditingChanged(index, draft)
                     : null,

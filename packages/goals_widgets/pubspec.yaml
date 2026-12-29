@@ -20,6 +20,7 @@ dependencies:
   goals_ui_core:
     path: "../goals_ui_core"
 
+  web: ^1.1.0
   collection: ^1.17.2
   intl: any
   multi_split_view:

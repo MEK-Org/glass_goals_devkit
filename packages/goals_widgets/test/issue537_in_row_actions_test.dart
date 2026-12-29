@@ -30,7 +30,8 @@ import 'package:goals_ui_core/core.dart'
         textFocusProvider,
         worldContextProvider;
 import 'package:goals_widgets/goals_widgets.dart'
-    show Breadcrumb, CurrentStatusChip, GoalItemWidget, GoalNameField;
+    show Breadcrumb, CurrentStatusChip, GoalItemWidget, GoalItemDragHandle, GoalNameField,
+        GoalRowActions, GoalRowActionsController, GoalRowActionsScope;
 import 'package:goals_widgets/src/goal_row_layout.dart'
     show GoalRowLayout, RenderGoalRowLayout;
 
@@ -65,6 +66,34 @@ class _Toolbar extends StatelessWidget {
               ),
             ),
         ],
+      );
+}
+
+/// A menu-capable stand-in for the application's touch actions.
+class _TouchToolbar extends StatefulWidget implements GoalRowActions {
+  const _TouchToolbar();
+
+  @override
+  State<_TouchToolbar> createState() => _TouchToolbarState();
+}
+
+class _TouchToolbarState extends State<_TouchToolbar> {
+  final menu = MenuController();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    GoalRowActionsScope.maybeOf(context)?.controller.openMore =
+        (position) => menu.open(position: position);
+  }
+
+  @override
+  Widget build(BuildContext context) => MenuAnchor(
+        controller: menu,
+        menuChildren: [
+          MenuItemButton(onPressed: () {}, child: const Text('More menu item')),
+        ],
+        child: const SizedBox.shrink(),
       );
 }
 
@@ -110,7 +139,9 @@ const _pdfActions = ['PDF', 'Work on', 'Done', 'More'];
 
 class _Row {
   const _Row(this.key, this.path,
-      {this.rendered, this.labels = _threeActions, this.latePdf = false});
+      {this.rendered, this.labels = _threeActions, this.latePdf = false,
+       this.touchActions = false, this.noActions = false,
+       this.dragHandle = GoalItemDragHandle.none});
   final String key;
   final GoalPath path;
   final GoalPath? rendered;
@@ -118,6 +149,9 @@ class _Row {
 
   /// Download PDF lands after the toolbar first shows ([labels] unused).
   final bool latePdf;
+  final bool touchActions;
+  final bool noActions;
+  final GoalItemDragHandle dragHandle;
 }
 
 /// Desktop web: the app's platform, where hover and inline editing apply.
@@ -197,8 +231,9 @@ void main() {
     WidgetTester tester, {
     required double paneWidth,
     required List<_Row> rows,
+    double viewportWidth = 1000,
   }) async {
-    tester.view.physicalSize = const Size(1000, 600);
+    tester.view.physicalSize = Size(viewportWidth, 600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -245,7 +280,12 @@ void main() {
                           path: row.path,
                           renderedPath: row.rendered,
                           hasRenderableChildren: true,
-                          hoverActionsBuilder: (_) => row.latePdf
+                          dragHandle: row.dragHandle,
+                          hoverActionsBuilder: (_) => row.noActions
+                              ? Container()
+                              : row.touchActions
+                              ? const _TouchToolbar()
+                              : row.latePdf
                               ? _LateToolbar(
                                   rowKey: row.key,
                                   onTap: (r, label) =>
@@ -787,4 +827,73 @@ void main() {
       }, variant: _desktop);
     }
   }
+
+  testWidgets('a touch menu request waits for its new anchor to mount',
+      (tester) async {
+    final controller = GoalRowActionsController();
+    final opened = <Offset>[];
+    controller.openAt(const Offset(42, 18));
+    expect(opened, isEmpty);
+    controller.openMore = opened.add;
+    expect(opened, isEmpty);
+    await tester.pump();
+    expect(opened, [const Offset(42, 18)]);
+  });
+
+  testWidgets('touch bullet opens More on hold and still starts a drag',
+      (tester) async {
+    hasMouseProvider.add(false);
+    await pumpRows(tester, paneWidth: 390, viewportWidth: 390, rows: [
+      const _Row('touch', GoalPath(['leaf']), touchActions: true,
+          dragHandle: GoalItemDragHandle.bullet),
+    ]);
+    final bullet = inRow('touch', find.byKey(GoalItemWidget.bulletKey));
+    await tester.longPress(bullet);
+    await tester.pumpAndSettle();
+    expect(find.text('More menu item'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 500));
+    await tester.pumpAndSettle();
+    final drag = await tester.startGesture(tester.getCenter(bullet),
+        kind: PointerDeviceKind.touch);
+    await drag.moveBy(const Offset(50, 0));
+    await tester.pump();
+    expect(dragEventProvider.value, DragEventType.start);
+    await drag.up();
+    await tester.pumpAndSettle();
+  });
+
+  for (final itemDrag in [false, true]) {
+    testWidgets('touch actionless row does not open More (itemDrag=$itemDrag)',
+        (tester) async {
+      hasMouseProvider.add(false);
+      await pumpRows(tester, paneWidth: 390, viewportWidth: 390, rows: [
+        _Row('touch', const GoalPath(['leaf']),
+            noActions: !itemDrag, touchActions: itemDrag,
+            dragHandle: itemDrag ? GoalItemDragHandle.item : GoalItemDragHandle.none),
+      ]);
+      await tester.longPress(find.text('Gibbons').last);
+      await tester.pumpAndSettle();
+      expect(find.text('More menu item'), findsNothing);
+    });
+  }
+
+  for (final width in [390.0, 800.0]) {
+    for (final multiCrumb in [false, true]) {
+      testWidgets('touch long press opens More at $width, multi=$multiCrumb',
+          (tester) async {
+        hasMouseProvider.add(false);
+        final row = multiCrumb
+            ? _Row('touch', const GoalPath(['container', 'leaf']),
+                rendered: rendered('leaf'),
+                touchActions: true)
+            : _Row('touch', const GoalPath(['leaf']), touchActions: true);
+        await pumpRows(tester, paneWidth: width, viewportWidth: width, rows: [row]);
+        await tester.longPress(find.text('Gibbons').last);
+        await tester.pumpAndSettle();
+        expect(find.text('More menu item'), findsOneWidget);
+        expect(find.byType(GoalNameField), findsNothing);
+      });
+    }
+  }
+
 }
