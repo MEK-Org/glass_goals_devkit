@@ -698,6 +698,16 @@ const String blockTreeDocumentSchemaJson = r'''
                       "type": "number",
                       "minimum": 0,
                       "maximum": 9007199254740991
+                    },
+                    "box": {
+                      "minItems": 4,
+                      "maxItems": 4,
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
                     }
                   },
                   "required": [

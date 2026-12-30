@@ -111,6 +111,33 @@ describe("Block-Tree Document v1 encoder", () => {
     ).toBe('{"format":"gg-doc","v":1,"blocks":[{"t":"code","text":"x"}]}');
   });
 
+  it("encodes a src box last and refuses one that breaks the rules", () => {
+    const boxed = (
+      box: [number, number, number, number],
+      fields: {pdfPage?: number; time?: number} = {pdfPage: 2},
+    ) =>
+      encodeBlocks([
+        {
+          t: "paragraph",
+          text: {s: "ab", marks: [{k: "src", a: 0, b: 2, source: "gg://a/o", ...fields, box}]},
+        },
+      ]);
+    expect(boxed([0.12, -0, 1, 0.41])).toBe(
+      '{"format":"gg-doc","v":1,"blocks":[{"t":"paragraph","text":{"s":"ab","marks":' +
+        '[{"k":"src","a":0,"b":2,"source":"gg://a/o","pdfPage":2,"box":[0.12,0,1,0.41]}]}}]}',
+    );
+    for (const [box, fields, path] of [
+      [[0, Number.NaN, 1, 1], {pdfPage: 2}, "/blocks/0/text/marks/0/box/1"],
+      [[0, 0, 1, Number.POSITIVE_INFINITY], {pdfPage: 2}, "/blocks/0/text/marks/0/box/3"],
+      [[0, 0.6, 1, 0.4], {pdfPage: 2}, "/blocks/0/text/marks/0/box"],
+      [[0, 0, 1, 1], {time: 3}, "/blocks/0/text/marks/0/box"],
+    ] as const) {
+      const error = thrown(() => boxed([...box], fields));
+      expect(error, path).toBeInstanceOf(InvalidBlockTreeDocumentError);
+      expect((error as InvalidBlockTreeDocumentError).path, path).toBe(path);
+    }
+  });
+
   it("refuses to encode a document that breaks the schema", () => {
     const error = thrown(() =>
       encodeBlocks([

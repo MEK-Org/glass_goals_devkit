@@ -186,6 +186,30 @@ add("indented-paragraphs", "Paragraph indentation survives at the root and insid
 }
 
 {
+  // A PDF src mark may name the block of the page its text came from:
+  // [left, top, right, bottom] as fractions of the page from its top left.
+  // Two blocks on one page are two marks, so a paragraph can switch blocks
+  // partway through; edges may touch 0 and 1.
+  const s = "First block. Second block. Next page. No box.";
+  const O = "gg://a/te_ch3.pdf";
+  add(
+    "src-pdf-box",
+    "PDF src marks with a block box: two boxes on one page in one paragraph, a box touching the page edges, and a mark without a box.",
+    doc([
+      p(s, {
+        marks: [
+          {k: "src", ...range(s, "First block."), source: O, pdfPage: 2, page: "144", box: [0.12, 0.32, 0.88, 0.41]},
+          {k: "src", ...range(s, " Second block."), source: O, pdfPage: 2, page: "144", box: [0.12, 0.43, 0.88, 0.6]},
+          {k: "src", ...range(s, " Next page."), source: O, pdfPage: 3, box: [0, 0, 1, 1]},
+          {k: "src", ...range(s, " No box."), source: O, pdfPage: 3},
+        ],
+      }),
+      {t: "quote", blocks: [p("Quoted", {marks: [{k: "src", a: 0, b: 6, source: O, pdfPage: 4, box: [0.1, 0.05, 0.5, 0.0625]}]})]},
+    ]),
+  );
+}
+
+{
   const s = "Ref hl note range";
   add(
     "every-embed",
@@ -438,6 +462,12 @@ addRaw(
   doc([p("x", {marks: [{k: "src", a: 0, b: 1, source: "gg://a/o", pdfPage: 2, page: "7"}]})]),
 );
 addRaw(
+  "key-order-src-box",
+  "A box comes last, after page; whole and negative-zero fractions encode as integers.",
+  '{"format":"gg-doc","v":1,"blocks":[{"t":"paragraph","text":{"s":"x","marks":[{"box":[-0,0.25e0,1.0,1],"page":"7","pdfPage":2,"source":"gg://a/o","b":1,"a":0,"k":"src"}]}}]}',
+  doc([p("x", {marks: [{k: "src", a: 0, b: 1, source: "gg://a/o", pdfPage: 2, page: "7", box: [0, 0.25, 1, 1]}]})]),
+);
+addRaw(
   "key-order-media",
   "Media block keys in any order encode in schema order.",
   '{"format":"gg-doc","v":1,"blocks":[{"endPage":9,"alt":"Brief","startPage":1,"url":"gg://a/b.pdf","t":"pdf"},' +
@@ -574,6 +604,24 @@ bad("src-overlap-same-source-across-other-source", para({s: "abcdef", marks: [
   {k: "src", a: 0, b: 6, source: "gg://case/marbury/reporter/0", page: "177"},
   {k: "src", a: 3, b: 6, source: "gg://a/casebook.pdf", pdfPage: 2},
 ]}), "invalid", srcPath("a", 2));
+// A box belongs to a PDF page source only: [left, top, right, bottom],
+// fractions in [0, 1], left < right and top < bottom.
+const boxed = (box, fields = {source: "gg://a/opinion.pdf", pdfPage: 1}) => src({...fields, box});
+bad("src-box-on-time", boxed([0, 0, 1, 1], {source: "gg://a/lecture.mp4", time: 2}), "invalid", srcPath("box"));
+bad("src-box-on-citation", boxed([0, 0, 1, 1], {source: "gg://cite", page: "3"}), "invalid", srcPath("box"));
+bad("src-box-not-array", boxed("0,0,1,1"), "invalid", srcPath("box"));
+bad("src-box-object", boxed({left: 0, top: 0, right: 1, bottom: 1}), "invalid", srcPath("box"));
+bad("src-box-too-short", boxed([0, 0, 1]), "invalid", srcPath("box"));
+bad("src-box-too-long", boxed([0, 0, 1, 1, 1]), "invalid", srcPath("box"));
+bad("src-box-null", boxed(null), "invalid", srcPath("box"));
+bad("src-box-string-edge", boxed([0, "0", 1, 1]), "invalid", srcPath("box/1"));
+bad("src-box-above-one", boxed([0, 0, 1.5, 1]), "invalid", srcPath("box/2"));
+bad("src-box-negative", boxed([-0.1, 0, 1, 1]), "invalid", srcPath("box/0"));
+bad("src-box-left-equals-right", boxed([0.5, 0, 0.5, 1]), "invalid", srcPath("box"));
+bad("src-box-left-after-right", boxed([0.6, 0, 0.4, 1]), "invalid", srcPath("box"));
+bad("src-box-top-equals-bottom", boxed([0, 0.3, 1, 0.3]), "invalid", srcPath("box"));
+bad("src-box-top-after-bottom", boxed([0, 0.7, 1, 0.2]), "invalid", srcPath("box"));
+bad("bold-with-box", para({s: "abc", marks: [{k: "bold", a: 0, b: 1, box: [0, 0, 1, 1]}]}), "invalid", srcPath(""));
 bad("list-start-on-unordered", env([{t: "list", ordered: false, start: 2, items: []}]), "invalid", "/blocks/0/start");
 bad("list-start-zero", env([{t: "list", ordered: true, start: 0, items: []}]), "invalid", "/blocks/0/start");
 bad("list-missing-ordered", env([{t: "list", items: []}]), "invalid", "/blocks/0/ordered");
@@ -752,6 +800,27 @@ merge("mixed-converter-invalid-output", "Blocks from a converter are validated b
       }),
     ]));
 }
+{
+  const boxedDoc = env([
+    p("Held. Then", {
+      marks: [
+        {k: "src", a: 0, b: 5, source: "gg://a/opinion.pdf", pdfPage: 12, box: [0.1, 0.2, 0.9, 0.3]},
+        {k: "src", a: 5, b: 10, source: "gg://a/opinion.pdf", pdfPage: 12, box: [0.1, 0.35, 0.9, 0.5]},
+      ],
+    }),
+  ]);
+  merge("json-json-keeps-src-boxes", "Combining gg-docs keeps each character's block box.",
+    [jsonA, boxedDoc],
+    env([
+      p("From A.", {marks: [{k: "bold", a: 5, b: 6}]}),
+      p("Held. Then", {
+        marks: [
+          {k: "src", a: 0, b: 5, source: "gg://a/opinion.pdf", pdfPage: 12, box: [0.1, 0.2, 0.9, 0.3]},
+          {k: "src", a: 5, b: 10, source: "gg://a/opinion.pdf", pdfPage: 12, box: [0.1, 0.35, 0.9, 0.5]},
+        ],
+      }),
+    ]));
+}
 merge("json-unsupported-version", "A newer gg-doc stops the merge rather than corrupt it.",
   [jsonA, '{"format":"gg-doc","v":2,"blocks":[]}'], undefined, {error: "unsupportedVersion"});
 merge("json-invalid", "A malformed gg-doc stops the merge rather than corrupt it.",
@@ -879,6 +948,23 @@ seam("reading-order", "Headings, quotes, list items and table cells are walked i
     {path: "/blocks/5/rows/1/1", lead: [pg(4)]},
     {path: "/blocks/6/text", lead: [pg(2)]},
   ]);
+
+// A block box is where on the page the text came from; chips mark only page
+// and time changes, so a box change alone draws nothing and seams never
+// carry a box.
+const bx = (pdfPage, box, page) => ({...pg(pdfPage, page), box});
+seam("box-change-same-page", "Two blocks on one page inside one paragraph draw one chip.",
+  doc([sourcedP("Block one. Block two.", ["Block one.", bx(2, [0.1, 0.1, 0.9, 0.3], "144")], [" Block two.", bx(2, [0.1, 0.35, 0.9, 0.6], "144")])]), [O],
+  [{path: "/blocks/0/text", lead: [pg(2, "144")]}]);
+seam("box-change-across-blocks", "A new block box on the same page at a block start draws no chip.",
+  doc([sourcedP("One.", ["One.", bx(2, [0.1, 0.1, 0.9, 0.3])]), sourcedP("Two.", ["Two.", bx(2, [0.1, 0.4, 0.9, 0.6])])]), [O],
+  [{path: "/blocks/0/text", lead: [pg(2)]}]);
+seam("box-and-no-box-same-page", "Text with and without a box on one page is one run.",
+  doc([sourcedP("Boxed. Plain.", ["Boxed.", bx(2, [0, 0, 1, 0.5])], [" Plain.", pg(2)])]), [O],
+  [{path: "/blocks/0/text", lead: [pg(2)]}]);
+seam("box-page-change", "A page change between boxed marks is an inline seam without the box.",
+  doc([sourcedP("End of two. Top of three.", ["End of two.", bx(2, [0.1, 0.8, 0.9, 0.95], "144")], [" Top of three.", bx(3, [0.1, 0.05, 0.9, 0.2], "145")])]), [O],
+  [{path: "/blocks/0/text", lead: [pg(2, "144")], inline: [{at: 11, ...pg(3, "145")}]}]);
 
 // Overlapping src marks of different sources: a casebook PDF (P) and a
 // reporter's star pages (R) on the same text.

@@ -170,6 +170,15 @@
       "expected": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Held. Then\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":10,\"source\":\"gg://a/casebook.pdf\",\"pdfPage\":12},{\"k\":\"src\",\"a\":0,\"b\":5,\"source\":\"gg://case/marbury/reporter/0\",\"page\":\"177\"},{\"k\":\"src\",\"a\":5,\"b\":10,\"source\":\"gg://case/marbury/reporter/0\",\"page\":\"178\"}]}}]}"
     },
     {
+      "name": "json-json-keeps-src-boxes",
+      "description": "Combining gg-docs keeps each character's block box.",
+      "docs": [
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}}]}",
+        "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"Held. Then\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":5,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":12,\"box\":[0.1,0.2,0.9,0.3]},{\"k\":\"src\",\"a\":5,\"b\":10,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":12,\"box\":[0.1,0.35,0.9,0.5]}]}}]}"
+      ],
+      "expected": "{\"format\":\"gg-doc\",\"v\":1,\"blocks\":[{\"t\":\"paragraph\",\"text\":{\"s\":\"From A.\",\"marks\":[{\"k\":\"bold\",\"a\":5,\"b\":6}]}},{\"t\":\"paragraph\",\"text\":{\"s\":\"Held. Then\",\"marks\":[{\"k\":\"src\",\"a\":0,\"b\":5,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":12,\"box\":[0.1,0.2,0.9,0.3]},{\"k\":\"src\",\"a\":5,\"b\":10,\"source\":\"gg://a/opinion.pdf\",\"pdfPage\":12,\"box\":[0.1,0.35,0.9,0.5]}]}}]}"
+    },
+    {
       "name": "json-unsupported-version",
       "description": "A newer gg-doc stops the merge rather than corrupt it.",
       "docs": [

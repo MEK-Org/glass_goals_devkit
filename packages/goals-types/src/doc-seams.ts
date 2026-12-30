@@ -18,8 +18,14 @@ import type {
   DocSource,
 } from "./block-tree-document.js";
 
+/**
+ * Where a chip points: a {@link DocSource} without its `box`. A chip marks a
+ * change of source, page or time; a change of block on one page draws none.
+ */
+export type DocSeamSource = Omit<DocSource, "box">;
+
 /** A seam inside a rich text: the source starting at UTF-16 offset `at`. */
-export type DocSeam = {at: number} & DocSource;
+export type DocSeam = {at: number} & DocSeamSource;
 
 /** The seams of one rich text, found by its JSON pointer. */
 export interface DocTextSeams {
@@ -30,19 +36,20 @@ export interface DocTextSeams {
    * order; absent when none. Several shown sources can start together because
    * src marks of different sources may overlap.
    */
-  lead?: DocSource[];
+  lead?: DocSeamSource[];
   /** Sources starting later in the text, ordered by offset, then shown-sources order. */
   inline?: DocSeam[];
 }
 
-const sourceOf = ({source, pdfPage, page, time}: DocSource): DocSource => ({
+// Seams ignore `box`: neither copies nor compares it.
+const sourceOf = ({source, pdfPage, page, time}: DocSource): DocSeamSource => ({
   source,
   ...(pdfPage === undefined ? {} : {pdfPage}),
   ...(page === undefined ? {} : {page}),
   ...(time === undefined ? {} : {time}),
 });
 
-const sameSource = (x: DocSource, y: DocSource) =>
+const sameSource = (x: DocSeamSource, y: DocSeamSource) =>
   x.source === y.source && x.pdfPage === y.pdfPage && x.page === y.page && x.time === y.time;
 
 /**
@@ -60,7 +67,8 @@ const sameSource = (x: DocSource, y: DocSource) =>
  * by no shown source (unsourced text, or text whose sources are not shown)
  * neither starts nor resets a run. Otherwise a shown source that does not
  * cover the piece stops being current, and each covering source whose
- * attribution differs (in any field) from its current one starts a seam:
+ * attribution differs (in source, pdfPage, page or time; never `box`) from its
+ * current one starts a seam:
  * part of the text's lead when the piece starts at offset 0, otherwise an
  * inline seam at its offset. Texts with no seam are omitted.
  */
@@ -72,7 +80,7 @@ export function deriveDocSeams(
   const result: DocTextSeams[] = [];
   if (shownOrder.length === 0) return result;
   const shown = new Set(shownOrder);
-  const active = new Map<string, DocSource>();
+  const active = new Map<string, DocSeamSource>();
 
   const visitText = (text: DocRichText, path: string) => {
     const runs = (text.marks ?? [])
@@ -80,12 +88,12 @@ export function deriveDocSeams(
       .filter((mark) => shown.has(mark.source));
     if (runs.length === 0) return;
     const cuts = [...new Set(runs.flatMap((run) => [run.a, run.b]))].sort((x, y) => x - y);
-    const lead: DocSource[] = [];
+    const lead: DocSeamSource[] = [];
     const inline: DocSeam[] = [];
     for (let i = 0; i + 1 < cuts.length; i++) {
       const start = cuts[i];
       const end = cuts[i + 1];
-      const covering = new Map<string, DocSource>();
+      const covering = new Map<string, DocSeamSource>();
       for (const run of runs) {
         if (run.a <= start && end <= run.b) covering.set(run.source, sourceOf(run));
       }

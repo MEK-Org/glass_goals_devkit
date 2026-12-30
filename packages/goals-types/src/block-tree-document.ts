@@ -51,7 +51,8 @@ export type DocMarkKind =
  * the one today's page and timestamp markers carry — `gg://a/<asset>` for an
  * asset (a PDF or a video), or the citation series of a cited work.
  *
- * - An asset PDF page has a 1-based `pdfPage` and may name its printed `page`.
+ * - An asset PDF page has a 1-based `pdfPage` and may name its printed `page`
+ *   and the `box` of the block on that page the text came from.
  * - An asset video moment has a `time` in seconds and no page.
  * - A citation series has a printed `page` only.
  */
@@ -60,7 +61,15 @@ export interface DocSource {
   pdfPage?: number;
   page?: string;
   time?: number;
+  box?: DocBox;
 }
+
+/**
+ * The block of a PDF page that text came from: `[left, top, right, bottom]`
+ * as fractions of the page from its top left, each from 0 to 1, with
+ * left < right and top < bottom. Page and time chips ignore it.
+ */
+export type DocBox = [left: number, top: number, right: number, bottom: number];
 
 /**
  * A styled range `[a, b)` of a {@link DocRichText}. A `src` mark gives the
@@ -266,6 +275,8 @@ const integer = (min: number, max?: number) =>
 /** Finite, non-negative seconds within the IEEE-754 safe-integer range. */
 const seconds = z.number().min(0).max(Number.MAX_SAFE_INTEGER).transform(unsignedZero);
 const offset = integer(0);
+/** A fraction of a page, 0 to 1. */
+const fraction = z.number().min(0).max(1).transform(unsignedZero);
 
 const GOAL_ID = "[^/?#\\s]+";
 const GOAL_ID_PATTERN = new RegExp(`^${GOAL_ID}$`);
@@ -286,25 +297,33 @@ const issue = (ctx: Ctx, path: (string | number)[], message: string) =>
  * An asset (`gg://a/<id>`) has exactly one of a positive `pdfPage` (with an
  * optional printed `page`) or a `time` (with no page); any other source is a
  * citation series with a printed `page` and neither `pdfPage` nor `time`.
+ * Only a `pdfPage` source may have a `box`, with left < right and
+ * top < bottom.
  */
-function checkSourceFields(value: DocSource, ctx: Ctx) {
-  const {source, pdfPage, page, time} = value;
+function checkSourceFields(value: Omit<DocSource, "box"> & {box?: number[]}, ctx: Ctx) {
+  const {source, pdfPage, page, time, box} = value;
   if (source.startsWith(ASSET_SOURCE_PREFIX)) {
     if (source.length === ASSET_SOURCE_PREFIX.length) {
-      issue(ctx, ["source"], "expected an asset id after gg://a/");
+      return issue(ctx, ["source"], "expected an asset id after gg://a/");
     } else if (pdfPage === undefined && time === undefined) {
-      issue(ctx, ["pdfPage"], "an asset source (gg://a/…) needs a pdfPage or a time");
+      return issue(ctx, ["pdfPage"], "an asset source (gg://a/…) needs a pdfPage or a time");
     } else if (pdfPage !== undefined && time !== undefined) {
-      issue(ctx, ["time"], "a source has a pdfPage or a time, not both");
+      return issue(ctx, ["time"], "a source has a pdfPage or a time, not both");
     } else if (time !== undefined && page !== undefined) {
-      issue(ctx, ["page"], "a time source has no printed page");
+      return issue(ctx, ["page"], "a time source has no printed page");
     }
   } else if (pdfPage !== undefined) {
-    issue(ctx, ["pdfPage"], "only an asset source (gg://a/…) has a pdfPage");
+    return issue(ctx, ["pdfPage"], "only an asset source (gg://a/…) has a pdfPage");
   } else if (time !== undefined) {
-    issue(ctx, ["time"], "only an asset source (gg://a/…) has a time");
+    return issue(ctx, ["time"], "only an asset source (gg://a/…) has a time");
   } else if (page === undefined) {
-    issue(ctx, ["page"], "a citation source needs a printed page");
+    return issue(ctx, ["page"], "a citation source needs a printed page");
+  }
+  if (box === undefined) return;
+  if (pdfPage === undefined) {
+    issue(ctx, ["box"], "only a PDF page source (pdfPage) has a box");
+  } else if (!(box[0] < box[2] && box[1] < box[3])) {
+    issue(ctx, ["box"], "expected left < right and top < bottom");
   }
 }
 
@@ -323,6 +342,7 @@ const mark = z.discriminatedUnion("k", [
       pdfPage: integer(1).optional(),
       page: nonEmptyString.optional(),
       time: seconds.optional(),
+      box: z.array(fraction).length(4).optional(),
     })
     .superRefine(checkSourceFields),
 ]);
